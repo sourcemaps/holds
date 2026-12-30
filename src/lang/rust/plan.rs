@@ -68,11 +68,12 @@ pub struct Plan {
 const SCRIPT: &str = r#"#!/bin/sh
 rustc="$1"; shift
 unset RUSTC_BOOTSTRAP
-crate=""; emit=""; mark=""; src=""; prev=""
+crate=""; emit=""; mark=""; folder=""; src=""; prev=""
 for a in "$@"; do
     case "$prev" in
         --crate-name) crate="$a" ;;
         -C) case "$a" in extra-filename=*) mark="${a#extra-filename=}" ;; esac ;;
+        --out-dir) case "$a" in */out) folder="${a%/out}" ;; esac ;;
     esac
     case "$a" in
         --emit=*) emit="${a#--emit=}" ;;
@@ -84,6 +85,8 @@ done
 if [ "${crate:-___}" = "___" ] || [ -z "$emit" ] || [ -z "$src" ]; then
     exec "$rustc" "$@"
 fi
+# Since 1.100, all build scripts have the same name, and only the folder's says which one it is
+[ -n "$mark" ] || [ -z "$folder" ] || mark="-${folder##*/}"
 # Only what cargo runs itself (build scripts, macros, and what they need) has to be there. `holds` compiles all the others, and cargo takes our word for
 # it. Nothing comes out, so it asks for all of them every time
 case "$emit" in *link*) into="$HOLDS_PLAN" ;; *) into="$HOLDS_PLAN/now" ;; esac
@@ -264,7 +267,7 @@ struct Ran {
     /// The names of all files that belong to this build.
     files: String,
     /// What the build scripts have printed.
-    said: Vec<PathBuf>,
+    said: Vec<String>,
 }
 
 struct How {
@@ -303,7 +306,8 @@ fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How) -> Result<Ran
     let mut ran = Ran { is_done: out.status.success(), error: String::new(), files: String::new(), said: vec![] };
     for one in String::from_utf8_lossy(&out.stdout).lines().filter_map(|one| serde_json::from_str::<Value>(one).ok()) {
         match one["reason"].as_str() {
-            Some("build-script-executed") => ran.said.extend(one["out_dir"].as_str().and_then(|one| Some(Path::new(one).parent()?.join("output")))),
+            // `run/stdout`: since 1.100
+            Some("build-script-executed") => ran.said.extend(one["out_dir"].as_str().and_then(|one| Path::new(one).parent()).map(|one| ["output", "run/stdout"].iter().find_map(|name| std::fs::read_to_string(one.join(name)).ok()).unwrap_or_default())),
             Some("compiler-artifact") => ran.files += &one["filenames"].to_string(),
             Some("compiler-message") if ran.error.is_empty() && one["message"]["level"] == "error" => ran.error = one["message"]["rendered"].as_str().unwrap_or("").into(),
             _ => {}
@@ -380,8 +384,7 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
     }
     plan.debug_macros = plan.calls.iter().filter(is_macro).filter(|one| has_debug.contains(&*one.stem)).map(|one| one.stem.clone()).collect();
     let mut watched = vec![];
-    for said in &ran.said {
-        let text = std::fs::read_to_string(said).unwrap_or_default();
+    for text in &ran.said {
         plan.always |= !text.contains("rerun-if-");
         for one in text.lines().filter_map(|one| one.split_once("rerun-if-")).map(|one| one.1) {
             if let Some(path) = one.strip_prefix("changed=") {
@@ -520,7 +523,9 @@ fn watched_of(plan: &Plan) -> Vec<String> {
 /// The files of a crate that cargo has compiled itself.
 fn read_by_cargo(call: &Call) -> Vec<PathBuf> {
     let folder = std::iter::zip(&call.args, call.args.iter().skip(1)).find(|one| call.is_linked && one.0 == "--out-dir");
-    folder.map_or(vec![], |one| sources_in(&call.folder.join(one.1).join(format!("{}.d", call.stem)), &call.folder))
+    // The mark may only stand in the folder's name, see `SCRIPT`
+    let lists = folder.iter().flat_map(|one| [&call.stem, &call.name].map(|name| call.folder.join(one.1).join(format!("{name}.d"))));
+    lists.flat_map(|one| sources_in(&one, &call.folder)).collect()
 }
 
 /// Libraries that the project brings along itself: what's defined in there is no function of the system, whatever it's called.

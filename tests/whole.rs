@@ -106,6 +106,19 @@ fn nothing_stays_of_what_is_gone() {
     assert!(!left.is_file());
 }
 
+/// Another version of this program may plan and compile in another way, so it begins anew.
+#[test]
+fn another_program_begins_anew() {
+    let folder = Folder::new("programs");
+    let (usual, other, kept) = (Path::new(env!("CARGO_BIN_EXE_holds")), folder.0.join("other"), folder.0.join("kept"));
+    std::fs::copy(usual, &other).unwrap();
+    let all = [usual, usual, &other].map(|program| {
+        assert_eq!(Command::new(program).env("HOLDS_CACHE", &kept).arg("check").arg(folder.file()).output().unwrap().status.code(), Some(1));
+        std::fs::read_dir(&kept).unwrap().filter(|one| one.as_ref().unwrap().path().is_dir()).count()
+    });
+    assert_eq!(all, [1, 1, 2]);
+}
+
 /// Two at the same time would take away from each other what they've just written. If somebody stops one, its compilers still write for a while.
 #[test]
 fn only_one_at_a_time_works_in_a_kept_folder() {
@@ -513,13 +526,20 @@ fn files_that_get_left_out_say_so() {
     assert!(matches!(&check(&["src/own.rs"]), (all, 0) if line(all, "here").contains("\"ok\"")));
 }
 
-/// Whoever asks about a file hears about each function in it, whatever the build does with it.
+/// Whoever asks about a file hears about each function in it, whatever the build does with it. Since Rust 1.100, cargo puts everything into other folders.
 #[test]
 fn every_function_has_an_answer() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let done = Command::new("python3").arg(tests.join("count.py")).arg(env!("CARGO_BIN_EXE_holds")).args(["every", "one", "member"].map(|one| tests.join("projects").join(one))).env("HOLDS_CACHE", kept()).output().unwrap();
-    let said = String::from_utf8(done.stdout).unwrap();
-    assert!(done.status.success() && !said.contains("an error"), "{said}{}", String::from_utf8_lossy(&done.stderr));
+    for version in [None, Some("1.101.0")] {
+        let run = |program: &str, args: &[PathBuf]| Command::new(program).args(args).envs(version.map(|one| ("RUSTUP_TOOLCHAIN", one))).env("RUSTUP_AUTO_INSTALL", "0").env("HOLDS_CACHE", kept()).output().unwrap();
+        if !run("rustc", &["-V".into()]).status.success() {
+            let _ = writeln!(std::io::stderr(), "\nevery function: SKIPPED, not installed: Rust {}", version.unwrap_or_default());
+            continue;
+        }
+        let done = run("python3", &[tests.join("count.py"), env!("CARGO_BIN_EXE_holds").into(), tests.join("projects/every"), tests.join("projects/one"), tests.join("projects/member")]);
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert!(done.status.success() && !said.contains("an error"), "{version:?} {said}{}", String::from_utf8_lossy(&done.stderr));
+    }
 }
 
 /// However somebody writes the way to a file, the answer is the same. And whoever asks about a file that belongs to nothing gets told so.
@@ -555,7 +575,7 @@ fn a_named_file_always_has_an_answer() {
 #[test]
 fn every_change_counts() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "toolchain", "library in C", "locked"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
+    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "scripts", "toolchain", "library in C", "locked"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
     // Everybody shall see that, also if the rest is fine, and then only `print!` and the like are swallowed
     String::from_utf8_lossy(&done.stdout).lines().filter(|one| one.contains("SKIPPED")).for_each(|one| _ = writeln!(std::io::stderr(), "\n{one}"));
     assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));

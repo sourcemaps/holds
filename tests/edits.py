@@ -12,6 +12,8 @@ MEMBER = lambda name, more="": f'[package]\nname = "{name}"\nversion = "0.1.0"\n
 TWO = {"Cargo.toml": '[workspace]\nmembers = ["a", "b"]\nresolver = "2"\n', "a/Cargo.toml": MEMBER("a"), "a/src/lib.rs": SHELF + "pub mod deep;\n", "a/src/deep.rs": "pub fn x() {}\n",
        "b/Cargo.toml": MEMBER("b", 'a = { path = "../a" }\n'), "b/src/lib.rs": "// holds: uses nothing\npub fn both(x: u32) -> u32 { a::half(x) }\n", "b/src/main.rs": "fn main() { b::both(3); println!(\"{}\", a::half(4)); }\n"}
 DAYS = "pub fn days(month: u8 /* holds: 1..=12 */) -> u8 { month * 2 }\n"
+SCRIPT = 'fn main() { println!("cargo:rerun-if-env-changed=NOBODY\\ncargo:rustc-cfg=is_{}", 12); }\n'
+MONTH = "if cfg!(is_13) { 13 } else { 12 }"
 LINES = {**TWO, "a/src/lib.rs": DAYS, "a/src/deep.rs": "", "b/src/lib.rs": "pub fn f() -> u8 { a::days(12) }\npub static S: u8 = 3;\n", "b/src/main.rs": "fn main() { a::days(b::f()); }\n"}
 # name: (the files at the start, the file for `check`, the steps). A step is {file: its new text, None if it's gone}. `serve` hears of each file
 STORIES = {
@@ -69,7 +71,11 @@ STORIES = {
         {"src/lib.rs": DAYS + "pub static S: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| days(13));\n"}, {"src/lib.rs": DAYS + "pub static S: u8 = 3;\ntype Digit = u8; // holds: ..=9\n"}, {"src/lib.rs": DAYS + "pub fn f() -> u8 { days(12) }\n"}, {"src/lib.rs": DAYS + "#[cfg(windows)]\npub fn f() -> u8 { days(13) }\n"}, {"src/lib.rs": DAYS}]),
     "strays": ({"Cargo.toml": MANIFEST + "[features]\nextra = []\n", "src/lib.rs": DAYS + "#[cfg(feature = \"extra\")]\npub mod extra;\n", "src/extra.rs": "pub fn more() -> u8 { crate::days(13) }\n"}, "src/lib.rs", [
         {"src/extra.rs": "pub fn more() -> u8 { 3 }\n"}, {"examples/show.rs": "fn main() { one::days(13); }\n"}, {"src/lib.rs": DAYS.replace("days", "length") + "#[cfg(feature = \"extra\")]\npub mod extra;\n"}, {"src/lib.rs": DAYS + "pub mod extra;\n"}, {"examples/show.rs": None}, {"tests/all.rs": "#[test]\nfn all() { one::days(14); }\n"}]),
-    # `pipe` came with 1.87. The last one, because it takes `RUSTUP_TOOLCHAIN` away
+    # The last ones, because they take `RUSTUP_TOOLCHAIN` away. Since 1.100, cargo calls all build scripts the same, and what they say and what they're made of stands somewhere else
+    "scripts": ({"Cargo.toml": MANIFEST + '[dependencies]\ntwo = { path = "two" }\n[workspace]\n', "rust-toolchain.toml": '[toolchain]\nchannel = "1.101.0"\n', "build.rs": "mod says;\n" + SCRIPT.replace("12", "says::MONTH"), "says.rs": "pub const MONTH: u8 = 12;\n",
+        "src/lib.rs": f"pub fn f() -> u8 {{ two::days({MONTH}) }}\n", "two/Cargo.toml": MANIFEST.replace("one", "two"), "two/build.rs": SCRIPT, "two/src/lib.rs": DAYS + f"pub fn g() -> u8 {{ days({MONTH}) }}\n"}, "src/lib.rs", [
+        {"says.rs": "pub const MONTH: u8 = 13;\n"}, {"two/build.rs": SCRIPT.replace("12", "13")}, {"says.rs": "pub const MONTH: u8 = 12;\n"}, {"two/build.rs": None}]),
+    # `pipe` came with 1.87
     "toolchain": ({"Cargo.toml": MANIFEST, "rust-toolchain.toml": '[toolchain]\nchannel = "1.101.0"\n', "src/lib.rs": "// holds: gives 1\npub fn one() -> u8 { let _ = std::io::pipe; 1 }\n"}, "src/lib.rs", [
         {"rust-toolchain.toml": '[toolchain]\nchannel = "1.85.0"\n'}, {"src/lib.rs": "// holds: gives 1\npub fn one() -> u8 { 1 }\n"}, {"rust-toolchain.toml": None}, {"rust-toolchain.toml": '[toolchain]\nchannel = "1.85.0"\n'}]),
 }
@@ -108,7 +114,7 @@ def is_there(version): return subprocess.run(["rustc", "+" + version, "-V"], cap
 failed = 0
 for name, (files, asked, steps) in STORIES.items():
     if sys.argv[1:] and name not in sys.argv[1:]: continue
-    if name == "toolchain": os.environ.pop("RUSTUP_TOOLCHAIN", None)  # that would count more than what stands in the project
+    if "rust-toolchain.toml" in files: os.environ.pop("RUSTUP_TOOLCHAIN", None)  # that would count more than what stands in the project
     absent = [one for one in sorted(set(re.findall('channel = "(.+?)"', "".join(map(str, [files, *steps]))))) if not is_there(one)]
     if absent: print(f"{name}: SKIPPED, not installed: Rust {', '.join(absent)}"); continue
     with moment.folder("edits") as top:
