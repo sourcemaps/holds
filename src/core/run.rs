@@ -1,0 +1,1593 @@
+//! Runs a function with inputs that aren't known yet. Where the program can go on in two ways, this goes both.
+//! Whatever it can't do ends the path with a reason, and then nothing is said to be fine.
+
+use super::ask::Checks;
+use super::form::*;
+use super::loops::Loops;
+use super::memory::{About, Atom, Base, Choice, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way, junk};
+use super::program::{Fun, Glob, Program, Target, function};
+use super::rules::Test;
+use super::terms::{FloatOp, Op, Range, Term, Terms, mask};
+use super::words::Needs;
+use super::work::{self, TOO_LONG};
+use crate::lang::Does;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub enum Stop {
+    /// More than one thing is possible, and none of them has happened yet.
+    Fork(Vec<Choice>),
+    /// Nothing here can be.
+    Impossible,
+    /// The program crashes here.
+    Crash,
+    /// It does something that its language doesn't define, for sure.
+    Undefined(Text),
+    GiveUp(Text),
+}
+
+pub type Res<T> = Result<T, Stop>;
+
+pub fn give_up<T>(why: &str) -> Res<T> {
+    Err(Stop::GiveUp(why.into()))
+}
+
+/// Inputs with values that are supposed to show something.
+#[derive(Default)]
+pub struct Example {
+    pub values: FxHashMap<u32, u128>,
+    pub picked: FxHashMap<Source, u32>,
+    /// For everything without a value: just try something, a different one for each number.
+    pub guess: Option<u64>,
+    /// Inputs of the same type that can have the same address have it, as far as they're looked at.
+    pub is_same: bool,
+    /// The program has only just begun, and nobody else has done anything: globals have in them what they begin with.
+    pub is_first: bool,
+    /// All starts were over long ago, and nobody knows what has become of what they've written. That's for when one of them can't be followed.
+    pub starts_are_over: bool,
+    pub same: FxHashMap<Source, Source>,
+    /// What was really looked at.
+    pub used: FxHashMap<(Source, u32), u128>,
+    pub used_picks: FxHashMap<Source, u32>,
+}
+
+/// What to do instead of going through everything step by step.
+#[derive(Clone, Default)]
+pub struct Plan {
+    /// Loops that go around too often. What changes in them becomes anything that fits.
+    pub loops: FxHashSet<(Fun, BlockId)>,
+    /// Functions that aren't looked into: their answer can be anything.
+    pub skipped: FxHashSet<Fun>,
+    /// Functions of which only their own lines are used.
+    pub by_lines: FxHashSet<Fun>,
+}
+
+/// Why it has to start again, with another plan.
+#[derive(Debug, Clone, Copy)]
+pub enum Again {
+    Loop(Fun, BlockId),
+    Skip(Fun),
+    ByLines(Fun),
+}
+
+pub struct Machine<'a> {
+    pub program: &'a Program,
+    pub units: Arc<Vec<Arc<Unit>>>,
+    pub terms: Terms,
+    pub sources: Vec<About>,
+    pub known_sources: FxHashMap<(Option<Source>, Way), Source>,
+    /// What others may have put somewhere, and what was there before.
+    pub instead_of: FxHashMap<Source, Source>,
+    /// The numbers that inputs are made of. Part 0 is the number itself, 1 the length of a list, and 2 its room.
+    pub leaves: FxHashMap<(Source, u32), Term>,
+    /// Numbers that nobody knows: the how manieth it is on its path, how wide, and whether it was ever set.
+    pub loose: FxHashMap<(u32, u8, Option<(u128, u128)>), Term>,
+    /// What each function gives back, as far as somebody has called it.
+    gives: FxHashMap<Fun, Option<Kind>>,
+    /// Of those, the ones that nobody knows anything about, not even their type.
+    pub untyped: FxHashSet<Term>,
+    /// What somebody needs who looks into these: C's `environ` has the environment in it.
+    pub needing: FxHashMap<Obj, Needs>,
+    /// The variables that say how long something is.
+    pub lengths: Vec<Term>,
+    /// And the bytes of texts.
+    pub letters: Vec<Term>,
+    pub globals: Vec<Object>,
+    /// By the global and who has named it. That only makes a difference if it leads to functions with limits.
+    pub by_global: FxHashMap<(Glob, Option<(Fun, u32)>), Obj>,
+    /// Those that are the same as another one, only named elsewhere.
+    pub same: FxHashMap<Obj, Obj>,
+    pub bases: Vec<Base>,
+    pub codes: Vec<Code>,
+    by_code: FxHashMap<(Text, Option<(Fun, u32)>), u32>,
+    /// Who works with a constant right now. None: it lies in a global.
+    pub naming: Option<(Fun, u32)>,
+    pub loops: FxHashMap<Fun, Rc<Loops>>,
+    /// Where it goes on after a crash, and whether that matters.
+    pub mattering: FxHashMap<(Fun, BlockId), bool>,
+    pub example: Option<Example>,
+    /// See `Unit::shows_unset`.
+    pub shows_unset: bool,
+    /// The globals that a run from the beginning works with, and one more that it has come across.
+    pub firsts: Vec<Glob>,
+    pub missing: Option<Glob>,
+    /// An example got into a start, and couldn't go on in there.
+    pub lost_in_start: bool,
+    /// If it follows a start: the globals that nobody has written yet when that begins.
+    pub unwritten: Vec<Glob>,
+    /// The globals that a path knows until somebody changes them. All others are shared.
+    pub staying: Vec<Glob>,
+    pub plan: Plan,
+    pub again: Option<Again>,
+    pub explains: bool,
+    pub steps: usize,
+    /// Trying out what stays true in a loop also takes time, the more the more is known.
+    pub steps_for_guesses: usize,
+    pub most_steps: usize,
+    /// How many steps were taken in each library function that the project calls.
+    spent: FxHashMap<Fun, usize>,
+    /// How often each loop has gone around on the way where it did so most, also in this try.
+    pub turned: FxHashMap<(Fun, BlockId), u32>,
+    /// What may be undefined: the path, what would have to be true for it, and why.
+    pub undefined: Vec<(Memory, Term, Text)>,
+    pub checks: Checks<'a>,
+}
+
+/// The address of a function, as a value.
+#[derive(Clone)]
+pub struct Code {
+    pub target: Target,
+    pub name: Text,
+    /// The function of the project that has named it, and in which line. Whoever does that answers for all calls that come of it.
+    /// None: it comes out of a global.
+    pub named: Option<(Fun, u32)>,
+}
+
+#[derive(Clone)]
+pub struct Frame {
+    pub fun: Fun,
+    pub unit: Arc<Unit>,
+    pub registers: Rc<Vec<Value>>,
+    pub block: BlockId,
+    pub step: usize,
+    /// The place of the step that it's at.
+    pub place: Place,
+    /// The value that it was called through, if its name didn't stand in the call.
+    pub through: Option<u32>,
+    /// Where the answer goes, and where it goes on after a crash: both in the function above.
+    to: Option<Reg>,
+    if_crash: Option<Jump>,
+    /// They're gone when the function ends.
+    pub rooms: Vec<Obj>,
+    /// How often each loop has begun again.
+    pub rounds: Rc<FxHashMap<BlockId, u32>>,
+}
+
+#[derive(Clone)]
+pub struct Path {
+    pub memory: Memory,
+    pub frames: Vec<Frame>,
+    /// The starts that are sure to be over here.
+    started: Rc<Vec<Fun>>,
+    /// It stands before a loop that has to be looked at as a whole.
+    at_loop: bool,
+    /// What the function gave that was called on the side.
+    pub given: Option<Value>,
+}
+
+impl Path {
+    pub fn new(memory: Memory) -> Self {
+        Path { memory, frames: vec![], started: Rc::default(), at_loop: false, given: None }
+    }
+
+    /// About how many bytes it takes that no other path has as well, once each of them has gone on for a bit.
+    fn room(&self) -> usize {
+        let registers: usize = self.frames.iter().map(|one| one.registers.len()).sum();
+        registers * size_of::<Value>() + self.memory.facts.size() * size_of::<(Term, Range)>() + self.memory.count() as usize * size_of::<usize>()
+    }
+
+    /// The same place, with another memory.
+    pub fn with(&self, memory: Memory) -> Self {
+        Path { memory, ..self.clone() }
+    }
+}
+
+/// How far to follow a path.
+#[derive(Clone, Copy)]
+pub enum Until<'r> {
+    End,
+    /// Once around this loop: how many functions deep it is, its first block, and all of its blocks.
+    Round { depth: usize, first: BlockId, inside: &'r FxHashSet<BlockId> },
+    /// Until the function that's so many functions deep has given its answer.
+    Given(usize),
+}
+
+pub enum Next {
+    Goes,
+    /// There's nothing more to do here.
+    Ends,
+}
+
+const MOST_SAME: usize = 100;
+pub const MOST_STEPS: usize = 20_000;
+const MOST_FRAMES: usize = 400;
+/// How many bytes all paths together may take that still wait for their turn. In a big function with a choice in each line, that's a copy of all registers for each.
+const MOST_WAITING: usize = 64 << 20;
+
+impl<'a> Machine<'a> {
+    pub fn new(program: &'a Program, checks: Checks<'a>) -> Self {
+        Machine {
+            program,
+            shows_unset: program.units().iter().any(|one| one.shows_unset),
+            units: program.units(),
+            terms: Terms::new(),
+            sources: vec![],
+            known_sources: FxHashMap::default(),
+            instead_of: FxHashMap::default(),
+            leaves: FxHashMap::default(),
+            loose: FxHashMap::default(),
+            untyped: FxHashSet::default(),
+            needing: FxHashMap::default(),
+            gives: FxHashMap::default(),
+            lengths: vec![],
+            letters: vec![],
+            globals: vec![],
+            by_global: FxHashMap::default(),
+            same: FxHashMap::default(),
+            bases: vec![],
+            codes: vec![],
+            by_code: FxHashMap::default(),
+            naming: None,
+            loops: FxHashMap::default(),
+            mattering: FxHashMap::default(),
+            example: None,
+            firsts: vec![],
+            missing: None,
+            lost_in_start: false,
+            unwritten: vec![],
+            staying: vec![],
+            plan: Plan::default(),
+            again: None,
+            explains: std::env::var_os("HOLDS_WHY").is_some(),
+            steps: 0,
+            steps_for_guesses: 0,
+            most_steps: MOST_STEPS,
+            spent: FxHashMap::default(),
+            turned: FxHashMap::default(),
+            undefined: vec![],
+            checks,
+        }
+    }
+
+    /// Before each try.
+    pub fn begin_again(&mut self) {
+        self.again = None;
+        self.spent.clear();
+        self.turned.clear();
+        self.undefined.clear();
+        (self.steps, self.steps_for_guesses) = (0, 0);
+    }
+
+    pub fn unit(&self, at: u32) -> Arc<Unit> {
+        self.units.get(at as usize).cloned().unwrap_or_else(|| self.program.unit(at))
+    }
+
+    /// What this name means in this unit, at the moment when this function runs.
+    pub fn target(&self, unit: u32, name: SymId) -> Target {
+        if let Is::Global(at) = self.unit(unit).symbols[name as usize].is && self.unwritten.contains(&Glob(unit, at)) {
+            return Target::Glob(Glob(unit, at));
+        }
+        match self.program.target(unit, name) {
+            Target::Glob(one) if !self.unwritten.is_empty() => Target::Glob(self.program.before(one).filter(|one| self.unwritten.contains(one)).unwrap_or(one)),
+            other => other,
+        }
+    }
+
+    /// The number of a function that a value can be.
+    pub fn code(&mut self, target: Target, name: Text) -> u32 {
+        let named = self.naming;
+        let known = self.by_code.get(&(name.clone(), named)).copied();
+        // Two units may have different functions with the same private name
+        if let Some(at) = known.filter(|&at| self.codes[at as usize].target == target) {
+            return at;
+        }
+        self.codes.push(Code { target, name: name.clone(), named });
+        self.by_code.insert((name, named), self.codes.len() as u32 - 1);
+        self.codes.len() as u32 - 1
+    }
+
+    /// The path at the beginning of a function, with inputs that can be anything.
+    pub fn begin(&mut self, fun: Fun, memory: &mut Memory) -> Res<Vec<Value>> {
+        let unit = self.unit(fun.0);
+        let function = function(&unit, fun);
+        let inputs = function.inputs.as_ref().map_err(|why| Stop::GiveUp(why.clone()))?;
+        let mut args: Vec<Option<Value>> = vec![None; function.params.len()];
+        for (at, input) in inputs.iter().enumerate() {
+            let source = self.source(fun.0, input.ty, None, Way::Input(at as u32));
+            let size = unit.size_of(input.ty);
+            let size_term = self.terms.number(size as u128, 64);
+            let mut object = Object::new(size_term, 16, Rest::Unset);
+            if size > 0 {
+                object.pieces.push(Piece { at: 0, size, val: Atom::Later(source) });
+            }
+            let obj = memory.add(object);
+            let zero = self.terms.number(0, 64);
+            for part in &input.parts {
+                match *part {
+                    Part::Address(to) => args[to as usize] = Some(Value::One(Atom::Ptr(obj, zero))),
+                    Part::Loaded(to, at) => {
+                        let from = self.further(Atom::Ptr(obj, zero), at);
+                        args[to as usize] = Some(self.load(memory, from, &function.params[to as usize].1, false)?);
+                    }
+                }
+            }
+        }
+        // What's left is where the answer goes
+        let size = function.answer.map_or(0, |one| unit.size_of(one));
+        for (at, arg) in args.iter_mut().enumerate().filter(|one| one.1.is_none()) {
+            if function.params[at].1 != Kind::Address || size == 0 {
+                return give_up("gets something that its text doesn't show");
+            }
+            let size = self.terms.number(size as u128, 64);
+            let obj = memory.add(Object::new(size, 16, Rest::Unset));
+            *arg = Some(Value::One(Atom::Ptr(obj, self.terms.number(0, 64))));
+        }
+        Ok(args.into_iter().flatten().collect())
+    }
+
+    /// All ways that a function can begin: its inputs may split already.
+    pub fn begin_all(&mut self, fun: Fun, memory: Memory) -> Result<Vec<(Memory, Vec<Value>)>, Text> {
+        let mut found = vec![];
+        let mut todo = vec![memory];
+        while let Some(memory) = todo.pop() {
+            let mut after = memory.clone();
+            match self.begin(fun, &mut after) {
+                Ok(args) => found.push((after, args)),
+                Err(Stop::Fork(_)) if self.example.is_some() => return Err("depends on something that isn't an input".into()),
+                Err(Stop::Fork(choices)) => todo.extend(choices.iter().rev().filter_map(|choice| self.chosen(&memory, choice))),
+                Err(Stop::GiveUp(why) | Stop::Undefined(why)) => return Err(why),
+                Err(Stop::Impossible | Stop::Crash) => {}
+            }
+            if found.len() + todo.len() > 200 {
+                return Err("has inputs that can be too many things".into());
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn enter(&mut self, path: &mut Path, fun: Fun, args: Vec<Value>, to: Option<Reg>, if_crash: Option<Jump>) -> Res<()> {
+        let unit = self.unit(fun.0);
+        let function = function(&unit, fun);
+        if path.frames.len() >= MOST_FRAMES || args.len() != function.params.len() || function.blocks.is_empty() {
+            return give_up("calls something in an odd way");
+        }
+        let mut registers = vec![Value::One(Atom::Junk); function.registers as usize];
+        for ((reg, _), arg) in std::iter::zip(&function.params, args) {
+            registers[*reg as usize] = arg;
+        }
+        let place = function.place;
+        path.frames.push(Frame { fun, unit, registers: registers.into(), block: 0, step: 0, place, through: None, to, if_crash, rooms: vec![], rounds: Rc::default() });
+        Ok(())
+    }
+
+    fn chosen(&mut self, memory: &Memory, choice: &Choice) -> Option<Memory> {
+        let mut memory = memory.clone();
+        match choice {
+            Choice::Is(one) => self.know(&mut memory, *one).ok()?,
+            Choice::Pick(source, case) => _ = Rc::make_mut(&mut memory.picked).insert(*source, *case),
+        }
+        Some(memory)
+    }
+
+    /// Goes all ways from here to their ends.
+    pub fn explore(&mut self, start: Path) {
+        let mut todo = vec![start];
+        while let Some(path) = todo.pop() {
+            self.follow(path, &mut todo, Until::End, &mut vec![]);
+            if self.again.is_some() || self.checks.is_done {
+                return;
+            }
+        }
+    }
+
+    /// Calls a function on the side, for its answer. The paths come back as they'd be afterwards.
+    pub fn aside(&mut self, path: &Path, fun: Fun, args: Vec<Value>) -> Res<Vec<Path>> {
+        let mut start = path.clone();
+        self.enter(&mut start, fun, args, None, None)?;
+        let depth = start.frames.len();
+        let (mut arrived, mut todo) = (vec![], vec![start]);
+        let was_quiet = std::mem::replace(&mut self.checks.is_quiet, true);
+        let before = self.checks.failed.take();
+        while let Some(path) = todo.pop() {
+            self.follow(path, &mut todo, Until::Given(depth), &mut arrived);
+            if self.again.is_some() {
+                break;
+            }
+        }
+        self.checks.is_quiet = was_quiet;
+        let failed = std::mem::replace(&mut self.checks.failed, before);
+        if self.again.is_some() || work::is_out() {
+            return give_up(if work::is_out() { TOO_LONG } else { "has to be tried in another way" });
+        }
+        failed.map_or(Ok(arrived), |why| Err(Stop::GiveUp(why)))
+    }
+
+    /// Follows one path until it ends or splits. If it only goes up to somewhere, the paths that got there arrive in `arrived`.
+    pub fn follow(&mut self, mut path: Path, todo: &mut Vec<Path>, until: Until, arrived: &mut Vec<Path>) {
+        loop {
+            self.steps += 1;
+            work::spend(5);
+            if self.steps % 16 == 0
+                && let Some(fun) = self.library_function(&path)
+            {
+                *self.spent.entry(fun).or_insert(0) += 1;
+            }
+            if work::is_out() || self.steps + self.steps_for_guesses > self.most_steps {
+                self.too_much(&path);
+                return self.ended(&path, Some(TOO_LONG.into()));
+            }
+            let before = path.memory.clone();
+            let done = if path.at_loop { self.at_loop(&mut path, todo, until, arrived) } else { self.step(&mut path, until) };
+            if matches!(done, Err(Stop::Fork(_))) {
+                // It all happens again, and has to find everything as it was. Otherwise, something that has a new name by now would share it with the
+                // next one that gets a name, and two things that have nothing to do with each other would be the same. Only what may have gone wrong in it stays:
+                // `h[at] = 0` splits into the places in `h`, and none of these ways is one past the end
+                let doubt = path.memory.doubt.take();
+                path.memory = before;
+                path.memory.doubt = path.memory.doubt.take().or(doubt);
+            } else if self.explains && before.doubt.is_none() && let Some(why) = path.memory.doubt.clone() {
+                self.explain(&path, &why);
+            }
+            if !self.undefined.is_empty() {
+                self.may_be_undefined();
+            }
+            let done = match done {
+                Err(Stop::Crash) => self.crash(&mut path, until),
+                other => other,
+            };
+            match done {
+                Ok(Next::Goes) => {
+                    if let Until::Given(depth) = until && path.frames.len() < depth {
+                        return arrived.push(path);
+                    }
+                    if path.frames.last().is_none_or(|one| one.step > 0) {
+                        continue;
+                    }
+                    if !path.at_loop && is_over(&path, until) {
+                        return arrived.push(path);
+                    }
+                    path.at_loop = !path.at_loop && self.is_head(&path);
+                }
+                Ok(Next::Ends) | Err(Stop::Impossible) => return,
+                Err(Stop::Crash) => return self.ended(&path, None),
+                Err(Stop::Undefined(why)) => {
+                    self.is_undefined(&path, &why);
+                    return self.gave_up(&path, why);
+                }
+                Err(Stop::GiveUp(why)) => return self.gave_up(&path, why),
+                Err(Stop::Fork(_)) if self.example.is_some() => return self.ended(&path, Some("depends on something that isn't an input".into())),
+                Err(Stop::Fork(choices)) => {
+                    work::spend(choices.len() * (4 + 2 * path.frames.len() + path.memory.count() as usize / 16));
+                    if todo.len() * path.room() > MOST_WAITING {
+                        self.too_much(&path);
+                        return self.ended(&path, Some(TOO_LONG.into()));
+                    }
+                    for choice in choices.iter().rev() {
+                        if let Some(memory) = self.chosen(&path.memory, choice) {
+                            todo.push(Path { memory, ..path.clone() });
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn set_at_loop(&mut self, path: &mut Path) {
+        path.at_loop = self.is_head(path);
+    }
+
+    pub fn not_at_loop(path: &mut Path) {
+        path.at_loop = false;
+    }
+
+    fn explain(&self, path: &Path, why: &str) {
+        eprintln!("  gave up: {why}");
+        for frame in path.frames.iter().rev().take(12) {
+            let name = self.program.shown(frame.unit.name(function(&frame.unit, frame.fun).symbol));
+            let step = function(&frame.unit, frame.fun).blocks[frame.block as usize].steps.get(frame.step);
+            eprintln!("    in {name} at {}:{}: {:?}", frame.unit.files[frame.place.file as usize], frame.place.line, step.map(|one| &one.what));
+        }
+    }
+
+    /// It didn't work in here. Maybe it does if the library's function that led here isn't looked into.
+    fn gave_up(&mut self, path: &Path, why: Text) {
+        if self.explains {
+            self.explain(path, &why);
+        }
+        if self.example.is_none() && self.again.is_none() {
+            self.again = self.library_function(path).map(Again::Skip);
+        }
+        self.ended(path, Some(why));
+    }
+
+    /// The outermost function on the way here that isn't the project's own.
+    fn library_function(&self, path: &Path) -> Option<Fun> {
+        path.frames.iter().skip(1).map(|one| (one, one.fun)).find(|one| !function(&one.0.unit, one.1).is_ours && !self.plan.skipped.contains(&one.1)).map(|one| one.1)
+    }
+
+    fn too_much(&mut self, path: &Path) {
+        if self.example.is_some() || self.again.is_some() {
+            return;
+        }
+        // Most often it's a loop
+        let busy = path.frames.iter().find_map(|frame| {
+            let most = frame.rounds.iter().filter(|one| *one.1 > 2 && !self.plan.loops.contains(&(frame.fun, *one.0))).max_by_key(|one| (*one.1, *one.0))?;
+            Some((frame.fun, *most.0))
+        });
+        // Maybe the other ways have done that, and this one is only the next
+        let busy = busy.or_else(|| self.turned.iter().filter(|one| *one.1 > 8 && !self.plan.loops.contains(one.0)).max_by_key(|one| (*one.1, *one.0)).map(|one| *one.0));
+        if let Some((fun, block)) = busy {
+            self.again = Some(Again::Loop(fun, block));
+            return;
+        }
+        if let Some((&fun, &steps)) = self.spent.iter().max_by_key(|one| (*one.1, *one.0))
+            && steps > self.steps / 64
+        {
+            self.again = Some(Again::Skip(fun));
+            return;
+        }
+        // or a function of the project that says what it gives
+        self.again = path.frames.iter().skip(1).map(|one| one.fun).find(|one| !self.plan.by_lines.contains(one)).map(Again::ByLines);
+    }
+
+    // --- one step
+
+    fn step(&mut self, path: &mut Path, until: Until) -> Res<Next> {
+        let frame = path.frames.last_mut().unwrap();
+        let unit = frame.unit.clone();
+        let block = &function(&unit, frame.fun).blocks[frame.block as usize];
+        let Some(step) = block.steps.get(frame.step) else { return self.end_of_block(path, &block.end, until) };
+        frame.place = step.place;
+        if let What::Call { to, kind, who, args, if_crash } = &step.what {
+            let mut values = Vec::with_capacity(args.len());
+            for (val, _) in args {
+                values.push(self.val(path, val)?);
+            }
+            return self.call(path, *to, kind, who, (values, args), if_crash.as_ref());
+        }
+        self.plain_step(path, &step.what)?;
+        path.frames.last_mut().unwrap().step += 1;
+        Ok(Next::Goes)
+    }
+
+    fn set(&mut self, path: &mut Path, to: Reg, value: Value) {
+        let frame = path.frames.last_mut().unwrap();
+        Rc::make_mut(&mut frame.registers)[to as usize] = value;
+    }
+
+    fn val(&mut self, path: &mut Path, val: &Val) -> Res<Value> {
+        let frame = path.frames.last().unwrap();
+        Ok(match val {
+            Val::Reg(at) => frame.registers[*at as usize].clone(),
+            Val::Unknown(kind, _) => self.any_value(&mut path.memory, kind),
+            Val::Many(all) => {
+                let mut found = vec![];
+                for one in all.iter() {
+                    found.push(self.val(path, one)?);
+                }
+                Value::Many(found.into())
+            }
+            other => {
+                let unit = frame.fun.0;
+                if matches!(other, Val::Sym(..) | Val::Many(_)) {
+                    self.naming = self.checks.owned(path).map(|one| (one.fun, one.place.line));
+                }
+                let value = self.constant(unit, other);
+                self.naming = None;
+                value
+            }
+        })
+    }
+
+    fn atom_of(&mut self, path: &mut Path, val: &Val) -> Res<Atom> {
+        match self.val(path, val)? {
+            Value::One(one) => Ok(one),
+            Value::Many(_) => give_up("works with several values at once"),
+        }
+    }
+
+    /// As a number, if it was ever set.
+    fn number(&mut self, memory: &mut Memory, one: Atom) -> Res<Option<Term>> {
+        Ok(match one {
+            Atom::Num(one) => Some(one),
+            Atom::Ptr(obj, at) => {
+                let base = self.base(memory, obj)?;
+                Some(self.terms.plus(base, at))
+            }
+            Atom::Junk => None,
+            // Where a function lies isn't what anything should depend on
+            Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) => {
+                if let Some(null) = self.null_code(memory, one)? {
+                    return Ok(Some(null));
+                }
+                let any = self.anything(memory, 64);
+                let zero = self.terms.is(any, 0);
+                let is_real = self.terms.not(zero);
+                self.know(memory, is_real)?;
+                Some(any)
+            }
+        })
+    }
+
+    /// The same, for something that depends on it.
+    fn number_set(&mut self, memory: &mut Memory, one: Atom) -> Res<Term> {
+        match self.number(memory, one)?.filter(|one| self.terms.is_set(*one)) {
+            Some(one) => Ok(one),
+            None => give_up(NEVER_SET),
+        }
+    }
+
+    /// One bit that something depends on.
+    fn bit(&mut self, path: &mut Path, val: &Val) -> Res<Term> {
+        let atom = self.atom_of(path, val)?;
+        let one = self.number_set(&mut path.memory, atom)?;
+        Ok(self.terms.is(one, 1))
+    }
+
+    fn size(&mut self, path: &mut Path, val: &Val) -> Res<Term> {
+        let atom = self.atom_of(path, val)?;
+        let one = self.number_set(&mut path.memory, atom)?;
+        Ok(self.terms.resize(one, 64, false))
+    }
+
+    fn plain_step(&mut self, path: &mut Path, what: &What) -> Res<()> {
+        match what {
+            What::Math { to, op, bits, a, b, big } => {
+                let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
+                let result = self.math(&mut path.memory, *op, *bits, a, b, *big)?;
+                self.set(path, *to, Value::One(result));
+            }
+            What::Compare { to, op, bits, a, b } => {
+                let is_same = matches!((a, b), (Val::Reg(a), Val::Reg(b)) if a == b);
+                let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
+                let result = match (op, a) {
+                    // The same function can have two addresses, but not one and the same value
+                    (Compare::Equal | Compare::Differs, Atom::Code(_)) if is_same => Atom::Num(self.terms.boolean(*op == Compare::Equal)),
+                    _ => self.compare(&mut path.memory, *op, *bits, a, b)?,
+                };
+                self.set(path, *to, Value::One(result));
+            }
+            What::FloatMath { to, op, bits, a, b } => {
+                let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
+                let (Atom::Num(a), Atom::Num(b)) = (a, b) else {
+                    self.set(path, *to, Value::One(Atom::Junk));
+                    return Ok(());
+                };
+                let sign = self.terms.number(1 << (bits - 1), *bits);
+                let mut two = |op| self.terms.make(Op::Float(op), *bits, &[a, b]);
+                let result = match op {
+                    FloatMath::Add => two(FloatOp::Add),
+                    FloatMath::Sub => two(FloatOp::Sub),
+                    FloatMath::Mul => two(FloatOp::Mul),
+                    FloatMath::Div => two(FloatOp::Div),
+                    FloatMath::Rem => two(FloatOp::Rem),
+                    FloatMath::Negate => self.terms.make(Op::Xor, *bits, &[a, sign]),
+                    FloatMath::Absolute => {
+                        let rest = self.terms.number(mask(bits - 1), *bits);
+                        self.terms.make(Op::And, *bits, &[a, rest])
+                    }
+                    FloatMath::Sqrt => self.terms.make(Op::Float(FloatOp::Sqrt), *bits, &[a]),
+                    FloatMath::Floor => self.terms.make(Op::Float(FloatOp::Floor), *bits, &[a]),
+                    FloatMath::Ceil => self.terms.make(Op::Float(FloatOp::Ceil), *bits, &[a]),
+                    FloatMath::Trunc => self.terms.make(Op::Float(FloatOp::Trunc), *bits, &[a]),
+                    FloatMath::Round => self.terms.make(Op::Float(FloatOp::Round), *bits, &[a]),
+                    FloatMath::RoundEven => self.terms.make(Op::Float(FloatOp::RoundEven), *bits, &[a]),
+                };
+                self.set(path, *to, Value::One(Atom::Num(result)));
+            }
+            What::FloatCompare { to, op, a, b, or_nan, .. } => {
+                let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
+                let (Atom::Num(a), Atom::Num(b)) = (a, b) else {
+                    self.set(path, *to, Value::One(Atom::Junk));
+                    return Ok(());
+                };
+                let mut two = |op, a, b| self.terms.make(Op::Float(op), 1, &[a, b]);
+                let mut result = match op {
+                    FloatCompare::Equal => two(FloatOp::Eq, a, b),
+                    FloatCompare::Less => two(FloatOp::Less, a, b),
+                    FloatCompare::AtMost => two(FloatOp::LessOrEq, a, b),
+                    FloatCompare::Ordered => self.ordered(a, b),
+                };
+                if *or_nan {
+                    let ordered = self.ordered(a, b);
+                    let has_nan = self.terms.not(ordered);
+                    result = self.terms.or(result, has_nan);
+                }
+                self.set(path, *to, Value::One(Atom::Num(result)));
+            }
+            What::Turn { to, how, into, a, .. } => {
+                let a = self.atom_of(path, a)?;
+                let result = self.turn(&mut path.memory, *how, into, a)?;
+                self.set(path, *to, Value::One(result));
+            }
+            What::Choose { to, when, yes, no, .. } => {
+                let (yes, no) = (self.val(path, yes)?, self.val(path, no)?);
+                let value = if yes == no {
+                    yes
+                } else {
+                    let when = self.bit(path, when)?;
+                    match path.memory.facts.decide(&mut self.terms, when) {
+                        Some(said) => if said { yes } else { no },
+                        None => match self.mixed(when, &yes, &no) {
+                            Some(mixed) => mixed,
+                            None => if self.ask(&path.memory, when)? { yes } else { no },
+                        },
+                    }
+                };
+                self.set(path, *to, value);
+            }
+            What::Pick { to, from, at } => {
+                let mut value = self.val(path, from)?;
+                for &at in at {
+                    value = match &value {
+                        Value::Many(all) if (at as usize) < all.len() => all[at as usize].clone(),
+                        _ => return give_up("takes a part of something odd"),
+                    };
+                }
+                self.set(path, *to, value);
+            }
+            What::Put { to, into, at, val } => {
+                let (into, val) = (self.val(path, into)?, self.val(path, val)?);
+                let Some(value) = with(&into, at, val) else { return give_up("changes a part of something odd") };
+                self.set(path, *to, value);
+            }
+            What::Room { to, size, align, is_local, is_zero } => {
+                let size = self.size(path, size)?;
+                let rest = if *is_zero { Rest::Zero } else { Rest::Unset };
+                let obj = path.memory.add(if *is_local { Object::new(size, *align, rest) } else { Object::asked(size, *align, rest) });
+                if *is_local {
+                    path.frames.last_mut().unwrap().rooms.push(obj);
+                }
+                let at = self.terms.number(0, 64);
+                self.set(path, *to, Value::One(Atom::Ptr(obj, at)));
+            }
+            What::Free { at } => {
+                let at = self.atom_of(path, at)?;
+                self.free(&mut path.memory, at)?;
+            }
+            What::Move { to, from, plus, by } => {
+                let from = self.atom_of(path, from)?;
+                let mut far = self.terms.number(*plus as u128, 64);
+                for (number, scale) in by {
+                    let atom = self.atom_of(path, number)?;
+                    let Some(number) = self.number(&mut path.memory, atom)? else {
+                        self.set(path, *to, Value::One(Atom::Junk));
+                        return Ok(());
+                    };
+                    let scale = self.terms.number(*scale as u128, 64);
+                    let more = self.terms.make(Op::Mul, 64, &[number, scale]);
+                    far = self.terms.plus(more, far);
+                }
+                let at = self.further_by(from, far);
+                self.set(path, *to, Value::One(at));
+            }
+            What::Load { to, kind, at, null_crashes } => {
+                let at = self.atom_of(path, at)?;
+                self.looks_into(path, at)?;
+                let value = self.load(&mut path.memory, at, kind, *null_crashes)?;
+                self.set(path, *to, value);
+            }
+            What::Store { kind, val, at, null_crashes } => {
+                let (at, value) = (self.atom_of(path, at)?, self.val(path, val)?);
+                self.looks_into(path, at)?;
+                self.store(&mut path.memory, at, kind, &value, *null_crashes)?;
+            }
+            What::Copy { to, from, size, is_apart } => {
+                let (to, from, size) = (self.atom_of(path, to)?, self.atom_of(path, from)?, self.size(path, size)?);
+                self.looks_into(path, to)?;
+                self.looks_into(path, from)?;
+                self.copy(&mut path.memory, to, from, size, *is_apart)?;
+            }
+            What::Fill { at, byte, size } => {
+                let (at, byte, size) = (self.atom_of(path, at)?, self.atom_of(path, byte)?, self.size(path, size)?);
+                self.fill(&mut path.memory, at, byte, size)?;
+            }
+            What::Unknown { to, kind, why, is_harmless } => {
+                if !is_harmless {
+                    return Err(Stop::GiveUp(why.clone()));
+                }
+                self.others_change(&mut path.memory, None)?;
+                let value = self.any_value(&mut path.memory, kind);
+                if let Some(to) = to {
+                    self.set(path, *to, value);
+                }
+            }
+            What::Assume { is_so: Val::Unknown(_, why) } => path.memory.doubt(why),
+            What::Assume { is_so } => {
+                let is_so = self.bit(path, is_so)?;
+                self.need(&mut path.memory, is_so, "is told something that may not be true")?;
+            }
+            What::Call { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn ordered(&mut self, a: Term, b: Term) -> Term {
+        let (a, b) = (self.terms.make(Op::Float(FloatOp::Eq), 1, &[a, a]), self.terms.make(Op::Float(FloatOp::Eq), 1, &[b, b]));
+        self.terms.and(a, b)
+    }
+
+    /// One value for both ways, if they're numbers.
+    fn mixed(&mut self, when: Term, yes: &Value, no: &Value) -> Option<Value> {
+        match (yes, no) {
+            (Value::One(Atom::Num(yes)), Value::One(Atom::Num(no))) if self.terms.width(*yes) == self.terms.width(*no) && self.terms.is_set(*yes) == self.terms.is_set(*no) => {
+                Some(Value::One(Atom::Num(self.terms.make(Op::If, self.terms.width(*yes), &[when, *yes, *no]))))
+            }
+            (Value::Many(yes), Value::Many(no)) if yes.len() == no.len() => {
+                std::iter::zip(yes.iter(), no.iter()).map(|(yes, no)| if yes == no { Some(yes.clone()) } else { self.mixed(when, yes, no) }).collect::<Option<Vec<_>>>().map(|one| Value::Many(one.into()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn free(&mut self, memory: &mut Memory, at: Atom) -> Res<()> {
+        if let Some(obj) = self.given_back(memory, at)? {
+            memory.free(obj);
+        }
+        Ok(())
+    }
+
+    fn math(&mut self, memory: &mut Memory, op: Math, bits: u8, a: Atom, b: Atom, big: Big) -> Res<Atom> {
+        // With addresses, what stays in the same object stays known
+        match (op, a, b) {
+            // The first of some fields that share a number gets set, and the bits beside it stay unset
+            (Math::And, Atom::Junk, Atom::Num(one)) | (Math::And, Atom::Num(one), Atom::Junk) if self.terms.value(one).is_some_and(|one| one > 0) => {
+                let unset = self.never_set(memory, bits);
+                return Ok(Atom::Num(self.terms.make(Op::And, bits, &[unset, one])));
+            }
+            (_, Atom::Junk, _) | (_, _, Atom::Junk) => {
+                // It could be 0, or too big
+                if matches!(op, Math::DivU | Math::DivS | Math::RemU | Math::RemS) || big != Big::Wraps {
+                    memory.doubt(NEVER_SET);
+                }
+                return Ok(Atom::Junk);
+            }
+            (Math::Sub, Atom::Ptr(one, at), Atom::Ptr(other, other_at)) if one == other => {
+                if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
+                    let is_big = self.is_before(memory, one, at, other_at, false)?;
+                    self.is_too_big(memory, is_big, big == Big::CrashesU, big != Big::CrashesU)?;
+                }
+                return Ok(Atom::Num(self.terms.make(Op::Sub, 64, &[at, other_at])));
+            }
+            (Math::Add, Atom::Ptr(obj, at), Atom::Num(more)) | (Math::Add, Atom::Num(more), Atom::Ptr(obj, at)) => {
+                let new = self.terms.plus(at, more);
+                self.steps_too_far(memory, obj, (at, new), (new, at), big)?;
+                return Ok(Atom::Ptr(obj, new));
+            }
+            (Math::Sub, Atom::Ptr(obj, at), Atom::Num(less)) => {
+                let new = self.terms.make(Op::Sub, 64, &[at, less]);
+                self.steps_too_far(memory, obj, (at, new), (at, new), big)?;
+                return Ok(Atom::Ptr(obj, new));
+            }
+            (Math::And, Atom::Ptr(obj, at), Atom::Num(low)) if self.terms.value(low).is_some_and(|one| one < self.object(memory, obj).map_or(0, |one| one.align as u128)) => {
+                return Ok(Atom::Num(self.terms.make(Op::And, 64, &[at, low])));
+            }
+            _ => {}
+        }
+        let (Some(a), Some(b)) = (self.number(memory, a)?, self.number(memory, b)?) else { return Ok(Atom::Junk) };
+        let terms = &mut self.terms;
+        let term_op = match op {
+            Math::Add => Op::Add,
+            Math::Sub => Op::Sub,
+            Math::Mul => Op::Mul,
+            Math::DivU => Op::DivU,
+            Math::DivS => Op::DivS,
+            Math::RemU => Op::RemU,
+            Math::RemS => Op::RemS,
+            Math::And => Op::And,
+            Math::Or => Op::Or,
+            Math::Xor => Op::Xor,
+            Math::Shl => Op::Shl,
+            Math::ShrU => Op::ShrU,
+            Math::ShrS => Op::ShrS,
+            Math::Ones => return Ok(Atom::Num(terms.make(Op::Ones, bits, &[a]))),
+            Math::Leading => return Ok(Atom::Num(terms.make(Op::Leading, bits, &[a]))),
+            Math::Reversed => return Ok(Atom::Num(terms.make(Op::Reversed, bits, &[a]))),
+        };
+        let (crashes, undefined) = (matches!(big, Big::CrashesS | Big::CrashesU), !matches!(big, Big::CrashesS | Big::CrashesU | Big::Wraps));
+        match op {
+            Math::DivU | Math::DivS | Math::RemU | Math::RemS => {
+                let is_zero = terms.is(b, 0);
+                let fine = terms.not(is_zero);
+                if undefined {
+                    self.need(memory, fine, "may divide by 0")?;
+                } else if !self.ask(memory, fine)? {
+                    return Err(Stop::Crash);
+                }
+                if matches!(op, Math::DivS | Math::RemS) {
+                    let (is_least, is_minus) = (self.terms.is(a, 1 << (bits - 1)), self.terms.is(b, mask(bits)));
+                    let is_big = self.terms.and(is_least, is_minus);
+                    self.is_too_big(memory, is_big, crashes, undefined)?;
+                }
+            }
+            Math::Shl | Math::ShrU | Math::ShrS if undefined => {
+                let width = self.terms.number(bits as u128, bits);
+                // so few bits that the width itself doesn't fit: then no shift is too far
+                if self.terms.value(width) == Some(bits as u128) {
+                    let fine = self.terms.less(b, width, false);
+                    self.need(memory, fine, "may shift by too many bits")?;
+                }
+            }
+            _ => {}
+        }
+        let result = self.terms.make(term_op, bits, &[a, b]);
+        if matches!(op, Math::Add | Math::Sub | Math::Mul) {
+            for (signed, counts) in [(true, matches!(big, Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth)), (false, matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth))] {
+                if counts {
+                    let is_big = self.wraps(op, bits, a, b, result, signed)?;
+                    self.is_too_big(memory, is_big, crashes, undefined)?;
+                }
+            }
+        }
+        Ok(Atom::Num(result))
+    }
+
+    /// From one place to the next, as a calculation with numbers. It wraps if the second pair stands the wrong way round.
+    fn steps_too_far(&mut self, memory: &mut Memory, obj: Obj, (from, to): (Term, Term), wrong: (Term, Term), big: Big) -> Res<()> {
+        let (crashes, undefined) = (matches!(big, Big::CrashesS | Big::CrashesU), !matches!(big, Big::CrashesS | Big::CrashesU | Big::Wraps));
+        if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
+            let is_big = self.is_before(memory, obj, wrong.0, wrong.1, false)?;
+            self.is_too_big(memory, is_big, crashes, undefined)?;
+        }
+        if matches!(big, Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth) {
+            // Two addresses in the same thing are less than half of all numbers apart
+            let is_in = self.is_in(memory, obj, to)?;
+            if memory.facts.decide(&mut self.terms, is_in) != Some(true) {
+                let base = self.base(memory, obj)?;
+                let (a, more, result) = (self.terms.plus(base, from), self.terms.make(Op::Sub, 64, &[to, from]), self.terms.plus(base, to));
+                let wraps = self.wraps(Math::Add, 64, a, more, result, true)?;
+                self.is_too_big(memory, wraps, crashes, undefined)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_too_big(&mut self, memory: &mut Memory, is_big: Term, crashes: bool, undefined: bool) -> Res<()> {
+        if undefined {
+            let fine = self.terms.not(is_big);
+            self.need(memory, fine, "may get a number that's too big")?;
+        } else if crashes && self.ask(memory, is_big)? {
+            return Err(Stop::Crash);
+        }
+        Ok(())
+    }
+
+    fn wraps(&mut self, op: Math, bits: u8, a: Term, b: Term, result: Term, signed: bool) -> Res<Term> {
+        let terms = &mut self.terms;
+        Ok(match (op, signed) {
+            (Math::Add, false) => terms.less(result, a, false),
+            (Math::Sub, false) => terms.less(a, b, false),
+            (Math::Mul, _) => {
+                if bits > 64 {
+                    return give_up("multiplies very big numbers");
+                }
+                let (wide_a, wide_b, wide) = (terms.resize(a, bits * 2, signed), terms.resize(b, bits * 2, signed), terms.resize(result, bits * 2, signed));
+                let exact = terms.make(Op::Mul, bits * 2, &[wide_a, wide_b]);
+                let same = terms.equal(exact, wide);
+                terms.not(same)
+            }
+            _ => {
+                let zero = terms.number(0, bits);
+                let b_below = terms.less(b, zero, true);
+                let (smaller, bigger) = (terms.less(result, a, true), terms.less(a, result, true));
+                let (if_below, if_not) = if op == Math::Add { (bigger, smaller) } else { (smaller, bigger) };
+                terms.make(Op::If, 1, &[b_below, if_below, if_not])
+            }
+        })
+    }
+
+    pub fn compare(&mut self, memory: &mut Memory, op: Compare, bits: u8, a: Atom, b: Atom) -> Res<Atom> {
+        let (mut a, mut b) = (self.first_of(a), self.first_of(b));
+        if a != b && matches!(op, Compare::Equal | Compare::Differs) && !matches!((a, b), (Atom::Junk, _) | (_, Atom::Junk)) {
+            a = self.null_code(memory, a)?.map_or(a, Atom::Num);
+            b = self.null_code(memory, b)?.map_or(b, Atom::Num);
+            // Something like C's `SIG_IGN`, which is 1 and no function at all
+            if let (Atom::Handed(source), Atom::Num(one)) | (Atom::Num(one), Atom::Handed(source)) = (a, b)
+                && self.unit(self.about(source).unit).code_may_be_null && self.terms.value(one) != Some(0) {
+                return Ok(Atom::Num(self.anything(memory, 1)));
+            }
+        }
+        let is_small = |machine: &Self, one: Atom| matches!(one, Atom::Num(one) if machine.terms.value(one).is_some_and(|one| one < 4096));
+        let (a, b) = match (a, b) {
+            (Atom::Junk, _) | (_, Atom::Junk) => return Ok(Atom::Junk),
+            // What's gone has left its address behind. That isn't null, but something else can lie there by now
+            (Atom::Ptr(obj, at), other) | (other, Atom::Ptr(obj, at))
+                if self.is_gone(memory, obj) && !matches!((op, other), (Compare::Equal | Compare::Differs, Atom::Ptr(same, _)) if same == obj) =>
+            {
+                let is_null = matches!(other, Atom::Num(one) if self.terms.value(one) == Some(0)) && self.terms.value(at) == Some(0);
+                let is_known = is_null && matches!(op, Compare::Equal | Compare::Differs);
+                return Ok(Atom::Num(if is_known { self.terms.boolean(op == Compare::Differs) } else { self.anything(memory, 1) }));
+            }
+            (Atom::Ptr(one, at), Atom::Ptr(other, other_at)) if one == other => {
+                let result = match op {
+                    Compare::Equal | Compare::Differs => {
+                        let same = self.terms.equal(at, other_at);
+                        if op == Compare::Equal { same } else { self.terms.not(same) }
+                    }
+                    Compare::LessU | Compare::LessS => self.is_before(memory, one, at, other_at, false)?,
+                    Compare::AtMostU | Compare::AtMostS => self.is_before(memory, one, at, other_at, true)?,
+                };
+                return Ok(Atom::Num(result));
+            }
+            (Atom::Ptr(obj, at), Atom::Num(small)) | (Atom::Num(small), Atom::Ptr(obj, at))
+                if matches!(op, Compare::Equal | Compare::Differs) && is_small(self, Atom::Num(small)) && (self.terms.value(small) == Some(0) || self.has_size(memory, obj)?) =>
+            {
+                // Nothing lies at such a small address, but whoever goes far enough away from something can get there
+                let is_in = self.is_in(memory, obj, at)?;
+                let same = if memory.facts.decide(&mut self.terms, is_in) == Some(true) {
+                    self.terms.boolean(false)
+                } else {
+                    let base = self.base(memory, obj)?;
+                    let number = self.terms.plus(base, at);
+                    let (same, is_out) = (self.terms.equal(number, small), self.terms.not(is_in));
+                    self.terms.and(is_out, same)
+                };
+                return Ok(Atom::Num(if op == Compare::Equal { same } else { self.terms.not(same) }));
+            }
+            (one, other) if matches!(op, Compare::Equal | Compare::Differs) && (is_small(self, one) && !matches!(other, Atom::Num(_) | Atom::Ptr(..)) || is_small(self, other) && !matches!(one, Atom::Num(_) | Atom::Ptr(..))) => {
+                return Ok(Atom::Num(self.terms.boolean(op == Compare::Differs)));
+            }
+            (Atom::Ptr(one, at), Atom::Ptr(other, other_at)) if matches!(op, Compare::Equal | Compare::Differs) => {
+                // Two things that are there at the same time lie in different places, except for constants and what has no size
+                let mut is_apart = self.are_apart(memory, one, other)?;
+                for (obj, at) in [(one, at), (other, other_at)] {
+                    let size = self.object(memory, obj)?.size;
+                    let is_in = self.terms.less(at, size, false);
+                    is_apart &= memory.facts.decide(&mut self.terms, is_in) == Some(true);
+                }
+                let result = if is_apart { self.terms.boolean(op == Compare::Differs) } else { self.anything(memory, 1) };
+                return Ok(Atom::Num(result));
+            }
+            (Atom::Handed(one), Atom::Handed(other)) if one == other && matches!(op, Compare::Equal | Compare::Differs) => {
+                return Ok(Atom::Num(self.terms.boolean(op == Compare::Equal)));
+            }
+            (Atom::Code(_) | Atom::Handed(_), _) | (_, Atom::Code(_) | Atom::Handed(_)) => return Ok(Atom::Num(self.anything(memory, 1))),
+            _ => {
+                let (Some(a), Some(b)) = (self.number(memory, a)?, self.number(memory, b)?) else { return Ok(Atom::Junk) };
+                (a, b)
+            }
+        };
+        let terms = &mut self.terms;
+        if terms.width(a) != bits || terms.width(b) != bits {
+            return give_up("compares numbers of different sizes");
+        }
+        Ok(Atom::Num(match op {
+            Compare::Equal => terms.equal(a, b),
+            Compare::Differs => {
+                let same = terms.equal(a, b);
+                terms.not(same)
+            }
+            Compare::LessU => terms.less(a, b, false),
+            Compare::LessS => terms.less(a, b, true),
+            Compare::AtMostU => terms.at_most(a, b, false),
+            Compare::AtMostS => terms.at_most(a, b, true),
+        }))
+    }
+
+    fn turn(&mut self, memory: &mut Memory, how: Turn, into: &Kind, a: Atom) -> Res<Atom> {
+        if how == Turn::Same {
+            return Ok(a);
+        }
+        let Some(a) = self.number(memory, a)? else { return Ok(Atom::Junk) };
+        let (Kind::Num(bits) | Kind::Float(bits)) = *into else { return give_up("turns something into something odd") };
+        let op = match how {
+            Turn::Cut | Turn::WiderU | Turn::WiderS => return Ok(Atom::Num(self.terms.resize(a, bits, how == Turn::WiderS))),
+            Turn::ToNumU => FloatOp::ToU,
+            Turn::ToNumS => FloatOp::ToS,
+            Turn::FromNumU => FloatOp::FromU,
+            Turn::FromNumS => FloatOp::FromS,
+            Turn::ToFloat if self.terms.width(a) != bits => FloatOp::ToFloat,
+            Turn::ToFloat | Turn::Same => return Ok(Atom::Num(a)),
+        };
+        Ok(Atom::Num(self.terms.make(Op::Float(op), bits, &[a])))
+    }
+
+    // --- where it goes on
+
+    fn end_of_block(&mut self, path: &mut Path, end: &End, until: Until) -> Res<Next> {
+        match end {
+            End::Goto(jump) => self.jump(path, jump)?,
+            End::If { when, yes, no } => {
+                let when = self.bit(path, when)?;
+                let jump = if self.ask(&path.memory, when)? { yes } else { no };
+                self.jump(path, jump)?;
+            }
+            End::Switch { on, bits, cases, other } => {
+                let atom = self.atom_of(path, on)?;
+                let on = self.number_set(&mut path.memory, atom)?;
+                debug_assert_eq!(self.terms.width(on), *bits);
+                if let Some(value) = self.terms.value(on) {
+                    let jump = cases.iter().find(|one| one.0 == value).map_or(other, |one| &one.1);
+                    self.jump(path, jump)?;
+                    return Ok(Next::Goes);
+                }
+                // All numbers that lead to the same place are one way to go
+                let mut ways: Vec<(&Jump, Term)> = vec![];
+                let mut is_none = self.terms.yes();
+                for (value, jump) in cases {
+                    let is_this = self.terms.is(on, *value);
+                    let is_not = self.terms.not(is_this);
+                    is_none = self.terms.and(is_none, is_not);
+                    match ways.iter_mut().find(|one| one.0.to == jump.to && one.0.with == jump.with) {
+                        Some(way) => way.1 = self.terms.or(way.1, is_this),
+                        None => ways.push((jump, is_this)),
+                    }
+                }
+                ways.push((other, is_none));
+                let mut open = vec![];
+                for (jump, when) in ways {
+                    match path.memory.facts.decide(&mut self.terms, when) {
+                        Some(true) => {
+                            self.jump(path, jump)?;
+                            return Ok(Next::Goes);
+                        }
+                        Some(false) => {}
+                        None => open.push(Choice::Is(when)),
+                    }
+                }
+                return Err(Stop::Fork(open));
+            }
+            End::Give(val) => {
+                let value = match val {
+                    Some(val) => self.val(path, val)?,
+                    None => Value::One(Atom::Junk),
+                };
+                return self.give(path, value, until);
+            }
+            End::Crash(_) => return Err(Stop::Crash),
+            End::Never => return Err(Stop::Undefined("may get to a place that it's never supposed to reach".into())),
+        }
+        Ok(Next::Goes)
+    }
+
+    fn jump(&mut self, path: &mut Path, jump: &Jump) -> Res<()> {
+        let mut values = Vec::with_capacity(jump.with.len());
+        for one in &jump.with {
+            values.push(self.val(path, one)?);
+        }
+        let frame = path.frames.last_mut().unwrap();
+        let unit = frame.unit.clone();
+        (frame.block, frame.step) = (jump.to, 0);
+        for ((reg, _), value) in std::iter::zip(&function(&unit, frame.fun).blocks[jump.to as usize].params, values) {
+            self.set(path, *reg, value);
+        }
+        Ok(())
+    }
+
+    fn give(&mut self, path: &mut Path, value: Value, until: Until) -> Res<Next> {
+        if path.frames.len() == 1 && !matches!(until, Until::Given(1)) {
+            self.gave(path, &value)?;
+            return Ok(Next::Ends);
+        }
+        let frame = path.frames.pop().unwrap();
+        frame.rooms.iter().for_each(|one| path.memory.free(*one));
+        if matches!(until, Until::Given(depth) if depth == path.frames.len() + 1) {
+            path.given = Some(value);
+        } else if let Some(to) = frame.to {
+            self.set(path, to, value);
+        }
+        Ok(Next::Goes)
+    }
+
+    /// The function crashes, and so does whoever called it, up to somebody who has something to do then.
+    fn crash(&mut self, path: &mut Path, until: Until) -> Res<Next> {
+        loop {
+            if path.frames.len() == 1 || matches!(until, Until::Given(depth) if path.frames.len() == depth) {
+                self.checks.crashes = true;
+                self.ended(path, None);
+                return Ok(Next::Ends);
+            }
+            let frame = path.frames.pop().unwrap();
+            if path.started.contains(&frame.fun) {
+                Rc::make_mut(&mut path.started).retain(|one| *one != frame.fun); // that wasn't a start
+            }
+            frame.rooms.iter().for_each(|one| path.memory.free(*one));
+            if let Some(jump) = &frame.if_crash {
+                self.jump(path, jump)?;
+                return Ok(Next::Goes);
+            }
+        }
+    }
+
+    // --- calls
+
+    #[allow(clippy::too_many_arguments)]
+    fn call(&mut self, path: &mut Path, to: Option<Reg>, kind: &Kind, who: &Who, (args, kinds): (Vec<Value>, &[(Val, Kind)]), if_crash: Option<&Jump>) -> Res<Next> {
+        let unit = path.frames.last().unwrap().fun.0;
+        let (target, name, code) = match who {
+            Who::Known(name) => (self.target(unit, *name), self.unit(unit).name(*name).clone(), None),
+            Who::Value(val) => match self.atom_of(path, val)? {
+                Atom::Code(at) => (self.codes[at as usize].target, self.codes[at as usize].name.clone(), Some(at)),
+                Atom::Junk => return give_up("calls something that was never set"),
+                Atom::Handed(source) => {
+                    self.is_called(&mut path.memory, source)?;
+                    self.checks.has_unseen = true;
+                    return self.unseen(path, None, to, kind, &args, if_crash);
+                }
+                _ => return give_up("calls an address that nobody knows"),
+            },
+        };
+        let mut target = target;
+        if let Target::Fun(fun) = target {
+            let is_ours = function(&self.unit(fun.0), fun).is_ours;
+            if self.checks.has_rules(fun) {
+                self.called(path, fun, code, &args)?;
+            }
+            if is_ours && self.plan.by_lines.contains(&fun) {
+                let rules = self.lines_say(path, fun, &args)?;
+                let next = self.unseen(path, Some(fun), to, kind, &args, if_crash)?;
+                if let Some(Value::One(Atom::Num(number))) = to.map(|to| path.frames.last().unwrap().registers[to as usize].clone()) {
+                    for rule in rules {
+                        let Test::Ranges(ranges, signed) = &rule.test else { continue };
+                        let fits = self.fits(number, ranges, *signed);
+                        self.know(&mut path.memory, fits)?;
+                    }
+                }
+                return Ok(next);
+            }
+        }
+        if let Target::Fun(fun) = target
+            && self.program.starts.contains(&fun)
+        {
+            if path.started.contains(&fun) || path.frames.iter().any(|one| one.fun == fun) {
+                // It's over, or it has led here
+                self.pass_by(path, None, Value::One(Atom::Junk));
+                return Ok(Next::Goes);
+            }
+            if self.example.is_none() || self.starts_are_over() || self.program.is_done(fun) {
+                return self.begins(path, fun, if_crash);
+            }
+            // In an example, it's the first time that somebody needs it
+            Rc::make_mut(&mut path.started).push(fun);
+        }
+        // A function of the project may have the name of one in the library, and then it's still itself
+        let is_ours = matches!(target, Target::Fun(fun) if function(&self.unit(fun.0), fun).is_ours);
+        let known = self.program.outside(&name).filter(|_| !is_ours).map(|one| (one.does.clone(), one.needs));
+        if let Some((_, needs)) = known.as_ref().filter(|one| one.0 != Does::Crashes)
+            && self.uses(path, *needs)
+        {
+            return Ok(Next::Ends);
+        }
+        self.checks.has_unseen |= known.is_none() && target == Target::Outside;
+        if *name == *MORE_INPUTS && self.leads_nowhere(&pieces_of(&args)) {
+            self.pass_by(path, to, junk(kind));
+            return Ok(Next::Goes);
+        }
+        match known.map(|one| one.0) {
+            Some(Does::Anything) | None => {}
+            Some(does) => return self.does(path, &does, to, kind, args, if_crash),
+        }
+        if target == Target::Outside && let Some(found) = self.program.fetched(&name) {
+            self.units = self.program.units();
+            target = found;
+        }
+        let Target::Fun(fun) = target else { return self.unseen(path, None, to, kind, &args, if_crash) };
+        if !self.fits_call(fun, to.map(|_| kind), kinds) {
+            return Err(Stop::Undefined("calls something in another way than it's written".into()));
+        }
+        if self.plan.skipped.contains(&fun) {
+            return self.unseen(path, Some(fun), to, kind, &args, if_crash);
+        }
+        if self.example.is_none() && path.frames.iter().filter(|one| one.fun == fun).count() > MOST_SAME {
+            let is_ours = function(&self.unit(fun.0), fun).is_ours;
+            self.again = Some(if is_ours { Again::ByLines(fun) } else { Again::Skip(fun) });
+            return give_up("calls itself again and again");
+        }
+        self.enter(path, fun, args, to, if_crash.cloned())?;
+        path.frames.last_mut().unwrap().through = code;
+        let above = path.frames.len() - 2;
+        path.frames[above].step += 1;
+        Ok(Next::Goes)
+    }
+
+    /// Whoever takes a function for one of another type looks for its inputs or its answer where they aren't.
+    fn fits_call(&mut self, fun: Fun, answer: Option<&Kind>, args: &[(Val, Kind)]) -> bool {
+        let unit = self.unit(fun.0);
+        let function = function(&unit, fun);
+        let gives = self.gives.entry(fun).or_insert_with(|| function.gives());
+        let fits = std::iter::zip(&function.params, args).all(|((_, one), (_, other))| one.is_like(other));
+        fits && std::iter::zip(gives, answer).all(|(one, other)| one.is_like(other))
+    }
+
+    /// If that needs something that's forbidden, there may be nothing more to find out on this path.
+    fn looks_into(&mut self, path: &Path, at: Atom) -> Res<()> {
+        match at {
+            Atom::Ptr(obj, _) if let Some(&needs) = self.needing.get(&obj) && self.uses(path, needs) => Err(Stop::Impossible),
+            _ => Ok(()),
+        }
+    }
+
+    /// Something needs this start to be over. Maybe it was long ago, and others have changed since then what it has written. Or it runs now. Nobody
+    /// looks into it here: only what's so in both cases is known afterwards.
+    fn begins(&mut self, path: &mut Path, fun: Fun, if_crash: Option<&Jump>) -> Res<Next> {
+        let start = self.program.start(fun);
+        self.checks.has_unseen |= start.is_open || !start.is_seen && self.checks.forbids(start.needs);
+        if !self.starts_are_over() && self.uses(path, start.needs) {
+            return Ok(Next::Ends);
+        }
+        let is_crash = start.may_crash && self.may_crash(path, if_crash)?;
+        if start.changes_others {
+            self.others_change(&mut path.memory, None)?;
+        }
+        if is_crash {
+            return self.crash_here(path, if_crash);
+        }
+        Rc::make_mut(&mut path.started).push(fun);
+        self.pass_by(path, None, Value::One(Atom::Junk));
+        Ok(Next::Goes)
+    }
+
+    fn starts_are_over(&self) -> bool {
+        self.example.as_ref().is_some_and(|one| one.starts_are_over)
+    }
+
+    /// Goes on behind the call, with this answer.
+    fn pass_by(&mut self, path: &mut Path, to: Option<Reg>, value: Value) {
+        if let Some(to) = to {
+            self.set(path, to, value);
+        }
+        path.frames.last_mut().unwrap().step += 1;
+    }
+
+    /// A crash in something that was only called from here.
+    fn crash_here(&mut self, path: &mut Path, if_crash: Option<&Jump>) -> Res<Next> {
+        match if_crash {
+            Some(jump) => self.jump(path, jump).map(|()| Next::Goes),
+            None => Err(Stop::Crash),
+        }
+    }
+
+    /// Nobody knows which, so the path splits.
+    fn either(&mut self, memory: &mut Memory) -> Res<bool> {
+        let bit = self.anything(memory, 1);
+        self.ask(memory, bit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn does(&mut self, path: &mut Path, does: &Does, to: Option<Reg>, kind: &Kind, args: Vec<Value>, if_crash: Option<&Jump>) -> Res<Next> {
+        let arg = |at: usize| match args.get(at) {
+            Some(Value::One(one)) => Ok(*one),
+            _ => give_up("calls something in an odd way"),
+        };
+        let null = Value::One(Atom::Num(self.terms.number(0, 64)));
+        if !matches!(does, Does::Anything | Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. } | Does::ComparesBytes) {
+            // It may change nothing, but it can still call what it's handed
+            self.handed_away(path, None, &args);
+        }
+        let value = match *does {
+            Does::Anything => return self.unseen(path, None, to, kind, &args, if_crash),
+            Does::Crashes => {
+                let pieces: Vec<Piece> = pieces_of(&args);
+                self.let_go(&mut path.memory, &pieces)?;
+                return self.crash_here(path, if_crash);
+            }
+            Does::Ends => {
+                self.ended(path, None);
+                return Ok(Next::Ends);
+            }
+            Does::Answers if self.may_crash(path, if_crash)? => return self.crash_here(path, if_crash),
+            Does::Answers => self.any_value(&mut path.memory, kind),
+            Does::Nothing => junk(kind),
+            Does::Undefined => return Err(Stop::Undefined("calls something that nobody may ever call".into())),
+            Does::Room { may_fail: true, .. } | Does::Resizes { may_fail: true, .. } if self.example.is_none() && self.either(&mut path.memory)? => null,
+            Does::Room { size, is_zero, .. } => {
+                let atom = arg(size)?;
+                let Some(size) = self.number(&mut path.memory, atom)? else { return Err(Stop::Undefined("asks for room, but not how much".into())) };
+                if !self.terms.is_set(size) {
+                    return give_up(NEVER_SET);
+                }
+                let obj = path.memory.add(Object::asked(size, 16, if is_zero { Rest::Zero } else { Rest::Unset }));
+                Value::One(Atom::Ptr(obj, self.terms.number(0, 64)))
+            }
+            Does::Frees(at) => {
+                let at = arg(at)?;
+                if !matches!(at, Atom::Num(one) if self.terms.value(one) == Some(0)) {
+                    self.free(&mut path.memory, at)?;
+                }
+                junk(kind)
+            }
+            Does::Resizes { at, size, .. } => {
+                let (at, size) = (arg(at)?, arg(size)?);
+                let (Some(old), Some(size)) = (self.given_back(&mut path.memory, at)?, self.number(&mut path.memory, size)?) else { return give_up("moves something odd") };
+                if !self.terms.is_set(size) {
+                    return give_up("moves something odd");
+                }
+                let obj = self.resized(&mut path.memory, old, size)?;
+                Value::One(Atom::Ptr(obj, self.terms.number(0, 64)))
+            }
+            Does::ComparesBytes => {
+                let (a, b, size) = (arg(0)?, arg(1)?, arg(2)?);
+                let Some(size) = self.number(&mut path.memory, size)?.filter(|one| self.terms.is_set(*one)) else { return give_up("compares something that was never set") };
+                Value::One(self.compare_bytes(&mut path.memory, a, b, size, kind)?)
+            }
+        };
+        self.pass_by(path, to, value);
+        Ok(Next::Goes)
+    }
+
+    fn compare_bytes(&mut self, memory: &mut Memory, a: Atom, b: Atom, size: Term, kind: &Kind) -> Res<Atom> {
+        let Kind::Num(bits) = *kind else { return give_up("compares something odd") };
+        let Some(sizes) = self.places(memory, size, 32).filter(|all| all.iter().all(|one| *one <= 64)) else {
+            for one in [a, b] {
+                if let Some((obj, at)) = self.place(memory, one, false)? {
+                    let end = self.object(memory, obj)?.size;
+                    self.has_room(memory, at, size, end)?;
+                }
+            }
+            return Ok(Atom::Num(self.anything(memory, bits)));
+        };
+        let [size] = sizes[..] else { return Err(Stop::Fork(sizes.iter().map(|&one| Choice::Is(self.terms.is(size, one as u128))).collect())) };
+        // Only the sign says anything
+        let half = 1 << (bits - 1);
+        let (below, above) = (self.anything_in(memory, bits, Range::from_to(half, mask(bits), bits)), self.anything_in(memory, bits, Range::from_to(1, half - 1, bits)));
+        let mut result = self.terms.number(0, bits);
+        for at in (0..size).rev() {
+            let mut both = [self.terms.no(); 2];
+            for (to, from) in std::iter::zip(&mut both, [a, b]) {
+                let from = self.further(from, at);
+                let Value::One(byte) = self.load(memory, from, &Kind::Num(8), false)? else { return give_up("compares something odd") };
+                let Some(byte) = self.number(memory, byte)? else { return give_up("compares something that was never set") };
+                *to = byte;
+            }
+            let (less, same) = (self.terms.less(both[0], both[1], false), self.terms.equal(both[0], both[1]));
+            let differs = self.terms.make(Op::If, bits, &[less, below, above]);
+            result = self.terms.make(Op::If, bits, &[same, result, differs]);
+        }
+        Ok(Atom::Num(result))
+    }
+
+    /// Something that nobody looks into. It can give anything that fits its type, and change everything that it's handed.
+    fn unseen(&mut self, path: &mut Path, fun: Option<Fun>, to: Option<Reg>, kind: &Kind, args: &[Value], if_crash: Option<&Jump>) -> Res<Next> {
+        self.checks.has_unseen |= fun.is_some();
+        let unit = fun.map(|one| self.unit(one.0));
+        let known = std::iter::zip(&unit, fun).map(|(unit, fun)| function(unit, fun)).next();
+        if self.may_crash(path, if_crash)? {
+            self.handed_away(path, fun, args);
+            let pieces = pieces_of(args);
+            self.let_go(&mut path.memory, &pieces)?;
+            self.others_change(&mut path.memory, None)?;
+            return self.crash_here(path, if_crash);
+        }
+        self.handed_away(path, fun, args);
+        // What it can't change stays as it is
+        let mut is_kept = vec![false; args.len()];
+        let mut answer_at = None;
+        if let (Some(unit), Some(function), Some(Ok(inputs))) = (&unit, known, known.map(|one| &one.inputs)) {
+            let mut is_input = vec![false; args.len()];
+            for input in inputs {
+                let is_plain = is_plain(unit, input.ty, false, &mut vec![]);
+                for part in &input.parts {
+                    let (Part::Loaded(at, _) | Part::Address(at)) = *part;
+                    (is_input[at as usize], is_kept[at as usize]) = (true, is_plain);
+                }
+            }
+            if function.answer.is_some() {
+                answer_at = is_input.iter().position(|one| !one);
+            }
+        }
+        let gone: Vec<Value> = args.iter().enumerate().filter(|one| !is_kept[one.0] && Some(one.0) != answer_at).map(|one| one.1.clone()).collect();
+        let held = self.let_go(&mut path.memory, &pieces_of(&gone))?;
+        self.others_change(&mut path.memory, None)?;
+        if fun.is_none() {
+            held.into_iter().for_each(|one| self.counts_as_set(&mut path.memory, one));
+        }
+        let mut value = None;
+        if let (Some(fun), Some(function), Some(unit)) = (fun, known, &unit) && let Some(ty) = function.answer {
+            // Its type says what it can be
+            let source = self.unknown(&mut path.memory, fun.0, ty);
+            let size = unit.size_of(ty);
+            if let Some(Value::One(Atom::Ptr(obj, at))) = answer_at.map(|at| &args[at]) {
+                self.within(&mut path.memory, *obj, *at, size)?;
+                self.write(&mut path.memory, *obj, *at, size, vec![Piece { at: 0, size, val: Atom::Later(source) }])?;
+            } else if size > 0 && *kind != Kind::Nothing {
+                let size_term = self.terms.number(size as u128, 64);
+                let mut object = Object::new(size_term, 16, Rest::Unset);
+                object.pieces.push(Piece { at: 0, size, val: Atom::Later(source) });
+                let obj = path.memory.add(object);
+                let zero = self.terms.number(0, 64);
+                value = Some(self.load(&mut path.memory, Atom::Ptr(obj, zero), kind, false)?);
+            }
+        } else if let Some(at) = answer_at {
+            self.let_go(&mut path.memory, &pieces_of(&args[at..=at]))?;
+        }
+        let value = value.unwrap_or_else(|| self.any_value(&mut path.memory, kind));
+        self.pass_by(path, to, value);
+        Ok(Next::Goes)
+    }
+
+    /// Nobody knows whether it crashes. That only matters if somebody notices: this function, or one that has called it with somewhere to go then.
+    fn may_crash(&mut self, path: &mut Path, if_crash: Option<&Jump>) -> Res<bool> {
+        if self.example.is_some() {
+            return Ok(false);
+        }
+        let below = path.frames.iter().skip(1).map(|one| one.if_crash.as_ref()).chain([if_crash]);
+        let is_watched = std::iter::zip(&path.frames, below).any(|(one, jump)| jump.is_some_and(|jump| self.matters(one.fun, jump.to)));
+        self.checks.crashes |= !is_watched;
+        Ok(is_watched && self.either(&mut path.memory)?)
+    }
+
+    /// Nobody follows this value any longer.
+    pub fn lose(&mut self, memory: &Memory, pieces: &[Piece]) {
+        if self.example.is_some() {
+            return;
+        }
+        let codes = self.codes_in(memory, pieces);
+        self.checks.gone.extend(codes);
+    }
+
+    /// The functions that a value leads to.
+    pub fn codes_in(&self, memory: &Memory, pieces: &[Piece]) -> Vec<u32> {
+        let (mut found, mut seen, mut todo) = (vec![], FxHashSet::default(), pieces.to_vec());
+        while let Some(one) = todo.pop() {
+            match one.val {
+                Atom::Code(at) => found.push(at),
+                Atom::Ptr(obj, _) if seen.insert(obj) => {
+                    if let Ok(object) = self.object(memory, obj) {
+                        todo.extend(&object.pieces);
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
+pub fn is_over(path: &Path, until: Until) -> bool {
+    let Until::Round { depth, first, inside } = until else { return false };
+    let block = path.frames.last().unwrap().block;
+    path.frames.len() < depth || path.frames.len() == depth && (block == first || !inside.contains(&block))
+}
+
+/// The same value with another one in this place.
+fn with(into: &Value, at: &[u32], val: Value) -> Option<Value> {
+    let Some((&first, rest)) = at.split_first() else { return Some(val) };
+    let Value::Many(all) = into else { return None };
+    let mut all = all.to_vec();
+    let old = all.get(first as usize)?;
+    all[first as usize] = with(old, rest, val)?;
+    Some(Value::Many(all.into()))
+}
+
+pub fn pieces_of(values: &[Value]) -> Vec<Piece> {
+    let mut found = vec![];
+    for one in values {
+        match one {
+            Value::One(val) => found.push(Piece { at: 0, size: 8, val: *val }),
+            Value::Many(all) => found.extend(pieces_of(all)),
+        }
+    }
+    found
+}
+
+/// Nothing in it can be changed by who gets it, or leads to something that can. `is_fixed`: it belongs to something that never changes.
+pub fn is_plain(unit: &Unit, ty: TypeId, is_fixed: bool, seen: &mut Vec<(TypeId, bool)>) -> bool {
+    if seen.contains(&(ty, is_fixed)) {
+        return true;
+    }
+    seen.push((ty, is_fixed));
+    let is_fixed_there = |access: Access| access == Access::Fixed || is_fixed && access == Access::Alone;
+    match &unit.types[ty as usize] {
+        Type::Num { .. } | Type::Float { .. } => true,
+        Type::Address { to, access, .. } => is_fixed_there(*access) && is_plain(unit, *to, true, seen),
+        Type::List { item, access, .. } => is_fixed_there(*access) && is_plain(unit, *item, true, seen),
+        Type::Array { item, .. } => is_plain(unit, *item, is_fixed, seen),
+        Type::Struct { fields, .. } => fields.iter().all(|one| is_plain(unit, one.ty, is_fixed, seen)),
+        Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).all(|one| is_plain(unit, one.ty, is_fixed, seen)),
+        Type::Code => false,
+        Type::Unknown { size, .. } => *size == 0,
+    }
+}

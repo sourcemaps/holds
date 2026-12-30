@@ -1,0 +1,91 @@
+# holds
+
+Checks short comments in your code, and says where they aren't true.
+
+> **Experimental.** This first version is for **Rust** on **Linux (x64)**. Its answers can be wrong, so don't rely on it for anything that matters yet.
+
+```rust
+// holds: uses nothing
+pub fn price(month: u8 /* holds: 1..=12 */) -> u32 {
+    if month == 12 { 80 } else { 100 }
+}
+
+// holds: uses nothing
+pub fn greet() {
+    println!("hello");
+}
+
+pub fn order() -> u32 {
+    price(13)
+}
+```
+
+```
+$ holds check src/lib.rs
+src/lib.rs
+  WRONG  line 7: greet breaks its promise: it prints
+  WRONG  line 12: order calls price: that doesn't fit, always
+
+3 things checked: 1 ok, 2 wrong, 0 open
+```
+
+It doesn't guess. It reads what the Rust compiler makes from your code, follows the calls, and lets a prover (Z3) look for an input that breaks what the comment says.
+
+## Install
+
+```
+npm install -g holds
+```
+
+You need:
+- Linux on x64, from about 2020 on (glibc 2.30 or newer; Alpine doesn't work yet), and Node 18 or newer
+- Rust from 1.85 on (`rustc` and `cargo`). `holds` uses the version that your project uses, and never installs or updates one.
+- the dependencies of your project, already downloaded. If you've built it once, they're there.
+
+## Comments
+
+| Comment | Meaning |
+|---|---|
+| `// holds: uses nothing` | the function below touches nothing outside of itself: no files, no clock, no output |
+| `// holds: uses files, clock` | it may use these and nothing else |
+| `// holds: gives 1..=12` | which values it returns |
+| `month: u8 /* holds: 1..=12 */` | which values may come in; every call is checked |
+
+Words for `uses`: `arguments`, `clock`, `computer`, `environment`, `exit`, `files`, `folder`, `keyboard`, `network`, `prints`, `process`, `programs`, `random`, `terminal`, `threads`, `user`, `waits`.
+
+## Answers
+
+- **ok**: it found no way to break it, and it looked at all of them.
+- **WRONG**: there's an input that breaks it, or a use that you didn't allow.
+- **open**: it can't tell, and says why. That's no mistake in your code.
+
+```
+holds check FILE...          show what's wrong or open
+holds check --all FILE...    also show what's fine, and what each function uses
+holds check --json FILE...   one JSON object per line, for editors and agents
+holds serve PROJECT          stay in memory, for answers while you type
+```
+
+It ends with 0 if everything holds, 1 if something is wrong, 2 if something is open, and 3 if it can't check.
+
+## What it can't do yet
+
+- **Generic functions:** it checks them for the types that your project uses them with. In a library that nobody calls, they stay open.
+- **Tests and other systems:** functions that only tests have, or that `#[cfg(..)]` leaves out here, stay open.
+- **Shared data:** what's behind a lock, a raw pointer or an `.await` is often open.
+- **Loops and big sums:** if a proof takes too long, the answer is open, never a guess.
+- **C code that you link:** it can't look inside.
+
+Did it say "ok" to something that's wrong? That's the worst fault it can have, so please [tell us](https://github.com/sourcemaps/holds/issues), with a small example.
+
+## What it does on your computer
+
+It runs `cargo check --offline` and `rustc` on your project, in a folder of its own. So build scripts and macros of your dependencies run, just as in a build: only check code that you'd also build. It keeps its results in `~/.cache/holds` (or where `HOLDS_CACHE` says), which can get as big as your `target` folder. `holds` itself uses no network.
+
+## Build it yourself
+
+The code is on [GitHub](https://github.com/sourcemaps/holds). `./build.sh` fetches the prover, builds everything and puts it into `dist/`, and `./test.sh` runs the tests. `DESIGN.md` says how it works, and `ADAPTERS.md` how to teach it another language.
+
+## Licence
+
+Apache-2.0. `holds` contains Z3 and some Rust libraries; their licences are in `THIRD-PARTY-LICENSES.txt`.

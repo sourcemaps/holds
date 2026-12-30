@@ -1,0 +1,188 @@
+//! One answer for each function, and how it's written.
+
+use super::ask::Verdict;
+use super::words::Needs;
+use crate::lang::{Loose, Trouble};
+
+#[derive(Clone, Debug)]
+pub struct Question {
+    pub line: u32,
+    pub what: String,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Answer {
+    pub file: String,
+    pub function: String,
+    pub first: u32,
+    pub last: u32,
+    /// It's about a constant, and there's no function to say something about.
+    pub is_value: bool,
+    pub needs: Needs,
+    pub open: Option<String>,
+    /// What stands behind `uses`.
+    pub allowed: Option<Needs>,
+    /// Does it really get to something that its line doesn't allow? Only asked if it calls such a thing.
+    pub breaks: Option<Verdict>,
+    pub types: Vec<Question>,
+    /// Something about it takes longer, and it isn't said before that's known, too.
+    pub is_missing: bool,
+}
+
+/// Exit numbers of `check`: what somebody has to do now.
+pub const FINE: i32 = 0;
+pub const WRONG: i32 = 1;
+pub const OPEN: i32 = 2;
+pub const BROKEN: i32 = 3;
+
+impl Answer {
+    pub fn promise(&self) -> Option<&'static str> {
+        self.allowed?;
+        let is_broken = matches!(self.breaks, Some(Verdict::Mistake(_)));
+        Some(if is_broken { "broken" } else if self.not_allowed(self.needs) != Needs::NOTHING || self.open.is_some() { "open" } else { "kept" })
+    }
+
+    /// Which of these does its line leave out? Nothing if there's no line.
+    pub fn not_allowed(&self, needs: Needs) -> Needs {
+        let Some(allowed) = self.allowed else { return Needs::NOTHING };
+        // Whoever may use files may also use what is open already
+        needs.without(allowed).without(if allowed.0 & Needs::OPENS.0 != 0 { Needs::OPEN } else { Needs::NOTHING })
+    }
+
+    /// Why nobody can say whether it keeps its promise, if `open` doesn't say it.
+    fn why_open(&self) -> Option<String> {
+        if self.open.is_some() || self.promise() != Some("open") {
+            return None;
+        }
+        let words: Vec<&str> = self.not_allowed(self.needs).words().collect();
+        let why = match &self.breaks {
+            Some(Verdict::Unsure(why)) => format!("it may get to something that needs {}, but no input shows that: {why}", words.join(", ")),
+            _ => format!("it names something that needs {}", words.join(", ")),
+        };
+        Some(why)
+    }
+
+    /// The same function in another build of the same code, or made for other types: whatever is worse counts.
+    pub fn merge(&mut self, other: Answer) {
+        self.needs |= other.needs;
+        self.open = self.open.take().or(other.open);
+        self.allowed = self.allowed.or(other.allowed);
+        match (&mut self.breaks, other.breaks) {
+            (Some(one), Some(other)) => one.and(other),
+            (one, other) => *one = one.take().or(other),
+        }
+        self.is_missing |= other.is_missing;
+        other.types.into_iter().for_each(|one| self.add(one));
+    }
+
+    /// The same function in another build, which does some things differently. What comes out differently there says which build that is.
+    pub fn merge_build(&mut self, mut other: Answer, build: &str) {
+        for new in &mut other.types {
+            let old = self.types.iter().find(|one| (one.line, &one.what) == (new.line, &new.what));
+            if old.is_none_or(|old| std::mem::discriminant(&old.verdict) != std::mem::discriminant(&new.verdict)) {
+                new.what += &format!(" ({build})");
+            }
+        }
+        self.merge(other);
+    }
+
+    /// Never two answers for the same question: the worse one counts.
+    pub fn add(&mut self, new: Question) {
+        match self.types.iter_mut().find(|one| (one.line, &one.what) == (new.line, &new.what)) {
+            Some(one) => one.verdict.and(new.verdict),
+            None => self.types.push(new),
+        }
+    }
+
+    pub fn exit_number(&self) -> i32 {
+        let is = |test: fn(&Verdict) -> bool| self.types.iter().any(|one| test(&one.verdict));
+        match self.promise() {
+            Some("broken") => WRONG,
+            _ if is(|one| matches!(one, Verdict::Mistake(_))) => WRONG,
+            Some("open") => OPEN,
+            _ if is(|one| matches!(one, Verdict::Unsure(_))) => OPEN,
+            _ => FINE,
+        }
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        if self.is_value { self.types.iter().map(|one| value_json(&self.file, Some(&self.function), one)).collect() } else { vec![self.json()] }
+    }
+
+    fn json(&self) -> String {
+        let needs: Vec<String> = self.needs.words().map(text).collect();
+        let open = self.open.as_deref().map_or("null".into(), text);
+        let mut said = format!(
+            r#"{{"file": {}, "function": {}, "first": {}, "last": {}, "needs": [{}], "open": {open}"#,
+            text(&self.file), text(&self.function), self.first, self.last, needs.join(", ")
+        );
+        if let Some(promise) = self.promise() {
+            said += &format!(r#", "promise": "{promise}""#);
+        }
+        if let Some(why) = self.why_open() {
+            said += &format!(r#", "why": {}"#, text(&why));
+        }
+        if !self.types.is_empty() {
+            let each: Vec<String> = self.types.iter().map(|one| format!("{{{}}}", one.json())).collect();
+            said += &format!(r#", "types": [{}]"#, each.join(", "));
+        }
+        said + "}"
+    }
+}
+
+impl Question {
+    fn json(&self) -> String {
+        let (verdict, more) = match &self.verdict {
+            Verdict::Ok => ("ok", String::new()),
+            Verdict::Unsure(why) => ("unsure", format!(r#", "why": {}"#, text(why))),
+            Verdict::Mistake(at) => ("mistake", format!(r#", "at": {}"#, text(at))),
+        };
+        format!(r#""line": {}, "what": {}, "verdict": "{verdict}"{more}"#, self.line, text(&self.what))
+    }
+}
+
+/// For what's kept until the next call.
+pub fn verdict_json(one: &Verdict) -> serde_json::Value {
+    match one {
+        Verdict::Ok => serde_json::json!(true),
+        Verdict::Unsure(why) => serde_json::json!([&**why]),
+        Verdict::Mistake(at) => serde_json::json!(at),
+    }
+}
+
+pub fn verdict_from(one: &serde_json::Value) -> Option<Verdict> {
+    match one {
+        serde_json::Value::Bool(true) => Some(Verdict::Ok),
+        serde_json::Value::Array(why) => Some(Verdict::Unsure(why.first()?.as_str()?.into())),
+        serde_json::Value::String(at) => Some(Verdict::Mistake(at.clone())),
+        _ => None,
+    }
+}
+
+/// A line about a value that belongs to no function.
+pub fn loose_json(one: &Loose) -> String {
+    value_json(&one.file, one.name.as_deref(), &Question { line: one.line, what: one.what.clone(), verdict: Verdict::Unsure(one.why.clone()) })
+}
+
+/// If it isn't fine, that comes as an error, because there's no function that could say it.
+fn value_json(file: &str, name: Option<&str>, one: &Question) -> String {
+    let (key, who) = name.map_or(Default::default(), |one| (format!(r#", "name": {}"#, text(one)), format!("{one} ")));
+    let error = match &one.verdict {
+        Verdict::Ok => None,
+        Verdict::Unsure(why) => Some(format!("{who}{}, and nobody knows whether that's fine: {why}", one.what)),
+        Verdict::Mistake(_) => Some(format!("{who}{} with something that doesn't fit", one.what)),
+    };
+    let error = error.map_or(String::new(), |one| format!(r#", "error": {}"#, text(&one)));
+    format!(r#"{{"file": {}, "function": null{key}, {}{error}}}"#, text(file), one.json())
+}
+
+/// A line that can't be read as people mean it, or code that doesn't compile.
+pub fn trouble_json(one: &Trouble) -> String {
+    let line = if one.line > 0 { format!(r#""line": {}, "#, one.line) } else { String::new() };
+    format!(r#"{{"file": {}, "function": null, {line}"{}": {}}}"#, text(&one.file), if one.is_note { "note" } else { "error" }, text(&one.what))
+}
+
+pub fn text(one: &str) -> String {
+    serde_json::to_string(one).unwrap_or_default()
+}

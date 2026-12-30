@@ -1,0 +1,20 @@
+[package]
+name = "one"
+version = "0.1.0"
+edition = "2021"
+description = "twelve chars"
+
+[features]
+default = ["on"]
+on = []
+off = []
+
+[dependencies]
+near = { path = "near" }
+outer = { path = "../outer" }
+made = { path = "made" }
+
+[profile.release]
+overflow-checks = true
+
+[workspace]

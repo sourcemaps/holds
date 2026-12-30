@@ -1,0 +1,211 @@
+//! What the types of Rust's library mean: which of them are lists, and which hide something.
+
+use crate::core::form::{Access, Field, Shown, Text, Type, TypeId};
+use crate::llvm::debug::{Composite, Types};
+use crate::llvm::{Address, Dialect};
+use super::build::{Copy, direct};
+use rustc_hash::FxHashMap;
+use std::path::{Path, PathBuf};
+
+pub struct Rusts<'a> {
+    pub base: &'a Path,
+    /// What the files of the project are called. For somebody else's crate, there are none.
+    pub names: &'a FxHashMap<PathBuf, Text>,
+    pub copy: Option<&'a Copy>,
+}
+
+/// Nobody can see what's in there, and it can be a function.
+const HIDES_CODE: [&str; 6] = ["core::fmt::Formatter", "core::fmt::Arguments", "std::io::error::Error", "core::io::error::Error", "std::process::Command", "std::thread::local::LocalKey"];
+
+impl Dialect for Rusts<'_> {
+    fn ours(&self, file: &str) -> Option<Text> {
+        let path = direct(Path::new(file));
+        self.names.get(&self.copy.map_or(path.clone(), |one| one.real(&path))).cloned()
+    }
+
+    fn address(&self, name: &str) -> Address {
+        let is_alone = name.starts_with("&mut ") || name.starts_with("alloc::boxed::Box<");
+        Address { may_be_null: false, access: if is_alone { Access::Alone } else { Access::Fixed }, is_sure: is_alone || name.starts_with('&') }
+    }
+
+    /// The function in a `static X: LazyLock<..>` is the one that stands there. In a `static mut`, somebody can put another `LazyLock`.
+    fn changes(&self, of: &Composite, types: &mut Types, file: &str, line: u32) -> Option<TypeId> {
+        let path = format!("{}::{}", of.scope, of.name.split('<').next()?);
+        // `memchr` finds out once which of its own functions this machine can run, and keeps it in a static that nobody else can name
+        if ["core::sync::atomic::AtomicPtr", "core::sync::atomic::Atomic"].contains(&&*path) && file.contains("memchr") && file.ends_with("/src/arch/x86_64/memchr.rs") {
+            return Some(types.of(None));
+        }
+        if !["std::sync::lazy_lock::LazyLock", "core::cell::lazy::LazyCell"].contains(&&*path) {
+            return None;
+        }
+        let text = std::fs::read_to_string(self.base.join(file)).ok()?;
+        let read = super::read::read(file, text.lines().nth(line.checked_sub(1)? as usize)?);
+        let code = read.code();
+        // `static X:`, or `static $name:` in a macro. If there are several in this line, nobody here knows which one it is
+        let is_fixed = |at: usize| code.word(if code.word(at + 1) == "$" { at + 3 } else { at + 2 }) == ":";
+        let mut all = read.places("static").map(is_fixed).peekable();
+        if all.peek().is_none() || all.any(|is_fixed| !is_fixed) {
+            return None;
+        }
+        let what = types.params(of.id).first()?.1;
+        Some(types.of(what))
+    }
+
+    fn special(&self, of: &Composite, types: &mut Types) -> Option<Type> {
+        let name = of.name;
+        let hidden = |why: &str, has_code| Some(Type::Unknown { size: of.size, why: why.into(), has_code });
+        let base = types.metadata.get(of.id).id("baseType");
+        if types.metadata.get(of.id).raw("tag") == Some("DW_TAG_pointer_type") {
+            // `&Cell<u8>`: whoever has it may change what's in there
+            if name.starts_with('&') && !name.starts_with("&mut ") && has_inside(types, base, "UnsafeCell<", 0) {
+                let access = if may_change_at_any_time(types, base, 0) { Access::Shared } else { Access::Many };
+                let to = types.of(base);
+                return Some(Type::Address { to, may_be_null: false, access });
+            }
+            return None;
+        }
+        let owner = ["&mut ", "&", "alloc::boxed::Box<", "*const ", "*mut "].into_iter().find(|one| name.starts_with(one));
+        if let Some(owner) = owner.filter(|_| of.scope.is_empty() || name.starts_with("alloc::boxed::")) {
+            let inside = &name[owner.len()..];
+            if inside.starts_with("dyn ") || inside.starts_with("(dyn ") {
+                return hidden("is a `dyn`, and that can be anything", true);
+            }
+            let data = member(types, of.id, "data_ptr", 0).and_then(|one| types.metadata.get(one.1).id("baseType"));
+            let item = data.map(|one| types.of(types.metadata.get(one).id("baseType")))?;
+            if owner.starts_with('*') || has_inside(types, types.metadata.get(data?).id("baseType"), "UnsafeCell<", 0) {
+                return hidden("is an address that nobody promises anything about", types.hides_code(item));
+            }
+            let access = if owner == "&" { Access::Fixed } else { Access::Alone };
+            return Some(Type::List { size: 16, address_at: 0, count_at: 8, room_at: None, item, is_text: inside.starts_with("str"), access });
+        }
+        let path = format!("{}::{}", of.scope, name.split('<').next().unwrap_or(name));
+        if HIDES_CODE.contains(&&*path) {
+            return hidden("has something inside that nobody can see", true);
+        }
+        let params = types.params(of.id);
+        let param = |at: usize| params.get(at).and_then(|one| one.1);
+        // Numbers of the library of which some never come up: the compiler relies on that
+        if of.scope == "core::num::niche_types" {
+            let Type::Num { bits, signed, shown, .. } = types.fields(of.id).first().map(|one| types.all[one.ty as usize].clone())? else { return None };
+            let highest = |bits: u8| i128::MAX >> (127 - bits.min(127));
+            let only = match name {
+                "Nanoseconds" => vec![(0, 999_999_999)],
+                _ if name.ends_with("NoHighBit") => vec![(0, highest(bits - 1))],
+                _ if name.starts_with("NonZero") && !signed => vec![(1, highest(bits))],
+                _ if name.starts_with("NonZero") => vec![(-highest(bits - 1) - 1, -1), (1, highest(bits - 1))],
+                _ if name.ends_with("NotAllOnes") && signed => vec![(-highest(bits - 1) - 1, -2), (0, highest(bits - 1))],
+                _ if name.ends_with("NotAllOnes") => vec![(0, highest(bits) - 1)],
+                _ => return hidden("is a number that can't have every value, and nobody here knows which", false),
+            };
+            return Some(Type::Num { bits, signed, only: Some(only.into()), shown });
+        }
+        match &*path {
+            "alloc::vec::Vec" | "alloc::string::String" => {
+                let is_text = name == "String";
+                let list = if is_text { types.metadata.get(member(types, of.id, "vec", 0)?.1).id("baseType")? } else { of.id };
+                let item = types.params(list).first()?.1;
+                let place = |what: &str| member(types, list, what, 0).map(|one| one.0);
+                let (address_at, count_at, room_at) = (place("pointer")?, place("len")?, place("cap"));
+                let item = types.of(item);
+                return Some(Type::List { size: of.size, address_at, count_at, room_at, item, is_text, access: Access::Alone });
+            }
+            "core::num::nonzero::NonZero" => {
+                let number = types.of(param(0));
+                if let Type::Num { bits, signed, .. } = types.all[number as usize] {
+                    let (low, high) = if signed { (-1 << (bits - 1), i128::MAX >> (128 - bits)) } else if bits < 128 { (0, (1 << bits) - 1) } else { return None };
+                    return Some(Type::Num { bits, signed, only: Some([(low, -1), (1, high)].into_iter().filter(|one| one.0 <= one.1).collect()), shown: Shown::Number });
+                }
+            }
+            // Whoever has one of these counts itself, so neither number is ever 0
+            "alloc::rc::Rc" | "alloc::sync::Arc" if of.size == 8 => {
+                let inner = types.metadata.get(member(types, of.id, "pointer", 0)?.1).id("baseType");
+                let inner = types.metadata.get(inner?).id("baseType")?;
+                let (scope, size) = (types.metadata.get(inner).text("name").to_string(), types.size(Some(inner)));
+                let mut fields = types.fields(inner);
+                let count = Type::Num { bits: 64, signed: false, only: Some([(1, i64::MAX as i128)].into()), shown: Shown::Number };
+                let count = types.add(count);
+                fields.iter_mut().filter(|one| matches!(&*one.name, "strong" | "weak")).for_each(|one| one.ty = count);
+                let to = types.add(Type::Struct { name: scope.into(), size, fields });
+                return Some(Type::Address { to, may_be_null: false, access: if name.starts_with("Rc") { Access::Many } else { Access::Shared } });
+            }
+            // Only one thread ever has these, so nothing in there changes by itself: whoever gets to it through an address has it as `Many`
+            "core::cell::Cell" => {
+                let inside = types.of(param(0));
+                return Some(types.all[inside as usize].clone());
+            }
+            "core::cell::RefCell" => {
+                let fields = types.fields(of.id);
+                let place = |what: &str| fields.iter().find(|one| &*one.name == what).map(|one| one.at);
+                let (borrow, value) = (place("borrow")?, place("value")?);
+                let count = types.add(Type::Num { bits: 64, signed: true, only: None, shown: Shown::Number });
+                let inside = types.of(param(0));
+                let fields = vec![Field { name: "borrow".into(), at: borrow, ty: count }, Field { name: "value".into(), at: value, ty: inside }];
+                return Some(Type::Struct { name: name.into(), size: of.size, fields });
+            }
+            "core::cell::UnsafeCell" => {
+                let inside = types.of(param(0));
+                return hidden("may change at any time", types.hides_code(inside));
+            }
+            _ => {}
+        }
+        // A table such as `HashMap<K, V>` doesn't show in its fields what it has inside
+        if ["std", "alloc", "core", "hashbrown"].contains(&of.scope.split("::").next().unwrap_or("")) && of.scope != "core::option" && of.scope != "core::result" {
+            for (_, one) in params {
+                let one = types.of(one);
+                if types.hides_code(one) {
+                    return hidden("has functions inside", true);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Where the field with this name lies, however deep, and its line in the metadata.
+fn member(types: &Types, id: u32, name: &str, depth: u32) -> Option<(u64, u32)> {
+    let elements = types.metadata.list(types.metadata.get(id).id("elements"));
+    for id in elements.into_iter().flatten().filter(|_| depth < 8) {
+        let one = types.metadata.get(id);
+        if one.raw("tag") != Some("DW_TAG_member") {
+            continue;
+        }
+        let at = one.number("offset") / 8;
+        if one.text("name") == name {
+            return Some((at, id));
+        }
+        if let Some(found) = one.id("baseType").and_then(|base| member(types, base, name, depth + 1)) {
+            return Some((at + found.0, found.1));
+        }
+    }
+    None
+}
+
+/// Is there something in the value itself that another thread can change?
+fn may_change_at_any_time(types: &Types, id: Option<u32>, depth: u32) -> bool {
+    let Some(id) = id else { return false };
+    let one = types.metadata.get(id);
+    let name = one.text("name");
+    if depth > 12 || name.starts_with("UnsafeCell<") {
+        return true;
+    }
+    if one.raw("tag") == Some("DW_TAG_pointer_type") {
+        return false;
+    }
+    if (name.starts_with("Cell<") || name.starts_with("RefCell<")) && types.scope(one.id("scope")) == "core::cell" {
+        return types.params(id).first().is_none_or(|one| may_change_at_any_time(types, one.1, depth + 1));
+    }
+    may_change_at_any_time(types, one.id("baseType"), depth + 1) || types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| may_change_at_any_time(types, Some(one), depth + 1))
+}
+
+/// Is there something with this name in the value itself, not behind an address?
+fn has_inside(types: &Types, id: Option<u32>, name: &str, depth: u32) -> bool {
+    let Some(id) = id else { return false };
+    let one = types.metadata.get(id);
+    if depth > 100 || one.text("name").starts_with(name) {
+        return true;
+    }
+    if one.raw("tag") == Some("DW_TAG_pointer_type") {
+        return false;
+    }
+    has_inside(types, one.id("baseType"), name, depth + 1) || types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| has_inside(types, Some(one), name, depth + 1))
+}

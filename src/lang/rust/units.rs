@@ -1,0 +1,440 @@
+//! What the compiled pieces of a crate say, after what's special about Rust has been set right in them.
+
+use super::build::{Copy, Made};
+use super::library;
+use super::read::{self, IsSet, MacroUse, Read, bare};
+use super::types::Rusts;
+use crate::core::check::in_parallel;
+use crate::core::form::{Case, Compare, End, Function, Is, Jump, Kind, Place, Step, Symbol, Text, Turn, Type, Unit, Val, What, Who};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Each piece with a number for its text. The core knows an old one again if it's really the same.
+#[derive(Default)]
+pub struct Known(Mutex<FxHashMap<PathBuf, Piece>>);
+
+struct Piece {
+    mark: u64,
+    unit: Arc<Unit>,
+    /// Somebody has asked for it since the last `forget`.
+    is_used: bool,
+}
+
+type Use<'a> = (&'a Text, MacroUse<'a>);
+
+/// What there is to know about a crate of the project before its pieces can be read.
+pub struct About<'a> {
+    pub name: &'a str,
+    pub base: &'a Path,
+    /// The folders of all packages that belong to the project. They may lie somewhere else.
+    pub near: Vec<&'a Path>,
+    pub copy: Option<&'a Copy>,
+    /// Its files, and how they're called.
+    pub names: FxHashMap<PathBuf, Text>,
+    pub reads: &'a [Arc<Read>],
+    pub is_set: IsSet<'a>,
+    /// What the functions that we've put in begin with.
+    pub letters: &'a str,
+}
+
+impl Known {
+    /// `about`: nothing for a crate that isn't the project's own.
+    pub fn units(&self, made: &Made, about: Option<&About<'_>>) -> Vec<Arc<Unit>> {
+        // The text of a piece doesn't say where the macros are used that have written something in it
+        let (reads, is_set) = about.map_or((&[][..], &(|_: &str| true) as IsSet<'_>), |one| (one.reads, one.is_set));
+        let macros: FxHashSet<&str> = reads.iter().flat_map(|one| &one.macros).map(|one| &*one.name).collect();
+        let uses: Vec<Use<'_>> = reads.iter().flat_map(|read| read.uses_of_macros(&macros, is_set).into_iter().map(|one| (&read.file, one))).collect();
+        let lines = reads.iter().filter(|one| !one.macros.is_empty()).map(|one| format!("{} {:?}", one.file, one.macros.iter().map(|one| (one.first, one.last)).collect::<Vec<_>>()));
+        let mut names: Vec<String> = about.iter().flat_map(|one| &one.names).map(|one| format!("{one:?}")).chain(lines).chain(uses.iter().map(|one| format!("{one:?}"))).collect();
+        names.sort();
+        let seed = super::plan::hash(names.concat().as_bytes());
+        in_parallel(&made.units, |path| {
+            // The compiler finds a new name for the same piece each time
+            let old = |is_it: &dyn Fn(&PathBuf, &Piece) -> bool| {
+                let mut all = self.0.lock().unwrap();
+                let one = all.iter_mut().find(|one| is_it(one.0, one.1))?.1;
+                one.is_used = true;
+                Some(one.unit.clone())
+            };
+            if made.is_old && about.is_none() && let Some(unit) = old(&|one, _| one == path) {
+                return unit;
+            }
+            let text = std::fs::read(path).unwrap_or_default();
+            let mark = hash_of(&text, seed);
+            if let Some(unit) = old(&|_, one| one.mark == mark) {
+                return unit;
+            }
+            let none = FxHashMap::default();
+            let dialect = Rusts { base: about.map_or(Path::new(""), |one| one.base), names: about.map_or(&none, |one| &one.names), copy: about.and_then(|one| one.copy) };
+            let mut unit = crate::llvm::read(std::str::from_utf8(&text).unwrap_or(""), &dialect);
+            // The table of the library knows its own variables. The others are C's, such as `environ`, and anybody can change those
+            let symbols = &unit.symbols;
+            unit.outer.retain(|one| !symbols[one.symbol as usize].name.starts_with("_R") && !symbols[one.symbol as usize].name.starts_with("_ZN"));
+            if let Some(about) = about {
+                own_places(&mut unit, about, &uses);
+            }
+            set_right(&mut unit);
+            let unit = Arc::new(unit);
+            self.0.lock().unwrap().insert(path.clone(), Piece { mark, unit: unit.clone(), is_used: true });
+            unit
+        })
+    }
+
+    /// Forgets the pieces that nobody has asked for since the last time.
+    pub fn forget(&self) {
+        self.0.lock().unwrap().retain(|_, one| std::mem::take(&mut one.is_used));
+    }
+}
+
+/// Which compiled functions of the project stand where.
+#[derive(Default)]
+pub struct Places(FxHashMap<(Text, u32), Vec<(usize, usize)>>);
+
+impl Places {
+    pub fn new(units: &[Arc<Unit>]) -> Self {
+        let mut all = Places::default();
+        for (at, unit) in units.iter().enumerate() {
+            for (number, one) in unit.functions.iter().enumerate().filter(|one| one.1.is_ours) {
+                all.0.entry((unit.files[one.place.file as usize].clone(), one.place.line)).or_default().push((at, number));
+            }
+        }
+        all
+    }
+
+    /// All that the compiler has made from this function: the piece, and the place in there.
+    pub fn of(&self, units: &[Arc<Unit>], file: &Text, one: &read::Function) -> Vec<(usize, usize)> {
+        let short = bare(&one.short);
+        // The body of an async one begins at its bracket
+        let lines = one.top..=if one.is_async { one.last } else { one.head };
+        let path = |at: &(usize, usize)| library::path_of(units[at.0].name(units[at.0].functions[at.1].symbol));
+        let is_it = |path: &str| {
+            let path = path.strip_suffix("::{closure#0}").filter(|_| one.is_async).unwrap_or(path);
+            path.rsplit("::").next() == Some(short)
+        };
+        let all: Vec<_> = lines.filter_map(|line| self.0.get(&(file.clone(), line))).flatten().map(|at| (*at, path(at))).filter(|one| is_it(&one.1)).collect();
+        // If several stand in one line, it's the one with the same name in front
+        let is_whole = |path: &str| path.split("::{closure").next().is_some_and(|path| path.ends_with(&format!("::{}", one.name)));
+        let has_whole = !one.in_trait && all.iter().any(|one| is_whole(&one.1));
+        all.into_iter().filter(|one| !has_whole || is_whole(&one.1)).map(|one| one.0).collect()
+    }
+
+    /// Every line that a step of one of them has.
+    pub fn lines(&self, units: &[Arc<Unit>]) -> FxHashSet<(Text, u32)> {
+        let of = |at: &(usize, usize)| units[at.0].functions[at.1].blocks.iter().flat_map(|one| &one.steps).map(|one| (units[at.0].files[one.place.file as usize].clone(), one.place.line)).collect::<FxHashSet<_>>();
+        self.0.values().flatten().flat_map(of).collect()
+    }
+
+    /// All others, by the lines where they stand.
+    pub fn all(&self) -> impl Iterator<Item = (&(Text, u32), &(usize, usize))> {
+        self.0.iter().flat_map(|(place, all)| all.iter().map(move |one| (place, one)))
+    }
+}
+
+/// The text of a constant stands twice in the copy: in a function of ours, where each line is the right one, and then once more, all of it in the last line,
+/// see `copy::function_of`. So what's made from the second one gets the lines of the first one.
+pub fn right_lines(units: &mut [Arc<Unit>], letters: &str) {
+    let ours = format!("{letters}v");
+    if !units.iter().flat_map(|one| &one.symbols).any(|one| one.name.contains(&ours)) {
+        return;
+    }
+    // Its path without the functions of ours, and how many of them there are in it
+    let path = |unit: &Unit, one: &Function| {
+        let path = library::path_of(unit.name(one.symbol));
+        let (mine, own): (Vec<&str>, Vec<&str>) = path.split("::").partition(|one| one.starts_with(&ours));
+        (own.join("::"), mine.len())
+    };
+    let mut all: FxHashMap<String, Vec<(usize, usize, usize)>> = FxHashMap::default();
+    for (at, unit) in units.iter().enumerate() {
+        for (number, one) in unit.functions.iter().enumerate().filter(|one| one.1.is_ours) {
+            let (path, count) = path(unit, one);
+            all.entry(path).or_default().push((count, at, number));
+        }
+    }
+    for all in all.into_values() {
+        let Some(&(most, at, number)) = all.iter().max().filter(|one| one.0 > 0) else { continue };
+        let lines: Vec<u32> = places(&mut units[at].functions[number].clone()).map(|one| one.line).collect();
+        for (_, at, number) in all.into_iter().filter(|one| one.0 < most) {
+            let one = &mut Arc::make_mut(&mut units[at]).functions[number];
+            // The same code has the same steps
+            let count = if places(one).count() == lines.len() { lines.len() } else { 1 };
+            std::iter::zip(places(one), &lines).take(count).for_each(|one| one.0.line = *one.1);
+        }
+    }
+}
+
+/// Where this function begins, and every place in it.
+fn places(one: &mut Function) -> impl Iterator<Item = &mut Place> {
+    let inside = one.blocks.iter_mut().flat_map(|one| {
+        let end = if let End::Crash(at) = &mut one.end { Some(at) } else { None };
+        one.steps.iter_mut().map(|one| &mut one.place).chain(end)
+    });
+    std::iter::once(&mut one.place).chain(inside)
+}
+
+/// Whoever this is, it can do anything with what it gets.
+const KEEPS: &str = "holds::keeps";
+
+/// What a debug build defines gets another name, so that it calls its own functions.
+pub fn renamed(units: Vec<Arc<Unit>>) -> Vec<Arc<Unit>> {
+    let defined: FxHashSet<Text> = units.iter().flat_map(|one| &one.symbols).filter(|one| one.is != Is::Elsewhere).map(|one| one.name.clone()).collect();
+    in_parallel(&units, |unit| {
+        let mut unit = (**unit).clone();
+        for one in unit.symbols.iter_mut().filter(|one| defined.contains(&one.name)) {
+            one.name = format!("{DEBUG}{}", one.name).into();
+        }
+        unit.index.clear();
+        Arc::new(unit)
+    })
+}
+
+/// Is this what an `async` function does when somebody waits for it? For the compiler, that's a closure in it: `_RNC` and what it's in.
+pub fn is_later(body: &str) -> bool {
+    body.trim_start_matches(DEBUG).starts_with("_RNC")
+}
+
+/// Stands in front of the name of a function in a debug build.
+pub const DEBUG: &str = "__dbg:";
+
+/// Fast, because it has to get through everything that the compiler has written.
+fn hash_of(bytes: &[u8], seed: u64) -> u64 {
+    let (words, rest) = bytes.as_chunks::<8>();
+    let more = |all: u64, one: u64| (all.rotate_left(5) ^ one).wrapping_mul(0x517cc1b727220a95);
+    let all = words.iter().fold(seed ^ bytes.len() as u64, |all, one| more(all, u64::from_ne_bytes(*one)));
+    rest.iter().fold(all, |all, one| more(all, *one as u64))
+}
+
+/// Which functions are the project's own, and where they stand.
+fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
+    let own: FxHashMap<&Text, &Arc<Read>> = about.reads.iter().map(|one| (&one.file, one)).collect();
+    // Also those of another crate of the project, but nobody needs to hear about each function that `bitflags!` writes
+    let is_near: Vec<bool> = unit.files.iter().map(|one| [about.base].iter().chain(&about.near).any(|folder| Path::new(&**one).starts_with(folder))).collect();
+    let is_own: Vec<bool> = unit.files.iter().map(|one| about.names.values().any(|own| own == one)).collect();
+    for number in 0..unit.functions.len() {
+        let one = &unit.functions[number];
+        let name = &unit.symbols[one.symbol as usize].name;
+        let here = one.place;
+        let macro_at = |place: Place| own.get(&unit.files[place.file as usize])?.macros.iter().find(|one| (one.first..=one.last).contains(&place.line));
+        let made_by = macro_at(here).map(|one| (one.name.clone(), one.first..=one.last));
+        if one.is_ours && made_by.is_none() && !name.contains(about.letters) {
+            continue;
+        }
+        let name = &name.clone();
+        let path = library::path_of(name);
+        if name.contains(about.letters) && is_check(&path, about.letters) {
+            let one = &mut unit.functions[number];
+            one.is_ours = false;
+            // Some inputs had to get a name of ours there, see `copy::check`
+            for (at, input) in one.inputs.iter_mut().flatten().enumerate() {
+                if let Some((_, own)) = input.name.strip_prefix(about.letters).and_then(|one| one.split_once('_')) {
+                    input.name = if own.starts_with(|one: char| one.is_ascii_digit()) { format!("input {}", at + 1).into() } else { own.into() };
+                }
+            }
+            continue;
+        }
+        // It hands the value of a constant to its input, see `copy::function_of`. But no example shall name that one, so it's somebody else who gets it
+        if name.contains(about.letters) && path.rsplit("::").next().is_some_and(|one| one.starts_with(about.letters)) {
+            let (keeps, none) = (unit.symbol(KEEPS), unit.add_type(Type::Unknown { size: 8, why: "is ours".into(), has_code: false }));
+            let one = &mut unit.functions[number];
+            one.inputs.iter_mut().flatten().for_each(|one| one.ty = none);
+            for step in one.blocks.iter_mut().flat_map(|one| &mut one.steps) {
+                if let What::Call { who: who @ Who::Value(_), .. } = &mut step.what {
+                    *who = Who::Known(keeps);
+                }
+            }
+        }
+        let one = &unit.functions[number];
+        // A macro has written it, maybe one of another crate. Then it belongs to where that's used, and so does everything from the macro's own text
+        let is_of_crate = path.split("::").next().is_some_and(|one| one.trim_start_matches('<') == about.name);
+        let is_derived = own.get(&unit.files[here.file as usize]).is_some_and(|read| read.derives.iter().any(|lines| (lines.0..=lines.1).contains(&here.line))) && library::shown(name).starts_with('<');
+        if is_derived {
+            continue;
+        }
+        if made_by.is_some() || !one.is_ours && is_of_crate && is_near[here.file as usize] {
+            let parts: FxHashSet<&str> = path.split(|one: char| !one.is_alphanumeric() && one != '_').filter(|one| !one.is_empty() && *one != about.name).collect();
+            let fits = |used: &MacroUse<'_>| 2 * parts.iter().filter(|one| used.names.contains(*one)).count() + made_by.as_ref().is_some_and(|one| one.0 == used.name) as usize;
+            let best = uses.iter().map(|one| fits(&one.1)).max().unwrap_or(0);
+            let mut all = uses.iter().filter(|one| best > 0 && fits(&one.1) == best);
+            if let (Some((file, used)), None) = (all.next(), all.next()) {
+                let file = unit.files.iter().position(|one| one == *file).unwrap_or_else(|| {
+                    unit.files.push((*file).clone());
+                    unit.files.len() - 1
+                }) as u32;
+                let place = Place { file, line: used.line };
+                let is_text = |one: &Place| one.file == here.file && made_by.as_ref().is_none_or(|made| made.1.contains(&one.line));
+                let one = &mut unit.functions[number];
+                one.is_ours = true;
+                places(one).enumerate().filter(|one| one.0 == 0 || is_text(one.1)).for_each(|one| *one.1 = place);
+                continue;
+            }
+        }
+        let one = &mut unit.functions[number];
+        let first = one.blocks.iter().flat_map(|one| &one.steps).map(|one| one.place).find(|one| one.line > 0 && *one != here);
+        if let Some(first) = first.filter(|one| is_own[one.file as usize]) {
+            (one.is_ours, one.place) = (true, first);
+        }
+    }
+}
+
+/// One of ours that says whether a line fits. Those that begin with `v` have the value of a constant.
+pub fn is_check(path: &str, letters: &str) -> bool {
+    path.rsplit("::").next().and_then(|one| one.strip_prefix(letters)).is_some_and(|one| one.starts_with(|one: char| one.is_ascii_digit()))
+}
+
+fn is_std(file: &str) -> bool {
+    file.starts_with("/rustc/") || file.starts_with("library/")
+}
+
+/// Between two turns, an `async` function keeps its variables. Not every value can be there, and only its own code knows which ones.
+fn hide_what_waits(unit: &mut Unit) {
+    // 0 is before the first turn, 1 is behind the last one, and 2 is after a crash
+    let waits = |one: &Case| one.tag.is_none_or(|tag| tag > 2);
+    let mut later: BTreeMap<usize, Vec<Case>> = BTreeMap::new();
+    for (at, one) in unit.types.iter_mut().enumerate() {
+        match one {
+            Type::Choice { name, cases, .. } if name.starts_with("{async_") => {
+                cases.iter_mut().filter(|one| one.tag == Some(0)).for_each(|one| one.name = "async".into());
+                later.insert(at, cases.clone());
+            }
+            // An example then says `async { month: 13 }`
+            Type::Struct { name, fields, .. } if name.starts_with("Pin<") && fields.len() == 1 => (*name, fields[0].name) = ("".into(), "0".into()),
+            _ => {}
+        }
+    }
+    // Nobody ever waits for one that never waits itself
+    loop {
+        let ready: Vec<usize> = later.iter().filter(|one| !one.1.iter().any(waits)).map(|one| *one.0).collect();
+        let is_ready = |one: &Case| waits(one) && one.fields.iter().any(|one| &*one.name == "__awaitee" && ready.contains(&(one.ty as usize)));
+        let count = later.values().map(Vec::len).sum::<usize>();
+        later.values_mut().for_each(|all| all.retain(|one| !is_ready(one)));
+        if later.values().map(Vec::len).sum::<usize>() == count {
+            break;
+        }
+    }
+    for (at, mut all) in later {
+        for field in all.iter_mut().filter(|one| waits(one)).flat_map(|one| &mut one.fields) {
+            field.ty = unit.add_type(Type::Unknown { size: unit.size_of(field.ty), why: "is what it has kept over an `.await`".into(), has_code: true });
+        }
+        if let Type::Choice { cases, .. } = &mut unit.types[at] {
+            *cases = all;
+        }
+    }
+}
+
+/// What an `async` function has got lies in the first case of the type that its body works on, and nobody can change it there. So the limits still count.
+/// False: this isn't a number.
+pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i128)]) -> bool {
+    let Ok([of, ..]) = unit.functions[body].inputs.as_deref() else { return false };
+    let mut at = of.ty;
+    // `Pin<&mut {async_fn_env#0}>`
+    let mut of = loop {
+        at = match &unit.types[at as usize] {
+            Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
+            Type::Address { to, .. } => *to,
+            one => break one.clone(),
+        };
+    };
+    let Type::Choice { cases, .. } = &mut of else { return false };
+    let Some(field) = cases.iter_mut().filter(|one| one.tag == Some(0)).flat_map(|one| &mut one.fields).find(|one| &*one.name == input) else { return false };
+    let Type::Num { bits: bits @ 1..=64, signed, only: None, shown } = unit.types[field.ty as usize] else { return false };
+    let (least, most) = if signed { (-1 << (bits - 1), (1 << (bits - 1)) - 1) } else { (0, (1 << bits) - 1) };
+    let mut only: Vec<(i128, i128)> = ranges.iter().map(|one| (one.0.max(least), one.1.min(most))).filter(|one| one.0 <= one.1).collect();
+    only.sort_unstable();
+    if only.is_empty() {
+        return false;
+    }
+    field.ty = unit.add_type(Type::Num { bits, signed, only: Some(only.into()), shown });
+    unit.types[at as usize] = of;
+    true
+}
+
+fn set_right(unit: &mut Unit) {
+    hide_what_waits(unit);
+    let is_quiet = |name: &str| {
+        let path = if name.contains("var_os") || name.contains("4park") { library::path_of(name) } else { return false };
+        path == "std::env::var_os" || path.starts_with("std::thread::") && path.ends_with("::Thread::park")
+    };
+    let quiet = unit.symbols.iter().any(|one| is_quiet(&one.name)).then(|| unit.symbol(library::QUIET));
+    let (symbols, files) = (&unit.symbols, &unit.files);
+    for one in &mut unit.functions {
+        let name = &symbols[one.symbol as usize].name;
+        if one.is_ours {
+            add_checks_of_bools(one);
+            continue;
+        }
+        if !is_std(&files[one.place.file as usize]) {
+            continue;
+        }
+        let path = library::path_of(name);
+        // Whoever calls `std::process::abort` means it. A debug build has some that check something, such as whether a file that gets closed is still open
+        if !path.starts_with("std::process::") {
+            forget_last_words(one, symbols);
+        }
+        // `std::thread` asks for `RUST_MIN_STACK`, and a scope waits for its threads. Nobody means that when they say that a function needs the environment, or
+        // that it waits. `threads` says it all
+        if path.starts_with("std::thread::") && (path.contains("::spawn") || path.ends_with("::scope")) {
+            for step in one.blocks.iter_mut().flat_map(|one| &mut one.steps) {
+                if let (What::Call { who: Who::Known(name), .. }, Some(quiet)) = (&mut step.what, quiet) && is_quiet(&symbols[*name as usize].name) {
+                    *name = quiet;
+                }
+            }
+        }
+    }
+}
+
+/// `rtabort!` says something and ends the program. If the library does that by itself, it's like a crash. So what stands in blocks that lead nowhere
+/// else doesn't count.
+fn forget_last_words(fun: &mut Function, symbols: &[Symbol]) {
+    let aborts = |step: &Step| match &step.what {
+        What::Call { who: Who::Known(name), .. } => {
+            let path = library::path_of(&symbols[*name as usize].name);
+            path == "std::process::abort" || path.ends_with("::abort_internal")
+        }
+        _ => false,
+    };
+    let mut last: Vec<bool> = fun.blocks.iter().map(|one| matches!(one.end, End::Crash(_)) && one.steps.iter().any(aborts)).collect();
+    let mut is_new = last.contains(&true);
+    while std::mem::take(&mut is_new) {
+        for (at, block) in fun.blocks.iter().enumerate() {
+            let is_last = |to: &Jump| last[to.to as usize];
+            let leads_there = match &block.end {
+                End::Goto(to) => is_last(to),
+                End::If { yes, no, .. } => is_last(yes) && is_last(no),
+                End::Switch { cases, other, .. } => is_last(other) && cases.iter().all(|one| is_last(&one.1)),
+                End::Give(_) | End::Crash(_) | End::Never => false,
+            };
+            if leads_there && !last[at] {
+                (last[at], is_new) = (true, true);
+            }
+        }
+    }
+    for (block, _) in std::iter::zip(&mut fun.blocks, last).filter(|one| one.1) {
+        block.steps.clear();
+        block.end = End::Crash(fun.place);
+    }
+}
+
+/// Making a `bool` out of a number is only right with 0 and 1. The compiler has said so since 1.87.
+fn add_checks_of_bools(one: &mut Function) {
+    let makes_bool = |one: &Step| matches!(one.what, What::Turn { how: Turn::Cut, into: Kind::Num(1), .. });
+    for block in one.blocks.iter_mut().filter(|one| one.steps.iter().any(makes_bool)) {
+        let steps = std::mem::take(&mut block.steps);
+        for (at, step) in steps.iter().enumerate() {
+            block.steps.push(step.clone());
+            let What::Turn { to, how: Turn::Cut, from: Kind::Num(bits), into: Kind::Num(1), a } = &step.what else { continue };
+            let is_loaded = at > 0 && matches!((&steps[at - 1].what, a), (What::Load { to, .. }, Val::Reg(from)) if to == from);
+            let is_checked = steps.get(at + 3).is_some_and(|one| matches!(one.what, What::Assume { .. }));
+            if *bits > 1 && !is_loaded && !is_checked {
+                let (back, is_so) = (one.registers, one.registers + 1);
+                one.registers += 2;
+                let more = [
+                    What::Turn { to: back, how: Turn::WiderU, from: Kind::Num(1), into: Kind::Num(*bits), a: Val::Reg(*to) },
+                    What::Compare { to: is_so, op: Compare::Equal, bits: *bits, a: Val::Reg(back), b: a.clone() },
+                    What::Assume { is_so: Val::Reg(is_so) },
+                ];
+                block.steps.extend(more.map(|what| Step { place: step.place, what }));
+            }
+        }
+    }
+}

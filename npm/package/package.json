@@ -1,0 +1,42 @@
+{
+  "name": "holds",
+  "version": "0.0.1",
+  "description": "Checks short comments in your code, such as `holds: uses nothing` or `holds: 1..=12`, and says where they aren't true. Experimental, for Rust on Linux.",
+  "keywords": [
+    "rust",
+    "static-analysis",
+    "refinement-types",
+    "effects",
+    "linter",
+    "verification"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sourcemaps/holds.git",
+    "directory": "npm/package"
+  },
+  "homepage": "https://github.com/sourcemaps/holds#readme",
+  "bugs": "https://github.com/sourcemaps/holds/issues",
+  "bin": {
+    "holds": "bin/holds.js"
+  },
+  "files": [
+    "bin",
+    "linux-x64",
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.txt"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

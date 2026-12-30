@@ -1,0 +1,223 @@
+//! If this program breaks down, that may only cost the function it was busy with. So a second process does the work, and says in shared memory
+//! what it's doing. If it dies, a new one begins: it takes the functions that were in work then one after the other, and whichever makes it die
+//! again gets an answer that says so. The same goes for what never ends, and for what takes too much memory: `core::work` and the limits beside it stop
+//! nearly all of that much earlier, and always at the same point, but eight big proofs at once may still be too much together.
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+const PLACES: usize = 64;
+/// How often it begins again for the same answers.
+const MOST_TIMES: usize = 100;
+
+#[repr(C)]
+struct Shared {
+    /// What each thread is busy with, or 0.
+    busy: [AtomicU64; PLACES],
+    /// It waits for the next line, and all answers so far are out.
+    is_waiting: AtomicU64,
+    /// How often it has got so far.
+    rounds: AtomicU64,
+    /// It ended because it took too much memory.
+    is_full: AtomicU64,
+}
+
+/// What a process knows about those before it.
+#[derive(Clone, Default, Debug)]
+pub struct Before {
+    /// These have made one break down.
+    pub guilty: Vec<u64>,
+    /// These have taken too much memory, each of them alone.
+    pub greedy: Vec<u64>,
+    /// These were in work when one broke down, so each has to be the only one now.
+    pub suspects: Vec<u64>,
+    /// That didn't help, so there's only one at a time.
+    pub is_slow: bool,
+    /// It breaks down each time, and not over a function: nobody can say anything about the project as it is.
+    pub is_hopeless: bool,
+    /// The last one had given all answers already.
+    pub is_quiet: bool,
+}
+
+static SHARED: OnceLock<&'static Shared> = OnceLock::new();
+static BEFORE: OnceLock<Before> = OnceLock::new();
+
+pub fn before() -> &'static Before {
+    BEFORE.get_or_init(Before::default)
+}
+
+/// How often each thread has begun with something new, or come back to something.
+static TURNS: [AtomicU64; PLACES] = [const { AtomicU64::new(0) }; PLACES];
+
+/// How much memory it had when the first proof began. That's what the project itself needs, however big it is.
+static AT_FIRST: OnceLock<usize> = OnceLock::new();
+
+/// How many bytes of real memory this process has.
+fn room() -> usize {
+    let text = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    text.split(' ').nth(1).and_then(|one| one.parse::<usize>().ok()).unwrap_or(0) * 4096
+}
+
+/// Everything here counts what it does and ends in time. If something forgets to, this ends the process, as if it had broken down.
+fn watch() {
+    let is_test = cfg!(debug_assertions) && std::env::var_os("HOLDS_BREAK").is_some();
+    // Longer than anything takes, also on a slow machine
+    let ticks_of_time = if is_test { 10 } else { 100 };
+    // With a big project, there has to be something left for the proofs
+    let (most, least) = if is_test { (300 << 20, 150 << 20) } else { (1900 << 20, 1000 << 20) };
+    let mut before = [(0, 0); PLACES];
+    for tick in 1u64.. {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Some(shared) = SHARED.get() else { return };
+        if AT_FIRST.get().is_some_and(|at_first| room() > most.max(at_first + least)) && shared.busy.iter().any(|one| one.load(Ordering::SeqCst) != 0) {
+            shared.is_full.store(1, Ordering::SeqCst);
+            std::process::abort();
+        }
+        if tick % ticks_of_time != 0 {
+            continue;
+        }
+        for (at, (turn, ticks)) in before.iter_mut().enumerate() {
+            let now = TURNS[at].load(Ordering::SeqCst);
+            *ticks = if shared.busy[at].load(Ordering::SeqCst) != 0 && now == *turn { *ticks + 1 } else { 0 };
+            *turn = now;
+            if *ticks > 3 {
+                // It's this one, and none of the others
+                shared.busy.iter().enumerate().filter(|one| one.0 != at).for_each(|one| one.1.store(0, Ordering::SeqCst));
+                std::process::abort();
+            }
+        }
+    }
+}
+
+/// Says that this thread is busy with this, as long as `work` takes.
+pub fn busy<R>(with: u64, work: impl FnOnce() -> R) -> R {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    thread_local!(static PLACE: usize = NEXT.fetch_add(1, Ordering::Relaxed) % PLACES);
+    let at = PLACE.with(|one| *one);
+    let place = SHARED.get().map(|one| &one.busy[at]);
+    AT_FIRST.get_or_init(room);
+    // While it works on one function, it may have to look at another one first
+    let before = place.map(|one| one.swap(with, Ordering::SeqCst));
+    TURNS[at].fetch_add(1, Ordering::SeqCst);
+    let result = work();
+    place.inspect(|one| one.store(before.unwrap_or(0), Ordering::SeqCst));
+    TURNS[at].fetch_add(1, Ordering::SeqCst);
+    result
+}
+
+/// Only for the tests: `HOLDS_BREAK=function:how` breaks down there.
+#[cfg(debug_assertions)]
+pub fn break_down(here: &str) {
+    let Some(wanted) = std::env::var_os("HOLDS_BREAK") else { return };
+    match wanted.to_str().and_then(|one| one.strip_prefix(here)) {
+        Some(":panic") => panic!("on purpose"),
+        Some(":abort") => std::process::abort(),
+        Some(":forever") => loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        },
+        Some(":memory") => {
+            let mut all = vec![];
+            loop {
+                all.push(std::hint::black_box(vec![1u8; 1 << 20]));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        Some(":overflow") => {
+            #[allow(unconditional_recursion)]
+            fn deeper(one: &[u8; 4096]) -> u8 {
+                let next = std::hint::black_box([one[7]; 4096]);
+                deeper(&next).wrapping_add(next[3])
+            }
+            std::hint::black_box(deeper(&[1; 4096]));
+        }
+        _ => {}
+    }
+}
+
+pub fn waiting(is_so: bool) {
+    if let Some(shared) = SHARED.get() {
+        shared.rounds.fetch_add(is_so as u64, Ordering::SeqCst);
+        shared.is_waiting.store(is_so as u64, Ordering::SeqCst);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn guarded(work: impl Fn() -> i32) -> i32 {
+    work()
+}
+
+/// Does the work in a process of its own, and in a new one if that breaks down.
+#[cfg(target_os = "linux")]
+pub fn guarded(work: impl Fn() -> i32) -> i32 {
+    use std::ffi::{c_int, c_long, c_ulong, c_void};
+    unsafe extern "C" {
+        fn mmap(at: *mut c_void, size: usize, may: c_int, how: c_int, file: c_int, from: c_long) -> *mut c_void;
+        fn fork() -> c_int;
+        fn waitpid(which: c_int, status: *mut c_int, how: c_int) -> c_int;
+        fn prctl(what: c_int, value: c_ulong) -> c_int;
+    }
+    if std::env::var_os("HOLDS_ALONE").is_some_and(|one| one == "0") {
+        return work();
+    }
+    // To read and write, shared with the processes that come from this one, and belonging to no file
+    let shared = unsafe { mmap(std::ptr::null_mut(), size_of::<Shared>(), 1 | 2, 1 | 0x20, -1, 0) };
+    if shared as isize == -1 {
+        return work();
+    }
+    // Fresh memory is all zeros, and that's what each part of it begins with
+    let shared: &'static Shared = unsafe { &*(shared as *const Shared) };
+    let mut before = Before::default();
+    // Since somebody last got an answer: how often it broke down, over no function, and over several at once
+    let (mut times, mut without_reason, mut together) = (0, 0, 0);
+    loop {
+        shared.busy.iter().chain([&shared.is_waiting, &shared.rounds, &shared.is_full]).for_each(|one| one.store(0, Ordering::SeqCst));
+        // Nothing else runs in this process, so the new one can go on with everything as it is
+        match unsafe { fork() } {
+            -1 => return work(),
+            0 => {
+                // Nobody would read what it says without the first one: 1 is "tell me when my parent dies", 9 ends it
+                // 4 and 0: no picture of its memory if it breaks down. Writing that takes longer than beginning again
+                unsafe { prctl(1, 9) };
+                unsafe { prctl(4, 0) };
+                let _ = (SHARED.set(shared), BEFORE.set(before));
+                std::thread::spawn(watch);
+                std::process::exit(work());
+            }
+            child => {
+                let mut status = 0;
+                while unsafe { waitpid(child, &mut status, 0) } == -1 {
+                    if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                        return crate::core::answer::BROKEN;
+                    }
+                }
+                let (signal, number) = (status & 0x7f, status >> 8 & 0xff);
+                // Rust ends with 101 after a mistake of its own that nobody has caught
+                if signal == 0 && number != 101 {
+                    return number;
+                }
+            }
+        }
+        let busy: Vec<u64> = shared.busy.iter().map(|one| one.load(Ordering::SeqCst)).filter(|one| *one != 0).collect();
+        before.is_quiet = shared.is_waiting.load(Ordering::SeqCst) != 0;
+        if shared.rounds.load(Ordering::SeqCst) != 0 {
+            (times, without_reason, together) = (0, 0, 0);
+            (before.is_slow, before.is_hopeless) = (false, false);
+        }
+        if before.is_hopeless {
+            return crate::core::answer::BROKEN;
+        }
+        times += 1;
+        match busy[..] {
+            _ if before.is_quiet => {}
+            [] => without_reason += 1,
+            [one] if shared.is_full.load(Ordering::SeqCst) != 0 => before.greedy.push(one),
+            [one] => before.guilty.push(one),
+            _ => {
+                together += 1;
+                before.suspects.extend(busy);
+            }
+        }
+        before.is_slow = together > 2;
+        before.is_hopeless = without_reason > 1 || times > MOST_TIMES;
+    }
+}

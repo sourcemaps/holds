@@ -1,0 +1,9 @@
+/target
+/toolchain
+/dist
+/npm/package/linux-x64
+/npm/*.tgz
+/npm/COMMIT
+/npm/.build.*
+__pycache__
+*.pyc

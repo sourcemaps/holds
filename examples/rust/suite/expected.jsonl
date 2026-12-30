@@ -1,0 +1,49 @@
+{"file": "src/values.rs", "function": "clamp_percent", "types": "ok"}
+{"file": "src/values.rs", "function": "bad_percent", "types": "mistake"}
+{"file": "src/values.rs", "function": "celsius_delta", "types": "ok"}
+{"file": "src/values.rs", "function": "signed_negate", "types": "mistake"}
+{"file": "src/values.rs", "function": "quarter_alias", "types": "ok"}
+{"file": "src/values.rs", "function": "quarter_alias_wrong", "types": "mistake"}
+{"file": "src/values.rs", "function": "short_tag", "types": "ok"}
+{"file": "src/values.rs", "function": "truncating_cast", "types": "mistake"}
+{"file": "src/values.rs", "function": "bounded_float", "types": "mistake"}
+{"file": "src/values.rs", "function": "const_bound", "types": "ok"}
+{"file": "src/functional.rs", "function": "apply_fn_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "apply_fn_wrong", "types": "mistake"}
+{"file": "src/functional.rs", "function": "partial_offset_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "partial_offset_wrong", "types": "mistake"}
+{"file": "src/functional.rs", "function": "recursive_call_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "recursive_call_wrong", "types": "mistake"}
+{"file": "src/functional.rs", "function": "option_parse_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "option_parse_wrong", "types": "mistake"}
+{"file": "src/functional.rs", "function": "enum_band_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "enum_band_wrong", "types": "mistake"}
+{"file": "src/functional.rs", "function": "late_map_ok", "types": "ok"}
+{"file": "src/functional.rs", "function": "late_dyn_wrong", "types": "mistake"}
+{"file": "src/effects.rs", "function": "pure_hash", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/effects.rs", "function": "reads_clock", "needs": ["clock"], "open": false, "promise": "kept"}
+{"file": "src/effects.rs", "function": "writes_log", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/effects.rs", "function": "reads_env", "needs": ["environment"], "open": false, "promise": "kept"}
+{"file": "src/effects.rs", "function": "hidden_file_in_drop", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/effects.rs", "function": "hidden_env_in_closure", "needs": ["environment"], "open": false, "promise": "broken"}
+{"file": "src/effects.rs", "function": "sneaky_print", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/effects.rs", "function": "wrong_need_promise", "needs": ["clock"], "open": false, "promise": "broken"}
+{"file": "src/everyday.rs", "function": "next_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "next_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "assert_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "question_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "question_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "drop_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "drop_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "index_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "index_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "closure_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "closure_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "debug_assert_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "macro_ok", "types": "ok"}
+{"file": "src/everyday.rs", "function": "macro_wrong", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "Hall::first", "types": "ok"}
+{"file": "src/everyday.rs", "function": "Cellar::first", "types": "mistake"}
+{"file": "src/everyday.rs", "function": "lazy_ok", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/everyday.rs", "function": "lazy_wrong", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/everyday.rs", "function": "display_wrong", "needs": ["environment"], "open": false, "promise": "broken"}
