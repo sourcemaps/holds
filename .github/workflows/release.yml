@@ -1,4 +1,4 @@
-# A tag such as v0.0.2 builds and tests that version from this code, puts it here as a download, and publishes it on npm. npm trusts this file by its name, so there's no key anywhere.
+# A tag such as v0.0.2 builds and tests that version from this code, puts it here as a download, and hands it to npm. npm trusts this file by its name, so there's no key anywhere, and it keeps the version back until a maintainer approves it with a second factor.
 name: release
 on:
   push:
@@ -86,4 +86,5 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm install -g npm@12.2.3
-      - run: npm publish "$PWD"/holds-*.tgz
+      # Only staged: it goes public when a maintainer approves it on npmjs.com
+      - run: npm stage publish "$PWD"/holds-*.tgz
