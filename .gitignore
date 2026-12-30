@@ -3,6 +3,8 @@
 /dist
 /npm/package/linux-x64
 /npm/*.tgz
+/npm/*.tar.gz
+/npm/SHA256SUMS
 /npm/COMMIT
 /npm/.build.*
 __pycache__

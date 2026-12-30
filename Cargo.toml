@@ -1,6 +1,6 @@
 [package]
 name = "holds"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 description = "Checks short comments in your code, and says where they aren't true"
 license = "Apache-2.0"

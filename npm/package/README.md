@@ -34,13 +34,21 @@ It doesn't guess. It reads what the Rust compiler makes from your code, follows 
 ## Install
 
 ```
+curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | sh
+```
+
+This puts the program into `~/.local/share/holds` and the command into `~/.local/bin`, only for you and without `sudo`. Or with npm (Node 18 or newer):
+
+```
 npm install -g holds
 ```
 
 You need:
-- Linux on x64, from about 2020 on (glibc 2.30 or newer; Alpine doesn't work yet), and Node 18 or newer
+- Linux on x64, from about 2020 on (glibc 2.30 or newer; Alpine doesn't work yet)
 - Rust from 1.85 on (`rustc` and `cargo`). `holds` uses the version that your project uses, and never installs or updates one.
 - the dependencies of your project, already downloaded. If you've built it once, they're there.
+
+Every version is built on GitHub from the code that you see here. `gh attestation verify holds-linux-x64.tar.gz --repo sourcemaps/holds` checks that for a download.
 
 ## Comments
 
@@ -65,6 +73,8 @@ holds check --all FILE...    also show what's fine, and what each function uses
 holds check --json FILE...   one JSON object per line, for editors and agents
 holds serve PROJECT          stay in memory, for answers while you type
 ```
+
+In a terminal you get text, and other programs get JSON lines, unless you say `--text` or `--json`.
 
 It ends with 0 if everything holds, 1 if something is wrong, 2 if something is open, and 3 if it can't check.
 
