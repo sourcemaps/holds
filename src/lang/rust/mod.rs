@@ -38,7 +38,9 @@ impl Language for Rust {
     }
 
     fn open(&self, root: &Path, kept: &Path) -> Box<dyn Project> {
-        let mark = plan::hash(format!("{} {:016x}", root.display(), plan::hash_of_env()).as_bytes());
+        // Another version of this program may plan and compile it in another way
+        let program = std::env::current_exe().map_or(0, |one| build::stamp(&one));
+        let mark = plan::hash(format!("{} {program} {:016x}", root.display(), plan::hash_of_env()).as_bytes());
         // Cargo runs somewhere else, and gets some of these paths
         let kept = std::path::absolute(kept).unwrap_or(kept.into()).join(format!("rust-{mark:016x}"));
         if !kept.join(plan::OF).is_file() {

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "holds"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "memchr",
  "rustc-demangle",

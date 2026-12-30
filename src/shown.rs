@@ -1,0 +1,176 @@
+//! The answers as text for people. Programs get one JSON object per line, and this is made from exactly those lines, so the two never say different things.
+
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub const HELP: &str = concat!("holds ", env!("CARGO_PKG_VERSION"), ": checks the `holds:` comments in your code. Experimental, for Rust on Linux.
+
+  holds check FILE...          check files, and show what's wrong or open
+  holds check --all FILE...    also show what's fine, and what each function uses
+  holds check --json FILE...   one JSON object per line, for editors and agents
+  holds serve PROJECT          stay in memory and answer on standard input and output
+
+In a terminal you get text, and other programs get JSON lines, unless you say --text or --json.
+
+In your code:
+  // holds: uses nothing              the function below touches nothing outside of itself
+  // holds: uses files, clock         it may use these and nothing else
+  // holds: gives 1..=12              what it returns
+  month: u8 /* holds: 1..=12 */       which values may come in
+
+It ends with 0 if everything holds, 1 if something is wrong, 2 if something is open, 3 if it can't check.");
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mark {
+    Fine,
+    Wrong,
+    Open,
+    Info,
+}
+
+pub struct Shown {
+    is_all: bool,
+    is_colored: bool,
+    files: BTreeMap<String, Vec<(u64, Mark, String)>>,
+}
+
+impl Shown {
+    pub fn new(is_all: bool, is_colored: bool) -> Self {
+        Shown { is_all, is_colored, files: BTreeMap::new() }
+    }
+
+    /// Takes one line of the answers.
+    pub fn add(&mut self, line: &str) {
+        let Ok(one) = serde_json::from_str::<Value>(line) else { return self.say("", 0, Mark::Wrong, format!("nobody can read this answer: {line}")) };
+        let text = |one: &Value, key: &str| one[key].as_str().map(str::to_string);
+        let (file, first) = (text(&one, "file").unwrap_or_default(), one["first"].as_u64().unwrap_or(0));
+        let verdict = |one: &Value| match one["verdict"].as_str() {
+            Some("ok") => Mark::Fine,
+            Some("unsure") => Mark::Open,
+            _ => Mark::Wrong,
+        };
+        let Some(name) = text(&one, "function") else {
+            let line = one["line"].as_u64().unwrap_or(0);
+            if let Some(note) = text(&one, "note") {
+                return self.say(&file, line, Mark::Info, note);
+            }
+            let who = text(&one, "name").map(|one| one + " ").unwrap_or_default();
+            let what = text(&one, "error").unwrap_or_else(|| who + &text(&one, "what").unwrap_or_default());
+            return self.say(&file, line, verdict(&one), what);
+        };
+        let needs: Vec<&str> = one["needs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(uses).collect();
+        let (needs, open) = (needs.join(", "), text(&one, "open"));
+        match one["promise"].as_str() {
+            Some("kept") => self.say(&file, first, Mark::Fine, format!("{name} keeps its promise")),
+            Some("broken") => self.say(&file, first, Mark::Wrong, format!("{name} breaks its promise: it {needs}")),
+            Some(_) => {
+                let why = open.clone().or(text(&one, "why")).unwrap_or_default();
+                self.say(&file, first, Mark::Open, format!("{name}: nobody can say whether it keeps its promise: {why}"));
+            }
+            None => {}
+        }
+        for each in one["types"].as_array().into_iter().flatten() {
+            let (what, mark) = (text(each, "what").unwrap_or_default(), verdict(each));
+            let more = match mark {
+                Mark::Wrong => match text(each, "at").as_deref() {
+                    None | Some("whatever it gets") => ": that doesn't fit, always".into(),
+                    Some(at) => format!(": that doesn't fit, for example with {at}"),
+                },
+                Mark::Open => format!(": not proved, {}", text(each, "why").unwrap_or_default()),
+                _ => String::new(),
+            };
+            self.say(&file, each["line"].as_u64().unwrap_or(first), mark, format!("{name} {what}{more}"));
+        }
+        if self.is_all {
+            let needs = match (needs.is_empty(), &open) {
+                (false, _) => needs,
+                (true, Some(_)) => "nothing that's known".into(),
+                (true, None) => "uses nothing".into(),
+            };
+            self.say(&file, first, Mark::Info, format!("{name}: {needs}{}", open.map(|why| format!(", and it's open: {why}")).unwrap_or_default()));
+        }
+    }
+
+    fn say(&mut self, file: &str, line: u64, mark: Mark, what: String) {
+        self.files.entry(file.into()).or_default().push((line, mark, what));
+    }
+
+    /// Everything, sorted by files and lines. `number` is how the program is going to end.
+    pub fn text(&mut self, number: i32) -> String {
+        let paint = |code: &str, one: &str| if self.is_colored { format!("\x1b[{code}m{one}\x1b[0m") } else { one.to_string() };
+        let mut said = String::new();
+        let count = |mark: Mark| self.files.values().flatten().filter(|one| one.1 == mark).count();
+        let (fine, wrong, open) = (count(Mark::Fine), count(Mark::Wrong), count(Mark::Open));
+        for (file, all) in &mut self.files {
+            all.sort_by_key(|one| one.0);
+            let mut shown = all.iter().filter(|one| self.is_all || one.1 != Mark::Fine).peekable();
+            if shown.peek().is_none() {
+                continue;
+            }
+            said += &format!("{}\n", paint("1", if file.is_empty() { "holds" } else { file }));
+            for (line, mark, what) in shown {
+                let mark = match mark {
+                    Mark::Fine => paint("32", "ok     "),
+                    Mark::Wrong => paint("31", "WRONG  "),
+                    Mark::Open => paint("33", "open   "),
+                    Mark::Info => "       ".into(),
+                };
+                let line = if *line > 0 { format!("line {line}: ") } else { String::new() };
+                said += &format!("  {mark}{line}{what}\n");
+            }
+            said.push('\n');
+        }
+        match fine + wrong + open {
+            0 if number == 0 => said += "No `holds:` comments in these files. `holds --help` shows how to write one, and `--all` what each function uses.\n",
+            0 => {}
+            all => said += &format!("{all} {} checked: {fine} ok, {wrong} wrong, {open} open\n", if all == 1 { "thing" } else { "things" }),
+        }
+        said
+    }
+}
+
+fn uses(word: &str) -> &str {
+    match word {
+        "prints" | "waits" => word,
+        "files" => "uses files",
+        "network" => "uses the network",
+        "clock" => "asks for the time",
+        "random" => "uses random numbers",
+        "environment" => "reads environment variables",
+        "folder" => "asks for the current folder",
+        "programs" => "starts programs",
+        "arguments" => "reads the program's arguments",
+        "user" => "asks who the user is",
+        "threads" => "starts threads",
+        "computer" => "asks about the computer",
+        "terminal" => "uses the terminal",
+        "keyboard" => "reads the keyboard",
+        "process" => "changes something for the whole process",
+        "exit" => "ends the program",
+        "open" => "works with something that somebody else has opened",
+        _ => word,
+    }
+}
+
+#[test]
+fn every_word_has_a_text() {
+    let words = crate::core::words::Needs(u32::MAX);
+    assert_eq!(words.words().filter(|one| uses(one) == *one).collect::<Vec<_>>(), ["prints", "waits"]);
+}
+
+#[test]
+fn answers_as_text() {
+    let mut shown = Shown::new(false, false);
+    for line in [
+        r#"{"file": "a.rs", "function": "greet", "first": 7, "last": 9, "needs": ["prints", "files"], "open": null, "promise": "broken"}"#,
+        r#"{"file": "a.rs", "function": "price", "first": 2, "last": 4, "needs": [], "open": null, "promise": "kept", "types": [{"line": 3, "what": "calls days", "verdict": "mistake", "at": "x = 0"}]}"#,
+        r#"{"file": "a.rs", "function": null, "name": "ALL", "line": 5, "what": "calls days", "verdict": "unsure", "why": "w", "error": "ALL calls days, and nobody knows"}"#,
+        r#"{"file": "a.rs", "function": null, "line": 1, "error": "no such word"}"#,
+        "torn",
+    ] {
+        shown.add(line);
+    }
+    let text = "holds\n  WRONG  nobody can read this answer: torn\n\na.rs\n  WRONG  line 1: no such word\n  WRONG  line 3: price calls days: that doesn't fit, for example with x = 0\n  open   line 5: ALL calls days, and nobody knows\n  WRONG  line 7: greet breaks its promise: it prints, uses files\n\n6 things checked: 1 ok, 4 wrong, 1 open\n";
+    assert_eq!(shown.text(1), text);
+    assert_eq!(Shown::new(false, false).text(3), "");
+}

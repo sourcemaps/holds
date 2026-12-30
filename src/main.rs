@@ -1,9 +1,10 @@
-//! `holds check FILE...` and `holds serve PROJECT`.
+//! `holds check FILE...` and `holds serve PROJECT`. `shown::HELP` has the rest.
 
 mod alone;
 mod core;
 mod lang;
 mod llvm;
+mod shown;
 
 use crate::core::answer::{Answer, BROKEN, FINE, OPEN, WRONG, loose_json, trouble_json};
 use crate::core::check::{Clock, answers_with};
@@ -12,15 +13,29 @@ use lang::{Language, Look, Project, Trouble};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, Write};
+use shown::Shown;
+use std::io::{IsTerminal, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: holds check FILE...  or  holds serve PROJECT";
+const USAGE: &str = "usage: holds check FILE...  or  holds serve PROJECT, and `holds --help` says more";
 
 fn main() {
-    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let (flags, args): (Vec<PathBuf>, Vec<PathBuf>) = std::env::args_os().skip(1).map(PathBuf::from).partition(|one| one.to_str().is_some_and(|one| one.starts_with('-') && one.len() > 1));
+    let has = |name: &str| flags.iter().any(|one| one.as_os_str() == name);
+    if let Some(strange) = flags.iter().find(|one| !["--all", "--json", "--text", "--help", "-h", "--version", "-V"].iter().any(|known| one.as_os_str() == *known)) {
+        eprintln!("holds: nobody here knows `{}`. {USAGE}", strange.display());
+        std::process::exit(BROKEN);
+    }
+    let is_terminal = std::io::stdout().is_terminal();
+    // Other programs get JSON lines, as they can't do much with text
+    let is_text = !has("--json") && (has("--text") || has("--all") || is_terminal);
+    let look = is_text.then(|| (has("--all"), is_terminal && std::env::var_os("NO_COLOR").is_none()));
     let number = match args.split_first().map(|one| (one.0.to_str(), one.1)) {
-        Some((Some("check"), files)) if !files.is_empty() => alone::guarded(|| check(files)),
+        _ if has("--help") || has("-h") => say(shown::HELP),
+        _ if has("--version") || has("-V") => say(env!("CARGO_PKG_VERSION")),
+        Some((Some("help"), _)) => say(shown::HELP),
+        Some((Some("version"), _)) => say(env!("CARGO_PKG_VERSION")),
+        Some((Some("check"), files)) if !files.is_empty() => alone::guarded(|| check(files, look)),
         Some((Some("serve"), [project])) => {
             let told = nameless(&kept());
             alone::guarded(|| serve(project, told.as_ref()))
@@ -31,6 +46,12 @@ fn main() {
         }
     };
     std::process::exit(number);
+}
+
+/// Whoever reads this may have gone away already, and that's fine.
+fn say(text: &str) -> i32 {
+    let _ = writeln!(std::io::stdout(), "{text}");
+    FINE
 }
 
 /// The folder for everything that's kept between two calls.
@@ -80,7 +101,9 @@ fn said(look: &Look, saved: &mut Saved, is_asked: impl Fn(&str) -> bool, early: 
     found
 }
 
-fn check(files: &[PathBuf]) -> i32 {
+/// `look` is for people: whether they want to see everything, and in colors.
+fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
+    let mut shown = look.map(|(is_all, is_colored)| Shown::new(is_all, is_colored));
     let languages = lang::all();
     let mut projects: BTreeMap<(usize, PathBuf), Vec<PathBuf>> = BTreeMap::new();
     let mut number = FINE;
@@ -124,13 +147,19 @@ fn check(files: &[PathBuf]) -> i32 {
             said.number = BROKEN;
         }
         for (_, line) in said.lines {
-            let _ = writeln!(out, "{line}");
+            match &mut shown {
+                Some(shown) => shown.add(&line),
+                None => _ = writeln!(out, "{line}"),
+            }
         }
         number = match (number, said.number) {
             (BROKEN, _) | (_, BROKEN) => BROKEN,
             (WRONG, _) | (_, WRONG) => WRONG,
             (old, new) => old.max(new),
         };
+    }
+    if let Some(mut shown) = shown {
+        let _ = write!(out, "{}", shown.text(number));
     }
     number
 }

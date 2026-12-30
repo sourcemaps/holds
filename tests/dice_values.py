@@ -42,7 +42,7 @@ if ran.returncode > 2 or not all_: sys.exit(f"seed {seed}: {[one for one in all_
 said, owner, line = {}, {}, HEAD.count("\n") + 2
 for i, one in enumerate(text[1:]):
     # Whatever follows a value begins in its last line, or in the next one. An `IN` that begins in a line of its own answers for itself, and so for the one around it
-    for at in range(one.count("\n") + 1): owner[line + at] = f"f{i}" if one.split("\n")[at].startswith("pub fn") else f"G{i}"
+    for at, part in enumerate(one.split("\n")): owner[line + at] = f"f{i}" if "pub fn" in part and "static IN" not in part.split("pub fn")[0] else f"G{i}"
     line += one.count("\n") + 1
 for one in all_:
     found = [one] if not one["function"] else one.get("types") or []
