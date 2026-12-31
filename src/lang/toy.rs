@@ -471,7 +471,7 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Big, Compare, Does, End, Function, Global, Kind, Listed, Look, Math, Outside, Place, Reg, Step, Turn, Unit, Val, What, Who};
+    use super::{Big, Compare, Does, End, Function, Global, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Turn, Type, Unit, Val, What, Who};
     use crate::core::answer::Answer;
     use crate::core::check::answers;
     use crate::core::form::Is;
@@ -931,6 +931,13 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             assert!(look.troubles.is_empty(), "{source}: {}", look.troubles[0].what);
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             let (what, own) = (unit.symbol(does), unit.symbol("f"));
+            // As in Rust: `drops` is made for a type, and that's a closure in `f`. So it calls that one without being handed anything
+            let inner = unit.symbol("inner");
+            for one in unit.functions.iter_mut().filter(|one| one.symbol == inner) {
+                one.place.line = line;
+                one.blocks.iter_mut().flat_map(|one| &mut one.steps).for_each(|one| one.place.line = line);
+            }
+            look.functions.retain(|one| one.name != "inner");
             let function = unit.functions.iter_mut().find(|one| one.symbol == own).unwrap();
             let (to, new) = (function.blocks.len() as u32, function.registers);
             function.registers += 1;
@@ -953,6 +960,9 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         assert_eq!(said("fn g() = clock()\nfn f(x: number) = g() + 0 * days(3)", "days", 5).split('(').next(), Some("Unsure"));
         assert_ne!(said("fn f(x: number) uses clock = clock()", "loud", 4), "kept");
         assert_eq!(said("fn f(x: number) uses clock = clock()", "quiet", 4), "kept");
+        let hooked = |calls: u32| format!("fn inner(n: number) = days(n)\nfn drops() = inner({calls})\nfn f(x: number) = clock() + 0 * inner(3)");
+        assert_eq!(said(&hooked(4), "drops", 6), "Ok");
+        assert_eq!(said(&hooked(13), "drops", 6).split('(').next(), Some("Unsure"));
     }
 
     /// Whoever catches a crash goes on, also if it comes from further below and nobody on the way has anything to do then.
@@ -1040,6 +1050,38 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         });
         assert_eq!(verdict("8..8", 0), "Ok");
         assert!(!verdict("8..8", 7).starts_with("Ok"));
+        // Into a room that nobody has written to yet, a number of eight bytes
+        let verdict = |shows_unset: bool, fits: &str, least: u8, length: u128, at: i64| with_steps(&format!("fn f(n: number {least}..8) -> {fits} = 0"), |unit| unit.shows_unset = shows_unset, |function, new| {
+            let room = |to, size| What::Room { to, size: Val::Num(size, 64), align: 8, is_local: false, is_zero: false };
+            let steps = vec![
+                room(new, 8),
+                What::Store { kind: Kind::Num(64), val: Val::Num(0x0808_0808_0808_0808, 64), at: Val::Reg(new), null_crashes: false },
+                room(new + 1, length),
+                What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
+                What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size: Val::Reg(new + 2), is_apart: true },
+                What::Move { to: new + 3, from: Val::Reg(new + 1), plus: at, by: vec![] },
+                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false },
+                What::Turn { to: new + 5, how: Turn::WiderU, from: Kind::Num(8), into: Kind::Num(32), a: Val::Reg(new + 4) },
+            ];
+            (steps, Some(Val::Reg(new + 5)))
+        });
+        for (shows_unset, length) in [(false, 8), (false, 16), (true, 8), (true, 16)] {
+            assert!(verdict(shows_unset, "8..8", 1, length, 7).starts_with("Unsure"), "{shows_unset} {length}");
+            assert_eq!(verdict(shows_unset, "8..8", 8, length, 7), "Ok", "{shows_unset} {length}");
+        }
+        assert_eq!(verdict(false, "8..8", 4, 16, 3), "Ok");
+        // From a room full of zeros. Only the first bytes of the larger one are zero then
+        let zeros = |fits: &str, least: u8| with_steps(&format!("fn f(n: number {least}..8) -> {fits} = 0"), |_| {}, |function, new| {
+            let steps = vec![
+                What::Room { to: new, size: Val::Num(8, 64), align: 8, is_local: false, is_zero: true },
+                What::Room { to: new + 1, size: Val::Num(16, 64), align: 8, is_local: false, is_zero: false },
+                What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
+                What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size: Val::Reg(new + 2), is_apart: true },
+                What::Load { to: new + 3, kind: NUMBER, at: Val::Reg(new + 1), null_crashes: false },
+            ];
+            (steps, Some(Val::Reg(new + 3)))
+        });
+        assert!(zeros("0..0", 1).starts_with("Unsure"));
     }
 
     /// Some fields share a number, and nobody has set all of it at once: each one is known as soon as it's set itself.
@@ -1133,8 +1175,9 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
     /// A constant can give a closure away. Nobody knows who calls that, and with what, so it's only fine if it's right with anything.
     #[test]
     fn a_value_that_gives_a_closure_away() {
-        let verdict = |what: &str| {
+        let verdict_if = |hidden: Option<&str>, what: &str| {
             let mut look = super::look("main.toy", &format!("{DAYS}keep good = 3\nfn f(n: number) = {what}"));
+            look.functions[1].hidden = hidden.map(Into::into);
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             let at = unit.symbols.iter().position(|one| &*one.name == "f").unwrap();
             unit.symbols[at].name = "good::{closure#0}".into();
@@ -1145,8 +1188,25 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             look.functions.retain(|one| one.name != "f");
             format!("{:?}", answers(&look)[1].types)
         };
+        let verdict = |what: &str| verdict_if(None, what);
+        // What sets the value calls it itself, such as a constructor, and with nothing else
+        let own = |last: &str| {
+            let mut look = super::look("main.toy", &format!("{DAYS}fn f(n: number) = days(n)\nkeep good = f({last})"));
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            unit.functions.iter_mut().skip(1).for_each(|one| {
+                one.place.line = 3;
+                one.blocks.iter_mut().flat_map(|one| &mut one.steps).for_each(|one| one.place.line = 3);
+            });
+            look.functions.retain(|one| one.name != "f");
+            format!("{:?}", answers(&look)[1].types)
+        };
+        assert!(own("3").contains("Ok"), "{}", own("3"));
+        assert!(own("13").contains("Mistake"), "{}", own("13"));
         assert!(verdict("days(n % 12 + 1)").contains("Ok"), "{}", verdict("days(n % 12 + 1)"));
         assert!(verdict("days(n)").contains("Unsure"), "{}", verdict("days(n)"));
+        // There are others like it that nobody can see
+        let others = verdict_if(Some("is generic"), "days(3)");
+        assert!(others.contains("Unsure(\"is generic\")"), "{others}");
     }
 
     /// The library's `crash` never gives an answer, so nothing that calls it could be wrong. This one does.
@@ -1207,6 +1267,18 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         assert_eq!([is_same("0..0", false), is_same("0..1", true)], ["Ok", "Ok"]);
         assert!(is_same("0..0", true).starts_with("Unsure"));
         assert!(is_same("1..1", false).starts_with("Mistake"));
+        // It's still a multiple of the same number. C's sanitizer asks that in front of each look, and only the look is the mistake
+        let lowest_bits = with_steps("fn f() -> 0..0 = 1", |_| {}, |_, new| {
+            let steps = vec![
+                What::Room { to: new, size: Val::Num(4, 64), align: 4, is_local: false, is_zero: true },
+                What::Free { at: Val::Reg(new) },
+                What::Math { to: new + 1, op: Math::And, bits: 64, a: Val::Reg(new), b: Val::Num(3, 64), big: Big::Wraps },
+                What::Compare { to: new + 2, op: Compare::Differs, bits: 64, a: Val::Reg(new + 1), b: Val::Num(0, 64) },
+                What::Turn { to: new + 3, how: Turn::WiderU, from: Kind::Num(1), into: Kind::Num(32), a: Val::Reg(new + 2) },
+            ];
+            (steps, Some(Val::Reg(new + 3)))
+        });
+        assert_eq!(lowest_bits, "Ok");
     }
 
     /// A step that has to go through all places one after the other: none of them is the one past the end, and that's the mistake.
@@ -1234,7 +1306,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
     fn a_function_that_may_be_null() {
         // Is the first input the same as (or another one than) the second, itself, or null?
         let compared = |op: Compare, other: Option<usize>, calls: bool, may_be_null: bool| {
-            with_steps("fn f(a: code, b: code) -> 1..1 = 1", |unit| unit.code_may_be_null = may_be_null, |function, new| {
+            with_steps("fn f(a: code, b: code) -> 1..1 = 1", |unit| unit.raw_addresses = may_be_null, |function, new| {
                 let param = |at: usize| Val::Reg(function.params[at].0);
                 let mut steps = vec![
                     What::Compare { to: new, op, bits: 64, a: param(0), b: other.map_or(Val::Num(0, 64), param) },
@@ -1253,6 +1325,46 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         }
         assert_eq!(compared(Compare::Differs, None, false, false), "Ok");
         assert_eq!(compared(Compare::Differs, None, false, true), "Mistake(\"a = null, b = a function\")");
+    }
+
+    /// As in C: an address that comes in leads to such a thing, and that may be one of many. It can also be null, if somebody asks.
+    #[test]
+    fn an_address_that_nobody_checks() {
+        // What lies there, so many bytes further on? `who` asks before whether it's null: nobody, the function itself, or another one that gets it, too
+        let reads = |raw: bool, far: i64, who: &str| {
+            let asks = |function: &Function, new: Reg| What::Compare { to: new, op: Compare::Equal, bits: 64, a: Val::Reg(function.params[0].0), b: Val::Num(0, 64) };
+            let change = |unit: &mut Unit| {
+                unit.raw_addresses = raw;
+                let other = &mut unit.functions[0];
+                if who == "another" {
+                    let what = asks(other, other.registers);
+                    other.registers += 1;
+                    other.blocks[0].steps.insert(0, Step { place: other.place, what });
+                }
+            };
+            with_steps("fn other(a: box) = 1\nfn f(a: box) -> 0..4294967295 = other(a)", change, |function, new| {
+                let mut steps = vec![
+                    What::Move { to: new + 1, from: Val::Reg(function.params[0].0), plus: far, by: vec![] },
+                    What::Load { to: new + 2, kind: Kind::Num(32), at: Val::Reg(new + 1), null_crashes: false },
+                ];
+                if who == "itself" {
+                    steps.insert(0, asks(function, new));
+                }
+                (steps, Some(Val::Reg(new + 2)))
+            })
+        };
+        for who in ["nobody", "another", "itself"] {
+            assert_eq!(reads(false, 0, who), "Ok");
+            assert_eq!(reads(false, 4, who), "Mistake(\"whatever it gets\")");
+            assert_eq!(reads(true, 0, who), if who == "itself" { "Mistake(\"a = null\")" } else { "Ok" });
+        }
+        assert!(reads(true, 4, "nobody").starts_with("Unsure(\"looks beside"));
+        assert!(reads(true, -4, "nobody").starts_with("Unsure(\"looks beside"));
+        assert!(reads(true, 2, "nobody").starts_with("Unsure(\"looks beside"));
+        let mut look = super::look("main.toy", "fn f(a: box, n: number, b: box) -> 0..0 = 0");
+        assert_eq!(answers(&look)[0].assumes, None);
+        Arc::get_mut(&mut look.units[0]).unwrap().raw_addresses = true;
+        assert_eq!(answers(&look)[0].assumes.as_deref(), Some("a and b point to something valid wherever they're followed"));
     }
 
     #[test]
@@ -1385,6 +1497,14 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         Arc::get_mut(&mut look.sources[0]).unwrap().words.clear();
         let said = answers(&look);
         assert!(matches!(&said[1].types[..], [one] if matches!(one.verdict, Verdict::Unsure(_))), "{:?}", said[1].types);
+        // Both call it in the same line, and one with something else
+        let calls = |body: &str| {
+            let mut look = two_builds(&format!("{DAYS}fn f(n: number 1..12) = days(3)"), &format!("{DAYS}fn f(n: number 1..12) = {body}"));
+            look.functions.iter_mut().for_each(|one| one.only_needs = one.build.take().is_some());
+            answers(&look).pop().unwrap().types.into_iter().map(|one| format!("{:?}", one.verdict)).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(calls("days(n)"), "Ok");
+        assert_eq!(calls("days(n + 1)"), "Unsure(\"another build calls it here with something that may not fit\")");
         // What may come in counts there as well: only for 0, the other build prints something. And the calls in both builds are the same ones
         let text = |body: &str, last: &str| format!("fn g(n: number 1..12) uses nothing = {body}\nfn f() = g({last})\n");
         let builds = |first: &str, second: &str| {
@@ -1397,6 +1517,171 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         let prints = |when: &str| format!("if n == {when} then print() else n");
         assert_eq!(builds(&text("n", "3"), &text(&prints("0"), "3")), [(Some("kept"), vec![]), (None, vec![Verdict::Ok])]);
         assert_eq!(builds(&text("n", "3"), &text(&prints("5"), "3")), [(Some("broken"), vec![]), (None, vec![Verdict::Ok])]);
+    }
+
+    /// Behind something undefined, the path goes on as if all were well. What it doesn't come to then can still happen.
+    #[test]
+    fn nothing_is_fine_behind_something_undefined() {
+        let said = |body: &str, uses: &str| {
+            let mut look = super::look("main.toy", &format!("{DAYS}fn f(a: number){uses} = {body}"));
+            let steps = Arc::get_mut(&mut look.units[0]).unwrap().functions.last_mut().unwrap().blocks.iter_mut().flat_map(|one| &mut one.steps);
+            steps.for_each(|one| if let What::Math { big, .. } = &mut one.what { *big = Big::UndefinedU });
+            let last = answers(&look).pop().unwrap();
+            last.promise().map(String::from).unwrap_or_else(|| format!("{:?}", last.types[0].verdict).split('(').next().unwrap().into())
+        };
+        assert_eq!(said("if a + 1 < a then days(13) else 0", ""), "Unsure");
+        assert_eq!(said("if a + 1 < a then print(3) else 0", " uses nothing"), "open");
+        assert_eq!(said("a / a + days(3)", ""), "Unsure");
+        // Before that, all is well
+        assert_eq!(said("days(3) + a", ""), "Ok");
+        assert_eq!(said("if a < 9 then days(3) else a + 7", ""), "Ok");
+        assert_eq!(said("if a < 9 then a + 1 else days(3)", ""), "Ok");
+    }
+
+    /// Something undefined may happen where the machine only looks around, or in what it doesn't look into in the end. Nobody forgets it because of that.
+    #[test]
+    fn something_undefined_on_the_side() {
+        let said = |source: &str, change: fn(&mut Look)| {
+            let mut look = super::look("main.toy", &format!("{DAYS}{source}"));
+            assert!(look.troubles.is_empty(), "{source}: {}", look.troubles[0].what);
+            for step in Arc::get_mut(&mut look.units[0]).unwrap().functions.iter_mut().skip(1).flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps) {
+                if let What::Math { op: Math::Add | Math::DivU, big, .. } = &mut step.what {
+                    *big = Big::UndefinedU;
+                }
+            }
+            change(&mut look);
+            assert_eq!(crate::core::faults::faults(&look.units[0]), [""; 0]);
+            let last = answers(&look).pop().unwrap();
+            let types: Vec<String> = last.types.iter().map(|one| format!("{:?}", one.verdict).split('(').next().unwrap().into()).collect();
+            format!("{} {}", types.join(" "), last.promise().unwrap_or("-"))
+        };
+        // In the line that asks: nothing is left to come in then, or only what's fine
+        assert_eq!(said("fn f(a: number if (a + 1 < a)) -> 0..0 uses nothing = days(99) * print(1)", |_| {}), "Unsure Unsure open");
+        assert_eq!(said("fn f(a: number if ((if 0 < a then a + 1 else 0) < a)) -> 0..0 uses nothing = days(99) * print(1)", |_| {}), "Unsure Unsure open");
+        assert_eq!(said("fn f(a: number if ((if a < 9 then a + 1 else 0) < 5)) -> 0..3 = if a < 9 then a + 0 * days(3) else 0", |_| {}), "Ok Ok -");
+        assert_eq!(said("fn f(a: number if ((if a < 9 then a + 1 else 0) < 5)) -> 0..2 = if a < 9 then a + 0 * days(3) else 0", |_| {}), "Mistake Ok -");
+        // In a start: only one of its ways gives an answer, but the other one can do anything
+        let start = |sum: &str| format!("fn first(n: number) = if n % 2 == 1 then (if {sum} < n then 99 else 0 - 1) else 1\nkeep table = new(first(clock()))\nfn f() -> 1..1 = get(table)");
+        assert_eq!(said(&start("n + 1"), |_| {}), "Unsure -");
+        assert_eq!(said(&start("n"), |_| {}), "Ok -");
+        // In the library, which isn't looked into when that doesn't work
+        let is_library = |look: &mut Look| {
+            look.functions.remove(1);
+            Arc::get_mut(&mut look.units[0]).unwrap().functions[1].is_ours = false;
+        };
+        assert_eq!(said("fn part(n: number) = 9 / n\nfn f() = days(3) + 0 * part(3)", is_library), "Ok -");
+        assert_eq!(said("fn part(n: number) = 9 / n\nfn f() = 0 * part(0) + days(3)", is_library), "Unsure -");
+        assert_eq!(said("fn part(n: number) = 9 / n\nfn f(a: number) = 0 * part(a) + days(3)", is_library), "Unsure -");
+        // It calls itself so often that only its line is left
+        assert_eq!(said("fn part(n: number) = if n == 0 then 9 / n else part(n - 1)\nfn f(a: number) = 0 * part(a) + days(3)", |_| {}), "Unsure -");
+    }
+
+    /// Its bodies aren't all of it, such as with a generic function, so no call is fine for whoever may still come.
+    #[test]
+    fn calls_in_what_nobody_sees_all_of() {
+        let said = |source: &str, change: fn(&mut Vec<Listed>)| {
+            let mut look = super::look("main.toy", &format!("{DAYS}{source}"));
+            change(&mut look.functions);
+            let last = answers(&look).pop().unwrap();
+            last.types.iter().map(|one| format!("{}: {:?}", one.what, one.verdict)).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(said("fn f() = days(3)", |_| {}), "calls days: Ok");
+        assert_eq!(said("fn f() = days(3)", |all| all[1].hidden = Some("is generic".into())), "calls days: Unsure(\"is generic\")");
+        assert!(said("fn f() = days(13)", |all| all[1].hidden = Some("is generic".into())).starts_with("calls days: Mistake"));
+        // The line itself crashes, so nobody knows whether it fits
+        assert_eq!(said("fn part(n: number if (12 % n < 5)) = n\nfn f() = part(6)", |_| {}), "calls part: Ok");
+        assert_eq!(said("fn part(n: number if (12 % n < 5)) = n\nfn f() = part(0)", |_| {}), "calls part: Unsure(\"asks for something that crashes with this\")");
+        // The compiler has only made a closure in it
+        let is_closure = |all: &mut Vec<Listed>| (all[1].bodies, all[1].hidden) = (vec![], Some("has no code of its own".into()));
+        assert_eq!(said("fn f() = days(200)", is_closure), "calls days: Unsure(\"has no code of its own\")");
+        // `one` has nothing to say about what it gets, so nobody has to answer for a call
+        let wraps = "fn one() -> 1..10 = 1\nfn wrap(a: number) = one()\nfn f() = days(1) + wrap(0)";
+        let is_told = |all: &mut Vec<Listed>| all[2].hidden = Some("is generic".into());
+        assert_eq!(said(wraps, is_told), "calls days: Ok");
+    }
+
+    /// A generic function and its caller in one line, and the caller has named `days`. A macro writes such lines.
+    #[test]
+    fn a_line_with_a_generic_function_and_its_caller() {
+        let mut look = super::look("main.toy", &format!("{DAYS}fn wrap(n: number) = days(n)\nfn f() = wrap(3)"));
+        for one in Arc::get_mut(&mut look.units[0]).unwrap().functions.iter_mut().skip(1) {
+            one.place.line = 2;
+            one.blocks.iter_mut().flat_map(|one| &mut one.steps).for_each(|one| one.place.line = 2);
+        }
+        look.functions.iter_mut().skip(1).for_each(|one| (one.first, one.last) = (2, 2));
+        look.functions[1].hidden = Some("is generic".into());
+        look.sources = vec![Arc::new(Source { file: "main.toy".into(), words: vec![("days".into(), 2)], left_out: vec![] })];
+        let said: Vec<String> = answers(&look)[1..].iter().map(|one| format!("{:?}", one.types)).collect();
+        assert!(said[0].contains("Unsure") && said[1].contains("Ok"), "{said:?}");
+    }
+
+    /// Whatever a language part gets wrong, nothing is fine because of that.
+    #[test]
+    fn faults_at_the_border_make_nothing_fine() {
+        let verdict = |source: &str, change: fn(&mut Look)| {
+            let mut look = super::look("main.toy", source);
+            change(&mut look);
+            format!("{:?}", answers(&look).pop().unwrap().types[0].verdict)
+        };
+        let is_missing = |look: &mut Look| look.functions.last_mut().unwrap().bodies.push("somewhere".into());
+        assert_eq!(verdict("fn f() -> 1..1 = 1", is_missing), "Unsure(\"has a body that nobody can find\")");
+        // The parts of a number's range stand in any order
+        let is_unsorted = |look: &mut Look| {
+            let types = &mut Arc::get_mut(&mut look.units[0]).unwrap().types;
+            types.iter_mut().for_each(|one| if let Type::Num { only, .. } = one { *only = Some([(10, 20), (1, 5)].into()) });
+        };
+        assert!(verdict("fn f(a: number) -> 99..99 = a", is_unsorted).starts_with("Mistake"));
+        assert_eq!(verdict("fn f(a: number) -> 1..20 = a", is_unsorted), "Ok");
+        // An address is only a multiple of what it's said to be, and that may be no power of two
+        for (align, is_fine) in [(4, true), (3, false), (0, false), (6, false)] {
+            let mut look = super::look("main.toy", "fn f() -> 0..0 = 1");
+            let function = Arc::get_mut(&mut look.units[0]).unwrap().functions.last_mut().unwrap();
+            let steps = [
+                What::Room { to: 0, size: Val::Num(4, 64), align, is_local: false, is_zero: true },
+                What::Math { to: 1, op: Math::And, bits: 64, a: Val::Reg(0), b: Val::Num(2, 64), big: Big::Wraps },
+                What::Turn { to: 2, how: Turn::Cut, from: Kind::Num(64), into: Kind::Num(32), a: Val::Reg(1) },
+            ];
+            (function.registers, function.blocks[0].end) = (3, End::Give(Some(Val::Reg(2))));
+            function.blocks[0].steps.extend(steps.map(|what| Step { place: Place::default(), what }));
+            assert_eq!(answers(&look)[0].types[0].verdict == crate::core::ask::Verdict::Ok, is_fine, "{align}");
+        }
+    }
+
+    /// Some proofs fetch bodies of the library. What a function gets for an answer doesn't depend on who else is there, or comes first.
+    #[test]
+    fn the_others_change_nothing() {
+        struct Library;
+        impl crate::lang::Bodies for Library {
+            fn find(&self, name: &str) -> Option<Arc<Unit>> {
+                ["clock", "inner"].contains(&name).then(|| super::look("library.toy", "fn inner(n: number) = n % 5\nfn clock() = inner(3)").units.remove(0))
+            }
+        }
+        let said = |lines: &[String]| {
+            let mut look = super::look("main.toy", &lines.join("\n"));
+            assert!(look.troubles.is_empty(), "{}", look.troubles[0].what);
+            Arc::make_mut(&mut look.outside).get_mut("clock").unwrap().does = Does::Anything;
+            look.bodies = Some(Arc::new(Library));
+            let mut said: Vec<String> = answers(&look).iter().map(|one| format!("{}: {:?} {:?} {:?}", one.function, one.promise(), one.open, one.types.iter().map(|one| &one.verdict).collect::<Vec<_>>())).collect();
+            said.sort();
+            said
+        };
+        let mut lines: Vec<String> = (0..40).flat_map(|at| [format!("fn f{at}(n: number) -> 0..4 = clock() + {at} * 0"), format!("fn g{at}() uses nothing = clock()"), format!("fn h{at}() = g{at}()")]).collect();
+        let together = said(&lines);
+        assert_eq!(together.iter().filter(|one| one.ends_with("None None [Ok]")).count(), 40, "{together:?}");
+        assert_eq!(together.iter().filter(|one| one.contains("Some(\"broken\")")).count(), 40, "{together:?}");
+        let mut alone: Vec<String> = lines.chunks(3).flat_map(|one| [said(&one[..1]), said(&one[1..])].concat()).collect();
+        alone.sort();
+        assert_eq!(alone, together);
+        lines.reverse();
+        assert_eq!(said(&lines), together);
+    }
+
+    /// In a circle, each has something left for itself, whatever the others have used up.
+    #[test]
+    fn the_last_one_of_a_circle() {
+        let sum: String = (0..8).map(|one| format!("(if n / {} % 2 == 1 then 1 else 2) + ", 1 << one)).collect();
+        let source: String = (0..120).map(|at| format!("fn f{at}(n: number) -> 0..99 = if n == 999 then f{}(5) else {sum}0\n", (at + 1) % 120)).collect();
+        assert_eq!(said(&source).iter().filter(|one| !one.contains("gives 0..99 = Ok")).count(), 0);
     }
 
     /// The example in ADAPTERS.md: `half(n)`, with a line that says `gives 0..=100`.

@@ -77,5 +77,6 @@ pub fn w_later(x: u8) -> i32 { let _later = Later(|| if std::thread::panicking()
 // Whoever catches one goes on
 pub fn m_goes_on() -> i32 { let _what = std::panic::catch_unwind(|| panic!()); days(13) }
 pub fn w_caught(x: u8) -> i32 { if std::panic::catch_unwind(|| if x > 3 { panic!() }).is_err() { days(13) } else { 0 } }
-pub fn r_caught(x: u8) -> i32 { if std::panic::catch_unwind(|| if x > 3 { panic!() }).is_err() { days(12) } else { days(3) } }
+// Where something is unsafe, an address that nobody knows can be a wrong one
+pub fn q_caught(x: u8) -> i32 { if std::panic::catch_unwind(|| if x > 3 { panic!() }).is_err() { days(12) } else { days(3) } }
 pub fn w_caught_again(x: u8) -> i32 { let all = || { let one = std::panic::catch_unwind(|| assert!(x < 3)); if let Err(what) = one { std::panic::resume_unwind(what) } }; if std::panic::catch_unwind(all).is_err() { days(13) } else { 0 } }

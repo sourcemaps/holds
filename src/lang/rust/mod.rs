@@ -117,7 +117,7 @@ impl Part {
         let mut rounds = Rounds::new(&plan, &kept, changed, &self.known, &mut self.reads);
         let Compiled { mut crates, others, debug, left_out } = rounds.run();
         clock.say("  the compiler");
-        list::list(&mut look, &rounds, &mut crates, &debug);
+        list::list(&mut look, &rounds, &mut crates, &debug, &left_out);
         list::list_unbuilt(&mut look, &rounds, &left_out);
         clock.say("  what people see");
         self.known.forget();

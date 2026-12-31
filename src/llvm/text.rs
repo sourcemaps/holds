@@ -365,7 +365,7 @@ impl<'a> Module<'a> {
 
     /// The unit, and the functions without a body that the project declares by itself, and no header of the system.
     pub fn read(mut self, dialect: &dyn Dialect) -> (Unit, Vec<Text>) {
-        self.unit.code_may_be_null = self.is_c;
+        self.unit.raw_addresses = self.is_c;
         let metadata = Metadata { lines: std::mem::take(&mut self.metadata).into() };
         let mut places = Places::new(metadata.clone(), dialect);
         let mut types = Types::new(metadata, dialect);

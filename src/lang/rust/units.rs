@@ -5,7 +5,7 @@ use super::library;
 use super::read::{self, IsSet, MacroUse, Read, bare};
 use super::types::Rusts;
 use crate::core::check::in_parallel;
-use crate::core::form::{Case, Compare, End, Function, Is, Jump, Kind, Place, Step, Symbol, Text, Turn, Type, Unit, Val, What, Who};
+use crate::core::form::{Case, End, Function, Is, Jump, Place, Step, Symbol, Text, Type, Unit, Val, What, Who};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +47,8 @@ impl Known {
         let macros: FxHashSet<&str> = reads.iter().flat_map(|one| &one.macros).map(|one| &*one.name).collect();
         let uses: Vec<Use<'_>> = reads.iter().flat_map(|read| read.uses_of_macros(&macros, is_set).into_iter().map(|one| (&read.file, one))).collect();
         let lines = reads.iter().filter(|one| !one.macros.is_empty()).map(|one| format!("{} {:?}", one.file, one.macros.iter().map(|one| (one.first, one.last)).collect::<Vec<_>>()));
-        let mut names: Vec<String> = about.iter().flat_map(|one| &one.names).map(|one| format!("{one:?}")).chain(lines).chain(uses.iter().map(|one| format!("{one:?}"))).collect();
+        let includes = reads.iter().filter(|one| one.text.contains("include!")).map(|one| format!("inc {} {:?}", one.file, one.included_at("")));
+        let mut names: Vec<String> = about.iter().flat_map(|one| &one.names).map(|one| format!("{one:?}")).chain(lines).chain(includes).chain(uses.iter().map(|one| format!("{one:?}"))).collect();
         names.sort();
         let seed = super::plan::hash(names.concat().as_bytes());
         in_parallel(&made.units, |path| {
@@ -111,9 +112,9 @@ impl Places {
         let path = |at: &(usize, usize)| library::path_of(units[at.0].name(units[at.0].functions[at.1].symbol));
         let is_it = |path: &str| {
             let path = path.strip_suffix("::{closure#0}").filter(|_| one.is_async).unwrap_or(path);
-            path.rsplit("::").next() == Some(short)
+            path.rsplit("::").next() == Some(short) || one.export_names.iter().any(|name| path == name)
         };
-        let all: Vec<_> = lines.filter_map(|line| self.0.get(&(file.clone(), line))).flatten().map(|at| (*at, path(at))).filter(|one| is_it(&one.1)).collect();
+        let all: Vec<_> = lines.chain(one.macros_at.iter().copied().filter(|line| *line < one.top)).filter_map(|line| self.0.get(&(file.clone(), line))).flatten().map(|at| (*at, path(at))).filter(|one| is_it(&one.1)).collect();
         // If several stand in one line, it's the one with the same name in front
         let is_whole = |path: &str| path.split("::{closure").next().is_some_and(|path| path.ends_with(&format!("::{}", one.name)));
         let has_whole = !one.in_trait && all.iter().any(|one| is_whole(&one.1));
@@ -194,6 +195,54 @@ pub fn is_later(body: &str) -> bool {
     body.trim_start_matches(DEBUG).starts_with("_RNC")
 }
 
+/// An `async` closure (`async |x| ..`) compiles to a closure that returns a coroutine struct without
+/// mentioning the coroutine's poll function by symbol. Link the parent closure to its coroutine body so
+/// `core::ask` sees the body when the outer closure escapes or is returned.
+pub fn link_async_closures(units: &mut [Arc<Unit>]) {
+    let mut by_path: FxHashMap<String, (usize, usize)> = FxHashMap::default();
+    let mut links: Vec<(usize, usize, Text)> = vec![];
+    for (u, unit) in units.iter().enumerate() {
+        for (f, fun) in unit.functions.iter().enumerate().filter(|(_, f)| f.is_ours) {
+            by_path.entry(library::path_of(unit.name(fun.symbol))).or_insert((u, f));
+        }
+    }
+    for unit in units.iter() {
+        for fun in unit.functions.iter().filter(|f| f.is_ours) {
+            let Ok([first, ..]) = fun.inputs.as_deref() else { continue };
+            let (mut ty, mut is_coroutine) = (first.ty, false);
+            for _ in 0..8 {
+                ty = match &unit.types[ty as usize] {
+                    Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
+                    Type::Address { to, .. } => *to,
+                    Type::Choice { name, .. } => {
+                        is_coroutine = name.starts_with("{async_") || name.starts_with("{coroutine_");
+                        break;
+                    }
+                    _ => break,
+                };
+            }
+            if !is_coroutine {
+                continue;
+            }
+            let sym = unit.name(fun.symbol);
+            let path = library::path_of(sym);
+            if let Some((parent, _)) = path.rsplit_once("::") && parent.ends_with('}') && let Some(&(pu, pf)) = by_path.get(parent) {
+                links.push((pu, pf, sym.clone()));
+            }
+        }
+    }
+    for (u, f, child) in links {
+        let unit = Arc::make_mut(&mut units[u]);
+        let sym = unit.symbol(&child);
+        let fun = &mut unit.functions[f];
+        if let Some(block) = fun.blocks.first_mut() {
+            let to = fun.registers;
+            fun.registers += 1;
+            block.steps.insert(0, Step { place: fun.place, what: What::Move { to, from: Val::Sym(sym, 0), plus: 0, by: vec![] } });
+        }
+    }
+}
+
 /// Stands in front of the name of a function in a debug build.
 pub const DEBUG: &str = "__dbg:";
 
@@ -247,8 +296,7 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
         let one = &unit.functions[number];
         // A macro has written it, maybe one of another crate. Then it belongs to where that's used, and so does everything from the macro's own text
         let is_of_crate = path.split("::").next().is_some_and(|one| one.trim_start_matches('<') == about.name);
-        let is_derived = own.get(&unit.files[here.file as usize]).is_some_and(|read| read.derives.iter().any(|lines| (lines.0..=lines.1).contains(&here.line))) && library::shown(name).starts_with('<');
-        if is_derived {
+        if own.get(&unit.files[here.file as usize]).is_some_and(|read| read.is_derived(here.line, &library::shown(name))) {
             continue;
         }
         if made_by.is_some() || !one.is_ours && is_of_crate && is_near[here.file as usize] {
@@ -275,15 +323,30 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
             (one.is_ours, one.place) = (true, first);
         }
     }
+    move_included(unit, &own, &is_own);
+}
+
+/// Steps in a piece that `include!` brought into a function get the line of that `include!`.
+fn move_included(unit: &mut Unit, own: &FxHashMap<&Text, &Arc<Read>>, is_own: &[bool]) {
+    let (files, functions) = (&unit.files, &mut unit.functions);
+    for one in functions.iter_mut().filter(|one| one.is_ours) {
+        let here = one.place;
+        let has_other = one.blocks.iter().flat_map(|b| b.steps.iter().map(|s| s.place).chain(match b.end { End::Crash(p) => Some(p), _ => None })).any(|p| p.file != here.file && is_own[p.file as usize]);
+        if !has_other {
+            continue;
+        }
+        let Some(read) = own.get(&files[here.file as usize]) else { continue };
+        for p in places(one).skip(1).filter(|p| p.file != here.file && is_own[p.file as usize]) {
+            if let Some(line) = read.include_in(here.line, &files[p.file as usize]) {
+                *p = Place { file: here.file, line };
+            }
+        }
+    }
 }
 
 /// One of ours that says whether a line fits. Those that begin with `v` have the value of a constant.
 pub fn is_check(path: &str, letters: &str) -> bool {
     path.rsplit("::").next().and_then(|one| one.strip_prefix(letters)).is_some_and(|one| one.starts_with(|one: char| one.is_ascii_digit()))
-}
-
-fn is_std(file: &str) -> bool {
-    file.starts_with("/rustc/") || file.starts_with("library/")
 }
 
 /// Between two turns, an `async` function keeps its variables. Not every value can be there, and only its own code knows which ones.
@@ -328,12 +391,20 @@ pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i
     let Ok([of, ..]) = unit.functions[body].inputs.as_deref() else { return false };
     let mut at = of.ty;
     // `Pin<&mut {async_fn_env#0}>`
-    let mut of = loop {
-        at = match &unit.types[at as usize] {
-            Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
-            Type::Address { to, .. } => *to,
-            one => break one.clone(),
-        };
+    let mut of = {
+        let mut found = None;
+        for _ in 0..8 {
+            at = match &unit.types[at as usize] {
+                Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
+                Type::Address { to, .. } => *to,
+                one => {
+                    found = Some(one.clone());
+                    break;
+                }
+            };
+        }
+        let Some(one) = found else { return false };
+        one
     };
     let Type::Choice { cases, .. } = &mut of else { return false };
     let Some(field) = cases.iter_mut().filter(|one| one.tag == Some(0)).flat_map(|one| &mut one.fields).find(|one| &*one.name == input) else { return false };
@@ -358,14 +429,10 @@ fn set_right(unit: &mut Unit) {
     let quiet = unit.symbols.iter().any(|one| is_quiet(&one.name)).then(|| unit.symbol(library::QUIET));
     let (symbols, files) = (&unit.symbols, &unit.files);
     for one in &mut unit.functions {
+        if one.is_ours || !library::is_std_file(&files[one.place.file as usize]) {
+            continue;
+        }
         let name = &symbols[one.symbol as usize].name;
-        if one.is_ours {
-            add_checks_of_bools(one);
-            continue;
-        }
-        if !is_std(&files[one.place.file as usize]) {
-            continue;
-        }
         let path = library::path_of(name);
         // Whoever calls `std::process::abort` means it. A debug build has some that check something, such as whether a file that gets closed is still open
         if !path.starts_with("std::process::") {
@@ -412,29 +479,5 @@ fn forget_last_words(fun: &mut Function, symbols: &[Symbol]) {
     for (block, _) in std::iter::zip(&mut fun.blocks, last).filter(|one| one.1) {
         block.steps.clear();
         block.end = End::Crash(fun.place);
-    }
-}
-
-/// Making a `bool` out of a number is only right with 0 and 1. The compiler has said so since 1.87.
-fn add_checks_of_bools(one: &mut Function) {
-    let makes_bool = |one: &Step| matches!(one.what, What::Turn { how: Turn::Cut, into: Kind::Num(1), .. });
-    for block in one.blocks.iter_mut().filter(|one| one.steps.iter().any(makes_bool)) {
-        let steps = std::mem::take(&mut block.steps);
-        for (at, step) in steps.iter().enumerate() {
-            block.steps.push(step.clone());
-            let What::Turn { to, how: Turn::Cut, from: Kind::Num(bits), into: Kind::Num(1), a } = &step.what else { continue };
-            let is_loaded = at > 0 && matches!((&steps[at - 1].what, a), (What::Load { to, .. }, Val::Reg(from)) if to == from);
-            let is_checked = steps.get(at + 3).is_some_and(|one| matches!(one.what, What::Assume { .. }));
-            if *bits > 1 && !is_loaded && !is_checked {
-                let (back, is_so) = (one.registers, one.registers + 1);
-                one.registers += 2;
-                let more = [
-                    What::Turn { to: back, how: Turn::WiderU, from: Kind::Num(1), into: Kind::Num(*bits), a: Val::Reg(*to) },
-                    What::Compare { to: is_so, op: Compare::Equal, bits: *bits, a: Val::Reg(back), b: a.clone() },
-                    What::Assume { is_so: Val::Reg(is_so) },
-                ];
-                block.steps.extend(more.map(|what| Step { place: step.place, what }));
-            }
-        }
     }
 }

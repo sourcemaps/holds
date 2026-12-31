@@ -1,0 +1,55 @@
+{"file": "src/commands.rs", "function": "JsonFmt::format_all", "needs": [], "open": false}
+{"file": "src/commands.rs", "function": "PlainFmt::format_all", "needs": [], "open": false}
+{"file": "src/commands.rs", "function": "parse_args", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "render_plain", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "render_json", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "render_stats", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "run_external", "needs": ["programs"], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "check_config_file", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "print_summary", "needs": ["prints"], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "run_external_broken", "needs": ["programs"], "open": false, "promise": "broken"}
+{"file": "src/config.rs", "function": "ConfigError::fmt", "needs": [], "open": true}
+{"file": "src/config.rs", "function": "parse_kv", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/config.rs", "function": "from_map", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/config.rs", "function": "load_file", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/config.rs", "function": "load_from_path", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/config.rs", "function": "load_with_env", "needs": ["environment", "files"], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/config.rs", "function": "parse_port_unchecked", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/config.rs", "function": "clamped_limit", "needs": [], "open": false, "types": "ok"}
+{"file": "src/config.rs", "function": "save_config", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/handler.rs", "function": "OpenAuth::is_allowed", "needs": [], "open": false}
+{"file": "src/handler.rs", "function": "TokenAuth::is_allowed", "needs": [], "open": false}
+{"file": "src/handler.rs", "function": "EnvAuth::is_allowed", "needs": ["environment"], "open": false}
+{"file": "src/handler.rs", "function": "status_for_error", "needs": [], "open": false, "types": "ok"}
+{"file": "src/handler.rs", "function": "error_response", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/handler.rs", "function": "handle_generic", "needs": ["environment"], "open": false, "types": "ok"}
+{"file": "src/handler.rs", "function": "handle_in_memory", "needs": ["random"], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/handler.rs", "function": "handle_dyn", "needs": [], "open": true, "types": "ok"}
+{"file": "src/handler.rs", "function": "health_with_timestamp", "needs": ["clock"], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/handler.rs", "function": "bad_status_response", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/handler.rs", "function": "handle_env_auth_broken", "needs": ["environment"], "open": false, "promise": "broken"}
+{"file": "src/parse.rs", "function": "parse_method", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/parse.rs", "function": "parse_query", "needs": ["random"], "open": false, "promise": "kept"}
+{"file": "src/parse.rs", "function": "parse_request", "needs": ["random"], "open": false, "promise": "kept"}
+{"file": "src/parse.rs", "function": "parse_csv_row", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/parse.rs", "function": "parse_csv_row_unchecked", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/parse.rs", "function": "parse_csv_all", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/parse.rs", "function": "parse_page_size", "needs": [], "open": false, "types": "ok"}
+{"file": "src/parse.rs", "function": "average_score", "needs": [], "open": false, "types": "ok"}
+{"file": "src/store.rs", "function": "Page::len", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "Page::is_empty", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "Page::has_next", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "FileStore::count", "needs": [], "open": false}
+{"file": "src/store.rs", "function": "MemoryStore::count", "needs": [], "open": false}
+{"file": "src/store.rs", "function": "MemoryStore::by_tag", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "MemoryStore::all_tags", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "FileStore::get", "needs": ["files"], "open": false}
+{"file": "src/store.rs", "function": "FileStore::put", "needs": ["files"], "open": false}
+{"file": "src/store.rs", "function": "FileStore::remove", "needs": ["files"], "open": false}
+{"file": "src/store.rs", "function": "paginate", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "top_priorities", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "group_by_priority", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "seed_defaults", "needs": ["files"], "open": false}
+{"file": "src/store.rs", "function": "seed_memory", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/store.rs", "function": "paginate_page", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/store.rs", "function": "seed_files", "needs": ["random", "files"], "open": false, "promise": "kept"}

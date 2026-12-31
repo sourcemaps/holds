@@ -17,6 +17,9 @@ pub struct Rusts<'a> {
 /// Nobody can see what's in there, and it can be a function.
 const HIDES_CODE: [&str; 6] = ["core::fmt::Formatter", "core::fmt::Arguments", "std::io::error::Error", "core::io::error::Error", "std::process::Command", "std::thread::local::LocalKey"];
 
+/// `NonZeroU128`: `Type::Num` can't say where that ends.
+const TOO_HIGH: &str = "is a number of 128 bits that's never 0, and that isn't read here";
+
 impl Dialect for Rusts<'_> {
     fn ours(&self, file: &str) -> Option<Text> {
         let path = direct(Path::new(file));
@@ -39,12 +42,7 @@ impl Dialect for Rusts<'_> {
             return None;
         }
         let text = std::fs::read_to_string(self.base.join(file)).ok()?;
-        let read = super::read::read(file, text.lines().nth(line.checked_sub(1)? as usize)?);
-        let code = read.code();
-        // `static X:`, or `static $name:` in a macro. If there are several in this line, nobody here knows which one it is
-        let is_fixed = |at: usize| code.word(if code.word(at + 1) == "$" { at + 3 } else { at + 2 }) == ":";
-        let mut all = read.places("static").map(is_fixed).peekable();
-        if all.peek().is_none() || all.any(|is_fixed| !is_fixed) {
+        if !super::read::read(file, &text).is_fixed_static(line) {
             return None;
         }
         let what = types.params(of.id).first()?.1;
@@ -87,6 +85,9 @@ impl Dialect for Rusts<'_> {
         // Numbers of the library of which some never come up: the compiler relies on that
         if of.scope == "core::num::niche_types" {
             let Type::Num { bits, signed, shown, .. } = types.fields(of.id).first().map(|one| types.all[one.ty as usize].clone())? else { return None };
+            if bits > 127 && !signed {
+                return hidden(TOO_HIGH, false);
+            }
             let highest = |bits: u8| i128::MAX >> (127 - bits.min(127));
             let only = match name {
                 "Nanoseconds" => vec![(0, 999_999_999)],
@@ -112,7 +113,7 @@ impl Dialect for Rusts<'_> {
             "core::num::nonzero::NonZero" => {
                 let number = types.of(param(0));
                 if let Type::Num { bits, signed, .. } = types.all[number as usize] {
-                    let (low, high) = if signed { (-1 << (bits - 1), i128::MAX >> (128 - bits)) } else if bits < 128 { (0, (1 << bits) - 1) } else { return None };
+                    let (low, high) = if signed { (-1 << (bits - 1), i128::MAX >> (128 - bits)) } else if bits < 128 { (0, (1 << bits) - 1) } else { return hidden(TOO_HIGH, false) };
                     return Some(Type::Num { bits, signed, only: Some([(low, -1), (1, high)].into_iter().filter(|one| one.0 <= one.1).collect()), shown: Shown::Number });
                 }
             }

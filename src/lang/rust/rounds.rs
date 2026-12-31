@@ -6,7 +6,7 @@ use super::super::{Loose, On, Trouble};
 use super::build::{self, Copy, How, Made, Said};
 use super::copy::{self, Texts, What};
 use super::plan::{Call, Kept, Plan};
-use super::read::{Function, IsSet, Line, Part, Read, bare};
+use super::read::{self, Function, IsSet, Line, Part, Read, bare};
 use super::units::{self, About, Known, Places};
 use crate::core::check::in_parallel;
 use crate::core::form::{Shown, Text, Type, Unit};
@@ -85,6 +85,8 @@ pub struct Rounds<'a> {
     pub reads: &'a mut FxHashMap<PathBuf, Arc<Read>>,
     /// The functions with lines about their inputs.
     pub limited: FxHashSet<String>,
+    /// `use shelf::days as other;`: what else they are called, and all that are called so.
+    pub renamed: FxHashMap<String, Vec<String>>,
     /// Those of them that may be called without their name.
     hidden: Hidden,
     /// Those that can't get a mark. The compiler says nothing about them.
@@ -141,6 +143,15 @@ impl<'a> Crate<'a> {
         Some((file, self.texts.at(file, said.from).err()?))
     }
 
+    /// What of ours is to blame for an error: the text that it stands in, or the constant whose value now stands in a function of ours, where the kinds around it
+    /// have no meaning.
+    fn blamed(&self, said: &Said) -> Option<(usize, &What)> {
+        self.spot(said).or_else(|| {
+            let file = self.files.iter().position(|one| *one == said.file && self.copy.is_some())?;
+            Some((file, self.texts.value_around(file, self.texts.at(file, said.from).ok()?)?))
+        })
+    }
+
     /// Which file does the compiler mean by this name?
     pub fn file_of(&self, name: &str) -> Option<usize> {
         let path = build::direct(&self.copy.as_ref().map_or(self.call.folder.clone(), |one| one.inside(&self.call.folder)).join(name));
@@ -167,8 +178,13 @@ impl<'a> Crate<'a> {
     }
 
     fn uses(&self) -> Vec<Use> {
-        let of_text = || self.reads.iter().flat_map(|read| read.aliases.iter().enumerate().flat_map(move |(at, one)| read.places(&one.name).map(move |place| (read.file.clone(), place, (read.file.clone(), at))))).collect();
-        self.uses.clone().unwrap_or_else(of_text)
+        self.uses.clone().unwrap_or_else(|| self.uses_by_name(|_| true))
+    }
+
+    /// Every use of an alias in the same file, for the aliases of these files.
+    fn uses_by_name(&self, counts: impl Fn(&PathBuf) -> bool) -> Vec<Use> {
+        let reads = std::iter::zip(&self.files, &self.reads).filter(|one| counts(one.0)).map(|one| one.1);
+        reads.flat_map(|read| read.aliases.iter().enumerate().flat_map(move |(at, one)| read.places(&one.name).map(move |place| (read.file.clone(), place, (read.file.clone(), at))))).collect()
     }
 
     /// What can check this line?
@@ -200,7 +216,7 @@ impl<'a> Crate<'a> {
 
 impl<'a> Rounds<'a> {
     pub fn new(plan: &'a Plan, kept: &'a Kept<'a>, changed: &'a [PathBuf], known: &'a Known, reads: &'a mut FxHashMap<PathBuf, Arc<Read>>) -> Self {
-        Rounds { plan, kept, changed, known, reads, limited: FxHashSet::default(), hidden: Hidden::default(), unmarked: FxHashSet::default(), letters: String::new(), on_functions: FxHashSet::default(), elsewhere: vec![] }
+        Rounds { plan, kept, changed, known, reads, limited: FxHashSet::default(), renamed: FxHashMap::default(), hidden: Hidden::default(), unmarked: FxHashSet::default(), letters: String::new(), on_functions: FxHashSet::default(), elsewhere: vec![] }
     }
 
     pub fn name(&self, path: &Path) -> Text {
@@ -276,6 +292,17 @@ impl<'a> Rounds<'a> {
         all
     }
 
+    /// How many modules each file is.
+    fn times(&mut self, source: &Path, is_set: IsSet<'_>) -> FxHashMap<PathBuf, usize> {
+        let (mut all, mut todo): (FxHashMap<PathBuf, usize>, _) = (FxHashMap::default(), vec![source.to_path_buf()]);
+        for _ in 0..100_000 {
+            let Some(file) = todo.pop() else { break };
+            todo.extend(self.below(&file, file == source, is_set).into_iter().filter(|one| one.1.is_none()).map(|one| one.0));
+            *all.entry(file).or_default() += 1;
+        }
+        all
+    }
+
     /// The files of all `mod shelf;` in this one, and why the build leaves them out.
     fn below(&mut self, file: &Path, is_first: bool, is_set: IsSet<'_>) -> Vec<(PathBuf, Option<Text>)> {
         let folder = if is_first || file.file_name().is_some_and(|one| one == "mod.rs") { file.with_file_name("") } else { file.with_extension("") };
@@ -344,6 +371,7 @@ impl<'a> Rounds<'a> {
             is_new |= asked != one.asked;
             one.asked = asked;
         }
+        self.renamed = read::other_names(&reads, &self.limited);
         self.hidden = calls::hidden(all);
         self.unmarked.clear();
         let has_alias_lines = reads.iter().flat_map(|one| &one.aliases).any(|one| one.pattern.is_some());
@@ -369,11 +397,11 @@ impl<'a> Rounds<'a> {
         let has_lines = |file: usize, function: usize| one.asked.iter().any(|one| (one.file, one.function) == (file, function) && matches!(one.line.on, On::Input(_)));
         for (file, read) in one.reads.iter().enumerate().filter(|each| !one.fixed.contains(&one.files[each.0])) {
             let is_named = |(at, of): &(usize, &Function)| self.hidden.in_traits.contains(&of.name) || of.own.is_none_or(|one| one.of.is_none()) && has_lines(file, *at);
-            let marked = read.functions.iter().enumerate().filter(|one| !one.1.is_marked).filter(is_named);
+            let marked = read.functions.iter().enumerate().filter(|each| !read.is_so(each.1.is_marked, &*one.is_set)).filter(is_named);
             more.extend(marked.map(|(_, of)| (file, of.begin, What::Mark, copy::mark("holds"))));
-            let aliases = read.aliases.iter().enumerate().filter(|one| has_alias_lines && !one.1.is_marked);
+            let aliases = read.aliases.iter().enumerate().filter(|each| has_alias_lines && !read.is_so(each.1.is_marked, &*one.is_set));
             more.extend(aliases.map(|(at, alias)| (file, alias.begin, What::Mark, copy::mark(&format!("holds {at} {}", read.file)))));
-            for (at, value) in read.values.iter().enumerate().filter(|each| !one.no_values.contains(&(file, each.0)) && read.has_one_of(each.1.value, &self.limited)) {
+            for (at, value) in read.values.iter().enumerate().filter(|each| !one.no_values.contains(&(file, each.0)) && (read.has_one_of(each.1.value, &self.limited) || read.names_in(each.1.value).any(|one| self.renamed.contains_key(one)))) {
                 let [begin, end] = copy::function_of(read, value, &format!("{}v{file}_{at}", self.letters));
                 more.extend([begin, end].map(|(byte, text)| (file, byte, What::Value(at), text)));
             }
@@ -384,7 +412,7 @@ impl<'a> Rounds<'a> {
     /// Compiles everything, and gives back the pieces of all crates that aren't the project's own.
     fn compile(&mut self, all: &mut [Crate<'a>]) -> Vec<Arc<Unit>> {
         for one in all.iter_mut() {
-            one.copy = if one.texts.is_empty() { None } else { one.texts.write(&self.kept.join("copy").join(&one.call.stem), &one.call.folder).ok() };
+            one.copy = if one.texts.is_empty() { None } else { one.texts.write(&self.kept.join("copy").join(&one.call.stem), &one.call.folder, &one.files).ok() };
         }
         let own: &[Crate<'a>] = all;
         let mut made = in_order(self.plan, |one| one.is_ours || !one.is_linked, &FxHashMap::default(), |call, used| {
@@ -392,7 +420,7 @@ impl<'a> Rounds<'a> {
             let (copy, with_mir) = (one.and_then(|one| one.copy.clone()), one.is_some_and(|one| self.hidden.is_in(one)));
             let mut how = How { plan: self.plan, call, kept: self.kept, is_debug: false, copy, with_mir, changed: self.changed };
             let made = how.run(used);
-            if how.copy.is_some() && made.as_ref().is_err_and(|said| !said.iter().any(|said| one.is_some_and(|one| one.spot(said).is_some()))) {
+            if how.copy.is_some() && made.as_ref().is_err_and(|said| !said.iter().any(|said| one.is_some_and(|one| one.blamed(said).is_some()))) {
                 // Is it because of what we've put in? If not, that's how the project is
                 how.copy = None;
                 return Built { made: how.run(used), is_plain: true };
@@ -469,8 +497,13 @@ impl<'a> Rounds<'a> {
             return self.starts_again(one);
         }
         units::right_lines(&mut units, &self.letters);
+        units::link_async_closures(&mut units);
         (one.places, one.units) = (Places::new(&units), units);
-        let (mut uses, mut lines) = (vec![], None);
+        // The compiler says each word as often as it's there: twice for `twice!(days(3))`, and once more for each module that the file is
+        let times = self.times(&one.call.source, &*one.is_set);
+        let times = |file: &PathBuf| times.get(file).map_or(1, |one| (*one).max(1));
+        let (mut uses, mut lines, mut included) = (vec![], None, FxHashMap::<_, (Vec<(PathBuf, u32)>, usize)>::default());
+        let mut words: FxHashMap<(PathBuf, String, u32, usize), usize> = FxHashMap::default();
         for said in &made.said {
             if said.code == "overflowing_literals" {
                 self.refuse(one, said);
@@ -484,6 +517,17 @@ impl<'a> Rounds<'a> {
                     uses.extend(place.zip(number.parse().ok()).map(|((at, token), number)| (one.reads[at].file.clone(), token, (Text::from(file), number))));
                     continue;
                 }
+                // A type alias that already had `#[deprecated]` wasn't marked by us, so match the compiler's own deprecation warning.
+                if head.contains("deprecated type alias")
+                    && let Some(alias_name) = head.split('`').nth(1).and_then(|s| s.rsplit("::").next()).map(bare)
+                {
+                    for read in &one.reads {
+                        for (number, _) in read.aliases.iter().enumerate().filter(|(_, a)| read.is_so(a.is_marked, &*one.is_set) && a.name == alias_name) {
+                            uses.extend(place.map(|(at, token)| (one.reads[at].file.clone(), token, (read.file.clone(), number))));
+                        }
+                    }
+                    continue;
+                }
                 let name = head.split('`').nth(1).and_then(|one| one.rsplit("::").next()).map_or(String::new(), |one| bare(one).to_string());
                 if !self.limited.contains(&name) {
                     continue;
@@ -491,12 +535,30 @@ impl<'a> Rounds<'a> {
                 if let Some((file, line)) = &said.used {
                     // If nobody knows which use of the macro has written a function, it still stands in the text of the macro
                     let is_in_made = place.is_some_and(|(at, _)| lines.get_or_insert_with(|| one.places.lines(&one.units)).contains(&(one.reads[at].file.clone(), said.line)));
-                    one.words.push(if is_in_made { (said.file.clone(), name, said.line) } else { (file.clone(), name, *line) });
-                } else if place.is_some_and(|(at, token)| !one.reads[at].is_import(token)) {
-                    one.words.push((said.file.clone(), name, said.line));
+                    let (file, line) = if is_in_made { (&said.file, &said.line) } else { (file, line) };
+                    *words.entry((file.clone(), name, *line, said.from)).or_default() += 1;
+                } else {
+                    let at: Vec<_> = place.is_none_or(|(at, token)| one.reads[at].is_fragment(token)).then(|| {
+                        let included = self.name(&said.file);
+                        std::iter::zip(&one.files, &one.reads).flat_map(|(file, read)| read.included_at(&included).into_iter().map(move |line| (file.clone(), line))).collect()
+                    }).unwrap_or_default();
+                    if !at.is_empty() {
+                        included.entry((said.file.clone(), said.from, name)).or_insert((at, 0)).1 += 1;
+                    } else if place.is_some_and(|(at, token)| !one.reads[at].is_import(token)) {
+                        *words.entry((said.file.clone(), name, said.line, said.from)).or_default() += 1;
+                    }
                 }
             }
         }
+        for ((file, name, line, _), count) in words {
+            one.words.extend(std::iter::repeat_n((file.clone(), name, line), count.div_ceil(times(&file))));
+        }
+        for ((_, _, name), (at, count)) in included {
+            let count = count.div_ceil(at.iter().map(|one| times(&one.0)).sum());
+            one.words.extend(at.into_iter().flat_map(|(file, line)| std::iter::repeat_n((file, name.clone(), line), count)));
+        }
+        // Without marks it can't say who uses a type
+        uses.extend(one.uses_by_name(|file| one.copy.is_none() || one.fixed.contains(file)));
         uses.sort();
         uses.dedup();
         one.uses = Some(uses);
@@ -512,7 +574,7 @@ impl<'a> Rounds<'a> {
                 one.forced.insert(asked.key());
             }
         }
-        let calls = calls::calls(one, &self.hidden, &made);
+        let calls = calls::calls(one, &mut self.hidden, &made);
         one.words.extend(calls);
     }
 
@@ -531,7 +593,7 @@ impl<'a> Rounds<'a> {
             }
         }
         for said in all {
-            match one.spot(said) {
+            match one.blamed(said) {
                 Some((file, What::Value(at))) => drop(one.no_values.insert((file, *at))),
                 Some((_, What::Mark)) => one.is_plain = true,
                 Some((_, What::Line(_))) => self.refuse(one, said),
@@ -584,8 +646,8 @@ fn in_order<'p>(plan: &'p Plan, counts: impl Fn(&Call) -> bool, known: &FxHashMa
         let now: Vec<&Call> = plan.calls.iter().filter(|one| level[&*one.stem] == step && counts(one)).collect();
         let made = in_parallel(&now, |call| {
             // Whoever needs a crate that doesn't compile doesn't compile either
-            let is_broken = |one: &&&Call| call.uses.contains(&one.stem) && done.get(&*one.stem).is_some_and(|one| one.made.is_err());
-            let Some(broken) = plan.calls.iter().collect::<Vec<_>>().iter().find(is_broken).map(|one| &one.name) else { return run(call, &used) };
+            let is_broken = |one: &&Call| call.uses.contains(&one.stem) && done.get(&*one.stem).is_some_and(|one| one.made.is_err());
+            let Some(broken) = plan.calls.iter().find(is_broken).map(|one| &one.name) else { return run(call, &used) };
             let said = Said { what: format!("it needs `{broken}`, and that doesn't compile"), file: call.source.clone(), code: String::new(), from: 0, line: 0, used: None };
             Built { made: Err(vec![said]), is_plain: true }
         });

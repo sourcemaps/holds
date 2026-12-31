@@ -1197,8 +1197,29 @@ impl<'a> Reader<'_, 'a> {
                 self.step(What::FloatCompare { to: less, op: FloatCompare::Less, bits: from, a, b, or_nan: false });
                 self.step(What::FloatCompare { to: nan, op: FloatCompare::Equal, bits: from, a: arg(1), b: arg(1), or_nan: false });
                 let is_nan = self.math(Math::Xor, 1, Val::Reg(nan), Val::Num(1, 1));
-                let first = self.math(Math::Or, 1, Val::Reg(less), is_nan);
-                self.step(What::Choose { to: reg, kind: ty.kind(), when: first, yes: arg(0), no: arg(1) });
+                let mut first = self.math(Math::Or, 1, Val::Reg(less), is_nan);
+                // 0.0 and -0.0 are equal. The older two may give either, and the newer ones know which is less
+                let can_be_zero = |one: &Val| !matches!(one, Val::Float(bits, _) if bits << (64 - from as u32) << 1 != 0);
+                if can_be_zero(&arg(0)) && can_be_zero(&arg(1)) {
+                    let same = self.new_register();
+                    self.step(What::FloatCompare { to: same, op: FloatCompare::Equal, bits: from, a: arg(0), b: arg(1), or_nan: false });
+                    let is_first = if is("minnum") || is("maxnum") {
+                        Val::Unknown(Kind::Num(1), "depends on which of 0.0 and -0.0 is less".into())
+                    } else {
+                        let whole = self.turned(Turn::Same, Kind::Float(from), Kind::Num(from), arg(rest.starts_with("max") as usize));
+                        self.compared(Compare::LessS, from, whole, Val::Num(0, from))
+                    };
+                    let is_first = self.math(Math::And, 1, Val::Reg(same), is_first);
+                    first = self.math(Math::Or, 1, first, is_first);
+                }
+                let one = self.new_register();
+                self.step(What::Choose { to: one, kind: ty.kind(), when: first, yes: arg(0), no: arg(1) });
+                // Out of two that are no numbers comes any that's no number, as with every sum
+                self.step(What::FloatMath { to: reg, op: FloatMath::Add, bits: from, a: Val::Reg(one), b: Val::Float(1 << (from - 1), from) });
+            } else if let (true, Val::Num(kinds, _)) = (is("is.fpclass"), arg(1)) {
+                if !self.is_of_kind(reg, arg(0), from, kinds as u32) {
+                    self.unreadable(to, ty, "a question about the kind of a decimal");
+                }
             } else if is("copysign") {
                 let (whole, sign) = (Kind::Num(from), 1u128 << (from - 1));
                 let a = self.turned(Turn::Same, Kind::Float(from), whole.clone(), arg(0));
@@ -1215,6 +1236,44 @@ impl<'a> Reader<'_, 'a> {
         } else {
             return false;
         }
+        true
+    }
+
+    /// `isnan`, `isinf`, `isfinite` and so on: is this decimal one of these ten kinds? False if that's a question about its bits.
+    fn is_of_kind(&mut self, to: Reg, a: Val, bits: u8, kinds: u32) -> bool {
+        let is_nan = kinds & 3 != 0;
+        // From the least to the greatest: infinite, normal, very small, and then up again. Each with its ends, as decimals without a sign
+        let (infinite, normal, one) = if bits == 32 { (0x7f80_0000, 0x0080_0000, 1) } else { (0x7ff0_0000_0000_0000, 0x0010_0000_0000_0000, 1) };
+        let above = [(one, normal - one), (normal, infinite - one), (infinite, infinite)];
+        let ends: Vec<(u64, u64)> = above.iter().rev().map(|(low, high)| (high | 1 << (bits - 1), low | 1 << (bits - 1))).chain([(0, 0)]).chain(above).collect();
+        // Both zeros are one place there
+        let has = |at: usize| kinds >> [2, 3, 4, 5, 7, 8, 9][at] & 1 == 1;
+        if kinds & 3 == 1 || kinds & 3 == 2 || kinds >> 5 & 1 != kinds >> 6 & 1 {
+            return false;
+        }
+        let mut found = Val::Num(0, 1);
+        let mut at = 0;
+        while at < ends.len() {
+            let many = (at..ends.len()).take_while(|one| has(*one)).count();
+            if many > 0 {
+                let (low, high) = (Val::Float(ends[at].0, bits), Val::Float(ends[at + many - 1].1, bits));
+                let [is_above, is_below] = [(low, a.clone()), (a.clone(), high)].map(|(a, b)| {
+                    let to = self.new_register();
+                    self.step(What::FloatCompare { to, op: FloatCompare::AtMost, bits, a, b, or_nan: false });
+                    Val::Reg(to)
+                });
+                let is_in = self.math(Math::And, 1, is_above, is_below);
+                found = self.math(Math::Or, 1, found, is_in);
+            }
+            at += many + 1;
+        }
+        if is_nan {
+            let ordered = self.new_register();
+            self.step(What::FloatCompare { to: ordered, op: FloatCompare::Equal, bits, a: a.clone(), b: a, or_nan: false });
+            let is_nan = self.math(Math::Xor, 1, Val::Reg(ordered), Val::Num(1, 1));
+            found = self.math(Math::Or, 1, found, is_nan);
+        }
+        self.copy(to, Kind::Num(1), found);
         true
     }
 
@@ -1252,10 +1311,8 @@ impl<'a> Reader<'_, 'a> {
             "ctpop" => self.step(What::Math { to, op: Math::Ones, bits, b: a.clone(), a, big: Big::Wraps }),
             "bitreverse" => self.step(What::Math { to, op: Math::Reversed, bits, b: a.clone(), a, big: Big::Wraps }),
             "ctlz" | "cttz" => {
-                if b != Val::Num(0, 1) {
-                    let is_fine = self.compared(Compare::Differs, bits, a.clone(), number(0));
-                    self.step(What::Assume { is_so: is_fine });
-                }
+                // Only whoever uses the answer does something undefined: `ffs` looks for 0 afterwards
+                let is_none = (b != Val::Num(0, 1)).then(|| self.compared(Compare::Equal, bits, a.clone(), number(0)));
                 let from_above = if name == "cttz" {
                     let turned = self.new_register();
                     self.step(What::Math { to: turned, op: Math::Reversed, bits, b: a.clone(), a, big: Big::Wraps });
@@ -1263,7 +1320,11 @@ impl<'a> Reader<'_, 'a> {
                 } else {
                     a
                 };
-                self.step(What::Math { to, op: Math::Leading, bits, b: from_above.clone(), a: from_above, big: Big::Wraps });
+                let found = self.math(Math::Leading, bits, from_above.clone(), from_above);
+                match is_none {
+                    Some(when) => self.step(What::Choose { to, yes: Val::Undefined(kind.clone()), kind, when, no: found }),
+                    None => self.copy(to, kind, found),
+                }
             }
             "bswap" => {
                 let mut all = number(0);

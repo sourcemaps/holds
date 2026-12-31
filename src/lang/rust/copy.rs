@@ -97,11 +97,19 @@ impl Texts {
         Ok(back)
     }
 
+    /// The constant that has this byte of the real file in its value, if that stands in a function of ours, too.
+    pub fn value_around(&self, file: usize, byte: usize) -> Option<&What> {
+        let is_value = |one: &&Spot| one.file == file && matches!(one.what, What::Value(_));
+        let begin = self.spots.iter().filter(is_value).rfind(|one| one.at <= byte)?;
+        self.spots.iter().filter(is_value).any(|one| one.what == begin.what && one.at > byte).then_some(&begin.what)
+    }
+
     /// Brings the copy in `folder` up to date. It's one of the folder that all of these files lie in, and the one where the compiler runs.
-    pub fn write(&self, folder: &Path, runs_in: &Path) -> std::io::Result<Copy> {
+    /// Every folder with code in it is a real one there, because `../more.rs` leads out of the copy behind a link.
+    pub fn write(&self, folder: &Path, runs_in: &Path, files: &[PathBuf]) -> std::io::Result<Copy> {
         let of = runs_in.ancestors().find(|one| self.all.keys().all(|file| file.starts_with(one))).unwrap_or(Path::new("/"));
         let mut real: FxHashSet<&Path> = FxHashSet::default();
-        real.extend(self.all.keys().flat_map(|one| one.ancestors().skip(1).take_while(|one| one.starts_with(of))));
+        real.extend(self.all.keys().chain(files).flat_map(|one| one.ancestors().skip(1).take_while(|one| one.starts_with(of))));
         self.fill(of, folder, &real)?;
         let mut all: Vec<_> = self.all.iter().collect();
         all.sort();
@@ -180,7 +188,9 @@ pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: 
         receiver.replace("Self", &format!("({})", one.own.map_or(String::new(), |own| code.plain(own.ty))))
     });
     let inputs: Vec<String> = std::iter::zip(&names, &one.inputs).map(|(name, input)| format!("{name}: {}", ty(input))).collect();
-    let lifetimes: Vec<String> = [one.own.map_or((0, 0), |one| one.lifetimes), one.lifetimes].into_iter().filter(|one| one.0 < one.1).map(|one| code.plain(one)).collect();
+    let lifetimes: Vec<String> = [one.own.map_or((0, 0), |one| one.lifetimes), one.lifetimes].into_iter().filter(|one| one.0 < one.1).map(|one| code.plain(one).trim().trim_end_matches(',').to_string()).filter(|one| !one.is_empty()).collect();
+    let bounds: Vec<String> = [one.own.map_or((0, 0), |one| one.bounds), one.bounds].into_iter().filter(|one| one.0 < one.1).map(|part| plain_type(code, part, one).trim().trim_end_matches(',').to_string()).filter(|one| !one.is_empty()).collect();
+    let where_clause = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
     let (value, end) = match line.on {
         On::Answer => {
             let callee = match &one.own {
@@ -190,29 +200,30 @@ pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: 
             };
             let call = format!("{callee}({})", names.join(", "));
             let call = if one.is_unsafe { format!("unsafe {{ {call} }}") } else { call };
-            (if one.is_async { awaited(&call, name) } else { call }, format!("::core::mem::forget({name}_value);"))
+            (if one.is_async { awaited(&call, name) } else { call }, format!("{name}_core::mem::forget({name}_value);"))
         }
         On::Input(at) => {
             let own = &names[at];
             let rest = line.value.trim_start_matches('*');
             let stars = &line.value[..line.value.len() - rest.len()];
             let fields = rest.split_once('.').map_or(String::new(), |one| format!(".{}", one.1));
-            (format!("&({stars}{own}{fields})"), format!("::core::mem::forget(({},));", names.join(", ")))
+            (format!("&({stars}{own}{fields})"), format!("{name}_core::mem::forget(({},));", names.join(", ")))
         }
     };
     let own = one.own.map(|own| code.plain(own.ty));
     let pattern = rendered(pattern, own.as_deref(), one.is_nested);
     let is_so = format!("match {}{name}_value {{ {pattern} => true, _ => false }}", if line.on == On::Answer { "&" } else { "" });
+    // `::core` means something else in the edition of 2015
     format!(
-        " #[allow(warnings)] #[inline(never)] fn {name}<{}>({}) -> bool {{ let {name}_value = {value}; let {name}_so = {is_so}; {end} {name}_so }}",
+        " #[allow(warnings)] #[inline(never)] fn {name}<{}>({}) -> bool{where_clause} {{ extern crate core as {name}_core; let {name}_value = {value}; let {name}_so = {is_so}; {end} {name}_so }}",
         lifetimes.join(", "), inputs.join(", ")
     )
 }
 
 /// What it gives in the end, however often it has to be asked.
 fn awaited(call: &str, name: &str) -> String {
-    let next = format!("::core::future::Future::poll({name}_task.as_mut(), &mut ::core::task::Context::from_waker(::core::task::Waker::noop()))");
-    format!("{{ let mut {name}_task = ::core::pin::pin!({call}); loop {{ if let ::core::task::Poll::Ready({name}_value) = {next} {{ break {name}_value }} }} }}")
+    let next = format!("{name}_core::future::Future::poll({name}_task.as_mut(), &mut {name}_core::task::Context::from_waker({name}_core::task::Waker::noop()))");
+    format!("{{ let mut {name}_task = {name}_core::pin::pin!({call}); loop {{ if let {name}_core::task::Poll::Ready({name}_value) = {next} {{ break {name}_value }} }} }}")
 }
 
 fn raw(name: &str) -> String {

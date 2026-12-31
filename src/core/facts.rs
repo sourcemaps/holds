@@ -41,6 +41,10 @@ impl Facts {
         self.all.len()
     }
 
+    pub fn all(&self) -> &[Term] {
+        &self.all
+    }
+
     /// How much there is to copy.
     pub fn size(&self) -> usize {
         self.all.len() + self.ranges.len() + self.small.len()
@@ -507,13 +511,17 @@ impl Facts {
                 if b_is.low != b_is.high {
                     return true;
                 }
+                // Both can be known here, though it wasn't seen from further up
+                if a_is.low == a_is.high {
+                    return a_is.low != b_is.low;
+                }
                 // it isn't the number at one of its ends
                 let mut rest = a_is;
                 rest.low += (rest.low == b_is.low) as u128;
                 rest.high = if rest.high == b_is.low { rest.high.wrapping_sub(1) } else { rest.high };
                 rest.low_s = if rest.low_s == b_is.low_s { rest.low_s.wrapping_add(1) } else { rest.low_s };
                 rest.high_s = if rest.high_s == b_is.low_s { rest.high_s.wrapping_sub(1) } else { rest.high_s };
-                a_is.low != a_is.high && self.narrow(terms, a, rest, depth - 1)
+                self.narrow(terms, a, rest, depth - 1)
             }
             Op::LessU => {
                 let from = terms.width(a);
@@ -561,12 +569,13 @@ impl Facts {
             Op::DivU => {
                 let Some(by) = terms.value(b).filter(|&by| by != 0) else { return true };
                 let high = new.high.checked_mul(by).and_then(|one| one.checked_add(by - 1)).map_or(mask(width), |one| one.min(mask(width)));
-                self.narrow(terms, a, Range { low: new.low * by, high, ..Range::all(width) }, depth - 1)
+                new.low.checked_mul(by).is_some_and(|low| self.narrow(terms, a, Range { low, high, ..Range::all(width) }, depth - 1))
             }
             Op::ShrU => {
                 let Some(by) = terms.value(b).filter(|&by| by < width as u128) else { return true };
-                let high = (new.high << by | mask(by as u8)) & mask(width);
-                self.narrow(terms, a, Range { low: new.low << by, high, ..Range::all(width) }, depth - 1)
+                let most = mask(width) >> by;
+                let high = if new.high >= most { mask(width) } else { new.high << by | mask(by as u8) };
+                new.low <= most && self.narrow(terms, a, Range { low: new.low << by, high, ..Range::all(width) }, depth - 1)
             }
             Op::Shl => {
                 let Some(by) = terms.value(b).filter(|&by| by < width as u128) else { return true };
@@ -759,14 +768,14 @@ impl Facts {
             }
             let node: Node = *terms.node(one);
             match node.op {
-                Op::Const(value) => found.extend([value, value.wrapping_add(1), value.wrapping_sub(1), value.wrapping_neg(), value + (1 << 8), value + (1 << 16)]),
+                Op::Const(value) => found.extend([value, value.wrapping_add(1), value.wrapping_sub(1), value.wrapping_neg(), value.wrapping_add(1 << 8), value.wrapping_add(1 << 16)]),
                 Op::Float(FloatOp::FromU | FloatOp::FromS) => {}
                 _ => {}
             }
             todo.extend_from_slice(&node.args[..node.op.count()]);
         }
         work::spend(1 + seen.len());
-        found.iter_mut().for_each(|one| *one &= if range.high == u128::MAX { u128::MAX } else { (range.high + 1).next_power_of_two() - 1 });
+        found.iter_mut().for_each(|one| *one &= mask(128 - range.high.leading_zeros() as u8));
         found.retain(|one| (range.low..=range.high).contains(one));
         let mut unique = FxHashSet::default();
         found.retain(|one| unique.insert(*one));
@@ -876,6 +885,7 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::terms::tests::shown;
 
     /// A path splits where something isn't decided. If it still weren't after that, it would split forever.
     #[test]
@@ -931,14 +941,6 @@ mod tests {
     #[test]
     fn what_is_decided_is_true() {
         std::thread::scope(|scope| (1..=4).for_each(|seed| _ = scope.spawn(move || is_all_true(seed * 1234577))));
-    }
-
-    fn shown(terms: &Terms, one: Term) -> String {
-        let node = terms.node(one);
-        match node.op {
-            Op::Const(value) => value.to_string(),
-            op => format!("({op:?}{})", (0..op.count()).map(|at| format!(" {}", shown(terms, node.args[at]))).collect::<String>()),
-        }
     }
 
     fn is_all_true(mut seed: u64) {

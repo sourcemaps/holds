@@ -6,7 +6,7 @@ use super::ask::Proof;
 use super::check::in_parallel;
 use super::form::Unit;
 use super::needs::Found;
-use super::program::{Program, Target};
+use super::program::{Fun, Program, Target};
 use super::rules::{Book, Places, Test, names_of};
 use super::words::Needs;
 use crate::lang::{Listed, Look};
@@ -48,7 +48,7 @@ fn of_this_program() -> u64 {
 }
 
 fn of_unit(unit: &Unit) -> Marks {
-    let all = mark((&unit.types, &unit.files, unit.globals_stay, unit.shows_unset, unit.code_may_be_null));
+    let all = mark((&unit.types, &unit.files, unit.globals_stay, unit.shows_unset, unit.raw_addresses));
     let named = |hasher: &mut DefaultHasher, name| unit.name(name).hash(hasher);
     let functions = unit.functions.iter().map(|one| {
         let mut hasher = DefaultHasher::new();
@@ -149,6 +149,11 @@ impl Saved {
             Some((at, mark((every, lines[at], forbidden[at], sum))))
         });
         keys.into_iter().flatten().collect()
+    }
+
+    /// One number for these functions as they are now, without what they lead to.
+    pub fn mark(&self, program: &Program, funs: impl Iterator<Item = Fun>) -> u64 {
+        funs.fold(1, |all, one| all.wrapping_add(self.units.get(&address(&program.unit(one.0))).map_or(0, |unit| unit.1.functions[one.1 as usize])))
     }
 
     pub fn proof(&self, key: u64, listed: &[Listed], places: &Places) -> Option<Proof> {

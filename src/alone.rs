@@ -210,8 +210,10 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
         match busy[..] {
             _ if before.is_quiet => {}
             [] => without_reason += 1,
-            [one] if shared.is_full.load(Ordering::SeqCst) != 0 => before.greedy.push(one),
-            [one] => before.guilty.push(one),
+            [one] if shared.is_full.load(Ordering::SeqCst) == 0 => before.guilty.push(one),
+            // Others before it may have left all of that behind. So it gets a process where it's the first one
+            [one] if before.suspects.contains(&one) => before.greedy.push(one),
+            [one] => before.suspects.push(one),
             _ => {
                 together += 1;
                 before.suspects.extend(busy);

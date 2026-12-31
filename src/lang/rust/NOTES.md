@@ -1,43 +1,34 @@
 # The part for Rust
 
 ## The files
-- `plan.rs`: cargo runs once, in a folder of ours, and a script in the place of the compiler writes down what it gets called with. After that, nobody needs cargo until something changes that it cares about (`Plan::marks`). Cargo gets a copy of `Cargo.lock`, a target folder of ours, and nothing in the project changes. Build scripts run there, too, as often as cargo itself would run them.
-- `build.rs`: one crate, compiled by the project's own `rustc` to LLVM IR without any optimization. Nothing happens if nothing has changed. The compiler writes IR on several threads only with `RUSTC_BOOTSTRAP`, and that would unlock `#![feature(..)]`, so a crate that asks for features gets compiled without it.
-- `read.rs`: the text of a file. Functions, inputs, constants, macros, and the lines with `holds:`. It decides nothing that the text can't say for sure.
-- `rounds.rs`: compiles everything, asks what the text doesn't say, and does that again if the answers change what has to be asked. Most projects need one round.
-- `copy.rs`: how the compiler gets asked. It compiles a copy of the project: links to all files, and real files where something is put in, always in the same line.
-  - A pattern such as `Some(1..=MOST)` becomes a function beside the one that it's about.
-  - `#[deprecated]` in front of a function or a type makes the compiler name everybody who uses it, through imports, new names and macros. Functions only get it if their name alone could mean something else: a variable is called like that, a macro or generic code names it, or somebody imports it as something else.
-  - What a constant is set to stands in a function once more. Otherwise only its result would be left.
-- `calls.rs`: calls in generic code that stand nowhere in the text (`self[0]`, `-x`, a `drop`), from what the compiler makes before LLVM IR (MIR). Also those of functions in another crate of the project.
-- `units.rs`, `types.rs`: what's special about Rust in the compiled pieces.
-  - The compiler gives a function that a macro writes the line in the macro's text. It gets moved to the line where the macro is used: the use that has most of the names in the function's path. If two have as many, it stays in the text of the macro. The compiler doesn't write a piece anew if only the place of such a use changes, so the places are part of what a piece is known by.
-- `list.rs`: what people see: functions, constants, functions that a macro has made, files that this build leaves out and why (`#[cfg(windows)] mod x;`), and everything that would stay without an answer otherwise.
-- `library.rs`, `system.rs`, `bodies.rs`: what Rust's own library needs, from its compiled files, and its bodies for proofs. Proofs are kept from one call to the next as long as these files are the same (`Bodies::mark`). Until 1.86, `alloc` reads a byte that's only there after linking (`__rust_no_alloc_shim_is_unstable`). `bodies.rs` puts it there, otherwise everything that gets memory would be undecided.
+- `plan.rs`: cargo runs once in a folder of ours with a wrapper in place of `rustc` that records every invocation. Only build scripts, proc-macros and what they need are actually compiled there; everything else is compiled by `holds`. Cargo doesn't run again until something in `Plan::marks` changes, and every `compiler-artifact` source reported by Cargo is checked to have a recorded call. Every `cargo`/`rustc` start goes through `tool()` with `RUSTUP_AUTO_INSTALL=0`.
+- `build.rs`: compiles one crate with the project's `rustc` to LLVM IR (`-Copt-level=0 -Cdebuginfo=2 -Clink-dead-code=yes -Ccollapse-macro-debuginfo=yes`) and caches by input stamps. Uses `RUSTC_BOOTSTRAP=1` + `-Zthreads` on the first build only when the crate doesn't name `#![feature(..)]`.
+- `read.rs`: scans tokens, functions, inputs, constants, macros, `include!` sites, `#[cfg(..)]` conditions and `holds:` comments without imitating the type checker.
+- `rounds.rs`: runs compilation rounds until what has to be asked stops changing (usually one round). Exact `#[cfg(..)]` evaluation comes from `rustc --print cfg`.
+- `copy.rs`: compiles a copy of the project (symlinks plus modified files with identical line numbers) to ask the compiler:
+  - Patterns such as `Some(1..=MOST)` become helper functions beside the function (including lifetime `where`-clauses).
+  - `#[deprecated]` on limited functions and type aliases makes the compiler report every caller and alias use across imports, renames, macros and `include!` fragments.
+  - Constant initializers mentioning limited functions are wrapped into functions so compile-time evaluation doesn't hide calls.
+- `calls.rs`: reads unmonomorphized MIR (`-Zmir-include-spans=yes`) to find calls that don't appear in source (`self[0]`, `-x`, `drop`, trait methods in generic code) and generic self-recursion.
+- `units.rs`, `types.rs`: normalizes LLVM IR for Rust (macro-generated function line mapping, `include!` step remapping to the `include!` line, `async` state hiding over `.await`, stripping `rtabort!` crash paths, steady `memchr` dispatch table for fetched dependencies only).
+- `list.rs`: builds `Look` — functions, constants (`is_value`), macro-generated functions, unbuilt `#[cfg(..)]` files, and `Source` census entries. `#[cfg(..)]` / `#[test]` / compile-error reasons are reported ahead of `NO_KIND` / `OF_TRAIT`. In binary crates (`--crate-type bin`, non-test), instantiated non-`const` generics (that don't carry closures or type-dispatched calls to limited functions) and trait defaults with compiled owners are closed.
+- `library.rs`, `system.rs`, `bodies.rs`: computes standard-library needs from `.rlib` ELF sections, indexes `.llvmbc` bodies on demand with `StdBodies::mark`, handles `panic_count`/`std::thread::panicking()` (`Does::Answers`) and direct `signal`/`sigaction`/`pthread_getspecific` (open), and provides `__rust_no_alloc_shim_is_unstable` for Rust 1.85–1.86.
 
 ## What counts
-- Values are those of the release build, with everything that `Cargo.toml` says about it (`overflow-checks`, `panic`, `debug-assertions`).
-- Needs are those of the release build and of a debug build together. The debug build only happens if some crate has `debug_assert..` or `debug_assertions` in it, or if only one of the two unwinds after a crash.
-- A crate is the project's own if it doesn't come from a registry, from git or from `cargo vendor`. So what a crate beside the project promises is asked about, too.
-- Examples, tests and benches only get compiled if somebody asks about one of their files, in a folder of their own.
-- Each project has a folder of its own where `HOLDS_CACHE` says, often as big as its `target`. Whoever begins a new one throws away those whose project is gone, and those that nobody has compiled anything in for a month. One that somebody works on begins anew after a month, when cargo has to run anyway: old versions of crates would stay in there for ever.
-- Only one `holds` at a time works in such a folder, the others wait (`plan::lock`). Cargo and the compilers hold the lock, too, so they can finish if somebody stops `holds`.
+- Values are checked on the release build (respecting `Cargo.toml` settings). Needs combine release and debug builds whenever any crate uses `debug_assert*`/`debug_assertions` or only debug unwinds (`panic = "abort"` in release).
+- Crates outside a registry, git checkout or `cargo vendor` (no `.cargo-checksum.json`) count as the project's own.
+- `#[test]` functions and `#[cfg(..)]`-excluded items are always listed with their reason, even without a `holds:` line.
+- Each project gets a locked cache folder under `HOLDS_CACHE` keyed by the executable stamp (`open` in `mod.rs`), cleaned up when the project disappears or is unused for a month.
 
 ## What stays `unsure` or open
-- Generic functions: only the kinds that the project uses are known. Patterns that need a function aren't asked there, and not in the default functions of a trait.
-- `#[test]` functions and what `#[cfg(..)]` leaves out. They're only listed if they have a line or name a function with a line about its inputs.
-- A closure that goes through a generic function which keeps it.
-- What was just written into a `static` lock, a `thread_local!` or through a raw pointer, and what `catch_unwind` gives. A `RefCell` or a `Mutex` of the function's own is fine.
-- `async` functions: what a variable is after an `.await` that had to wait. Inside of them, only limits on a plain number count, and no other pattern on an input.
-- `only when`, lines on a type that's used in another file or inside of something else than `Option`, `Result`, a tuple or `&`.
+- Library generic functions and `pub` trait defaults (and uncalled or `const` binary generics): external code or CTFE can instantiate unknown types. Pattern helpers aren't generated for generic or trait default functions.
+- Closures stored in globals/heaps or returned through generic functions; values read back from `static` locks, `thread_local!`, raw pointers or `catch_unwind`.
+- `async` values kept across an `.await` that may suspend; non-range patterns on `async` inputs.
+- `only when`, type-alias limits used in another file or nested inside types other than `Option`, `Result`, tuples or references.
+- A limit on `self` of `Drop::drop` makes every `drop` in generic code `unsure`.
+- `serve` is silent for files that belong to no target (`check` reports an error).
 
-## What isn't right yet
-- `std::thread::park()` by itself isn't said to wait: `thread::scope` goes through it, too, and then that would wait as well.
-- `type Half = u8; tie!(Half); tie!([u8; 2]);`: the function for `Half` stands at the second use, because only that one says `u8`. The line of the first one stays `unsure`.
-- A limit on the `self` of a `drop` makes every `drop` in generic code `unsure`.
-- `serve` says nothing about a file that belongs to nothing. `check` says so.
-
-## Try it
-`./test.sh`, `python3 judge.py "$PWD/dist/holds" examples/rust`, `python3 tests/edits.py` (edits, and whether an old cache still tells the truth), `python3 tests/serve.py dist/holds PROJECT` (random ones), `python3 tests/four.py`, and `tests/dice*.py` (random functions that get run, too; `dice_handed.py` is about closures). All of it once with each version: `RUSTUP_TOOLCHAIN=1.85.0`, `1.86.0`, `1.97.1`, `1.100.0`, `1.101.0`. They write different code, and nothing else shows that.
-
-For a file of your own: `python3 tests/names.py dist/holds FILE`. There, the name of a function says what's true (`m_` a mistake, `r_` right, `w_` never `ok`, ..), as in `tests/handed`.
+## How to check
+- `./build.sh` then `./test.sh` (unit + integration tests), and re-run the compiled test binaries with `RUSTUP_TOOLCHAIN=` for `1.85.0`, `1.86.0`, `stable` (1.97.1), `1.100.0` and `1.101.0`.
+- Quickest regression checks: `tests/count.py` (silence), `tests/names.py` (`tests/handed/*.rs`), `tests/edits.py` (cache & incremental stories).
+- Suites and fuzzers: `python3 judge.py "$PWD/dist/holds" examples/rust` (and `../../examples`, `../../known`, `../../known/second`), `tests/four.py`, `tests/every.py`, `tests/serve.py`, `tests/torn.py`, and `limited python3 tests/dice*.py dist/holds` (10 scripts, including `dice_crash.py`).

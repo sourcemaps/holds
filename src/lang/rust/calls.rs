@@ -17,6 +17,7 @@ const OPERATORS: [&str; 23] = [
 ];
 
 /// A function of a trait that has a line about its inputs, and the last words of the type and the trait.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Limited {
     name: String,
     ty: String,
@@ -29,10 +30,12 @@ pub struct Hidden {
     limited: Vec<Limited>,
     /// Those that have one of our own traits: `Shape::area`. The compiler says who names these (`copy.rs`).
     pub in_traits: FxHashSet<String>,
-    /// Generic ones that may call themselves. Then it says nothing.
+    /// Generic ones, and those of a trait. If one of these calls itself, it says nothing.
     again: FxHashSet<String>,
     /// All functions of the project.
     own: FxHashSet<String>,
+    /// What a generic function leaves to whoever chooses its types: its name, what it calls then, and for which type. Nothing there: maybe for any
+    left: FxHashSet<(String, String, String)>,
 }
 
 pub fn hidden(all: &[Crate<'_>]) -> Hidden {
@@ -45,14 +48,18 @@ pub fn hidden(all: &[Crate<'_>]) -> Hidden {
             found.limited.push(Limited { name, ty: String::new(), of: of.name.split("::").next().unwrap_or("").into() });
         } else if let Some((ty, of)) = of.own.and_then(|one| Some((one.ty, one.of?))) {
             found.limited.push(Limited { name, ty: last(ty), of: last(of) });
-        } else if of.is_generic && read.mentions_in(of, &FxHashSet::from_iter([name])) {
+        } else if of.is_generic {
             found.again.insert(of.name.clone());
         }
     }
+    // Several crates can have the same file
+    found.limited.sort();
+    found.limited.dedup();
     if !found.limited.is_empty() || !found.again.is_empty() {
         let functions = || all.iter().flat_map(|one| &one.reads).flat_map(|one| &one.functions);
         found.own = functions().map(|one| one.name.clone()).collect();
         found.in_traits = functions().filter(|one| one.in_trait && found.limited.iter().any(|limited| one.name == limited.in_trait())).map(|one| one.name.clone()).collect();
+        found.again.extend(found.in_traits.iter().cloned());
     }
     found
 }
@@ -139,15 +146,16 @@ fn generic<'l>(around: &Option<(usize, &'l Function)>) -> Option<(usize, &'l Fun
 }
 
 /// Where somebody names or may call one of these, and nothing else that the compiler says shows it: the file, the name of the function, and the line.
-pub fn calls(one: &Crate<'_>, all: &Hidden, made: &Made) -> Vec<(PathBuf, String, u32)> {
+/// The crates that this one uses come before it.
+pub fn calls(one: &Crate<'_>, all: &mut Hidden, made: &Made) -> Vec<(PathBuf, String, u32)> {
     let text = if all.is_in(one) { std::fs::read_to_string(&made.mir).unwrap_or_default() } else { String::new() };
     let mut known: FxHashMap<&str, Option<(usize, &Function)>> = FxHashMap::default();
     let mut function = |place| *known.entry(place).or_insert_with(|| one.token_at(place).and_then(|(file, at)| Some((file, one.reads[file].around(at)?))));
     let each: Vec<_> = named(&text).into_iter().map(|one| (function(one.around), who(one.path), one)).collect();
     let is_kind = |(file, of): (usize, &Function), text: &str| words(text).any(|word| ["Self", "impl"].contains(&word) || one.reads[file].is_kind(of, word));
     let mut found: Vec<(usize, &str)> = vec![];
-    // What a generic function leaves to whoever chooses its types: its name, what it calls then, and for which type. Nothing there: maybe for any
-    let mut left: FxHashSet<(&str, &str, &str)> = FxHashSet::default();
+    let old = std::mem::take(&mut all.left);
+    let mut left: FxHashSet<(&str, &str, &str)> = old.iter().map(|one| (&*one.0, &*one.1, &*one.2)).collect();
     for (at, (around, (ty, of, names), named)) in each.iter().enumerate() {
         for limited in &all.limited {
             let is_it = *of == limited.of && names[0].ends_with(&format!("::{}", limited.name));
@@ -158,6 +166,8 @@ pub fn calls(one: &Crate<'_>, all: &Hidden, made: &Made) -> Vec<(PathBuf, String
                 None => None,
                 Some(_) if named.path == "drop" => (limited.of == "Drop").then_some(false),
                 Some(one) if is_it => is_kind(one, own_of(named.path)).then_some(true),
+                // `drop(x)`, `list.clear()`, and most others can end one of the values that they get
+                Some(one) if limited.of == "Drop" => (!names.iter().any(|one| all.own.contains(one)) && is_kind(one, named.path)).then_some(false),
                 Some(one) => may_call().then(|| is_kind(one, &without(named.path, &limited.ty))),
             };
             match (is_left, around) {
@@ -192,5 +202,7 @@ pub fn calls(one: &Crate<'_>, all: &Hidden, made: &Made) -> Vec<(PathBuf, String
         }
     }
     lines.extend(in_macros);
+    let left = left.into_iter().map(|one| (one.0.into(), one.1.into(), one.2.into())).collect();
+    all.left = left;
     lines
 }

@@ -4,11 +4,12 @@
 use super::check::{BROKE_DOWN, Clock};
 use super::circles::Circles;
 use super::facts::Found;
-use super::form::{Field, HIDDEN_CODE, Kind, Part, SymId, Text, Type, TypeId, Unit, behind, parts_of};
+use super::form::{BlockId, Field, HIDDEN_CODE, Kind, Part, SymId, Text, Type, TypeId, Unit, What, Who, behind, parts_of};
+use super::loops;
 use super::memory::{Atom, Memory, NEVER_SET, Source, Value, Way, shown};
-use super::program::{Fun, Program, Target, function};
-use super::rules::{Book, Rule, Rules, Site, Test};
-use super::run::{Again, Example, Frame, MOST_STEPS, Machine, Path, Res, Stop, give_up, pieces_of};
+use super::program::{Fun, Names, Program, Target, function};
+use super::rules::{Book, Rule, Rules, Site, Test, lines_of};
+use super::run::{Again, Example, Frame, MOST_STEPS, Machine, Outcome, Path, Res, Stop, give_up, pieces_of};
 use super::saved::{Saved, name_of};
 use super::terms::{Term, signed};
 use super::words::Needs;
@@ -23,6 +24,8 @@ use std::sync::{Arc, Mutex};
 pub const MOST_TRIES: usize = 14;
 /// How often a circle begins again because somebody in it wasn't right. After that, nobody in it leans on another.
 const MOST_ROUNDS: usize = 4;
+/// All functions of a circle together may take as long as so many alone, and `work::QUICK` more for each, that nobody else can use up.
+const MOST_SHARES: usize = 4;
 /// How many examples get tried for one question.
 const MOST_EXAMPLES: usize = 6;
 /// How often it just tries something where it can't say more, and how many steps that may take.
@@ -121,16 +124,30 @@ impl Blame {
     }
 }
 
+/// What has happened while the machine only looked around, see `Machine::quietly`.
+#[derive(Default)]
+pub struct Seen {
+    /// Why not every way was seen to its end.
+    pub lost: Option<Text>,
+    /// Why nothing is sure any more on one of them, see `nothing_is_sure`.
+    pub doubt: Option<Text>,
+    /// One of them has ended in a crash.
+    pub has_crashed: bool,
+}
+
 /// What the machine tells while it runs.
 pub struct Checks<'a> {
     book: &'a Book,
     /// The functions whose calls count here: the one that somebody asks about, and its closures.
     own: FxHashSet<Fun>,
     answers: Vec<Rule>,
-    /// It only looks around, and nothing that happens counts. `failed` says if something went wrong.
-    pub is_quiet: bool,
+    /// It only looks around, and nothing that happens counts. It gets written down here instead.
+    pub quiet: Option<Seen>,
     pub is_done: bool,
-    pub failed: Option<Text>,
+    /// Every place in `own` that leads to a function with limits, once somebody has asked. And whether the function that all of this begins with can call itself.
+    sites: Option<(Vec<(Fun, Site)>, bool)>,
+    /// Which calls can still come behind this block.
+    to_come: FxHashMap<BlockId, FxHashSet<(u32, Fun)>>,
     /// Functions that went where nobody follows them.
     pub gone: Vec<u32>,
     pub away: Vec<Target>,
@@ -173,7 +190,7 @@ pub struct Prover<'a> {
 impl<'a> Checks<'a> {
     pub fn new(book: &'a Book, own: FxHashSet<Fun>, answers: Vec<Rule>) -> Self {
         Checks {
-            book, own, answers, is_quiet: false, is_done: false, failed: None, gone: vec![], away: vec![], incomplete: None, unsure: FxHashMap::default(), examples: vec![], shown: FxHashSet::default(),
+            book, own, answers, quiet: None, is_done: false, sites: None, to_come: FxHashMap::default(), gone: vec![], away: vec![], incomplete: None, unsure: FxHashMap::default(), examples: vec![], shown: FxHashSet::default(),
             trusted: FxHashMap::default(), told: FxHashSet::default(), forbidden: Needs::NOTHING, is_only_reaching: false, has_unseen: false, used: Needs::NOTHING, crashes: false, touches: false,
         }
     }
@@ -186,18 +203,18 @@ impl<'a> Checks<'a> {
         self.forbidden != Needs::NOTHING
     }
 
-    /// Can anything behind this name be about the function that somebody asks about?
-    pub fn counts(&self, program: &Program, unit: u32, name: SymId) -> bool {
-        let behind = self.book.behind(program, unit, name);
-        behind.0 || behind.1.iter().any(|one| self.own.contains(one))
+    /// Can anything behind this name be about the function that somebody asks about? What's undefined is about everybody.
+    pub fn counts(&self, names: &dyn Names, unit: u32, name: SymId, is_safe: bool) -> bool {
+        let behind = self.book.behind(names, unit, name);
+        behind.0 || behind.1.iter().any(|one| !is_safe || self.own.contains(one))
     }
 
     pub fn has_rules(&self, fun: Fun) -> bool {
         self.book.rules.contains_key(&fun)
     }
 
-    pub fn leads_to_limits(&self, program: &Program, one: super::program::Glob) -> bool {
-        self.book.reached(program, Target::Glob(one)).iter().any(|one| self.book.has_inputs(*one))
+    pub fn leads_to_limits(&self, names: &dyn Names, one: super::program::Glob) -> bool {
+        self.book.reached(names, Target::Glob(one)).iter().any(|one| self.book.has_inputs(*one))
     }
 
     /// It has a place in the list. Or it's asked about right now, and that can also be a closure that only lies in a constant.
@@ -231,7 +248,7 @@ impl<'a> Prover<'a> {
             Some(saved) => saved,
             None => {
                 // Most often that's one function alone. In a big circle, each may still have something left to do, but not in every round
-                let prove = || work::apart(work::MOST * circle.len().min(4) as u64, || self.prove_all(circle)).0;
+                let prove = || work::apart(work::MOST * circle.len().min(MOST_SHARES) as u64 + work::QUICK * circle.len() as u64, || self.prove_all(circle)).0;
                 let new = if self.is_quick.load(Ordering::Relaxed) { work::quickly(work::QUICK, prove)? } else { prove() };
                 std::iter::zip(circle, &new).for_each(|(one, proof)| _ = self.keys.get(one).map(|key| self.saved.keep(*key, proof, self.listed)));
                 new
@@ -247,29 +264,28 @@ impl<'a> Prover<'a> {
     /// In the end, each leans only on those that are right as well.
     fn prove_all(&self, circle: &[usize]) -> Vec<Proof> {
         let mut right: FxHashSet<usize> = circle.iter().copied().collect();
-        let mut proofs: Vec<Proof> = circle.iter().map(|one| self.guarded(*one, &right)).collect();
+        // What's kept for the others, or nothing would be left for the last ones
+        let share = |others: usize| work::left().saturating_sub(work::QUICK * others as u64);
+        let mut proofs: Vec<Proof> = circle.iter().zip((0..circle.len()).rev()).map(|(one, others)| self.guarded(*one, &right, share(others))).collect();
         for round in 1.. {
             std::iter::zip(circle, &proofs).filter(|one| !one.1.is_right()).for_each(|one| _ = right.remove(one.0));
             if round == MOST_ROUNDS {
                 right.clear();
             }
-            let mut is_done = true;
-            for (&one, proof) in std::iter::zip(circle, &mut proofs) {
-                if !proof.leaned.is_subset(&right) {
-                    let old = std::mem::replace(proof, self.guarded(one, &right));
-                    proof.keep_mistakes(old);
-                    is_done = false;
-                }
-            }
-            if is_done {
+            let again: Vec<usize> = (0..circle.len()).filter(|at| !proofs[*at].leaned.is_subset(&right)).collect();
+            if again.is_empty() {
                 break;
+            }
+            for (&at, others) in std::iter::zip(&again, (0..again.len()).rev()) {
+                let old = std::mem::replace(&mut proofs[at], self.guarded(circle[at], &right, share(others)));
+                proofs[at].keep_mistakes(old);
             }
         }
         proofs
     }
 
     /// If the program breaks down here, that only costs this one proof.
-    fn guarded(&self, at: usize, right: &FxHashSet<usize>) -> Proof {
+    fn guarded(&self, at: usize, right: &FxHashSet<usize>, most: u64) -> Proof {
         let mark = self.mark(at);
         if alone::before().greedy.contains(&mark) {
             return self.gave_none(at, work::TOO_MUCH);
@@ -283,14 +299,14 @@ impl<'a> Prover<'a> {
             self.prove(at, right)
         };
         let (mut clock, before) = (Clock::new(), work::left());
-        let proof = alone::busy(mark, || catch_unwind(AssertUnwindSafe(|| work::within(work::MOST, prove).0))).unwrap_or_else(|_| self.broken(at));
+        let proof = alone::busy(mark, || catch_unwind(AssertUnwindSafe(|| work::within(most.min(work::MOST), prove).0))).unwrap_or_else(|_| self.broken(at));
         clock.say_from(20, &format!("  {} ({} thousand)", self.listed[at].name, (before - work::left()) / 1000));
         proof
     }
 
     /// Who is it, for a process that comes after this one? If it has changed since, it's another one.
     pub fn mark(&self, at: usize) -> u64 {
-        self.keys.get(&at).copied().unwrap_or_else(|| name_of(&self.listed[at]))
+        self.keys.get(&at).copied().unwrap_or_else(|| name_of(&self.listed[at]) ^ self.saved.mark(self.program, self.book.all_of(at)))
     }
 
     fn broken(&self, at: usize) -> Proof {
@@ -310,10 +326,12 @@ impl<'a> Prover<'a> {
         let mut answers: Vec<(usize, Verdict)> = vec![];
         let mut calls: FxHashMap<(u32, usize), Verdict> = FxHashMap::default();
         let is_answer = |one: &usize| listed.limits[*one].on == crate::lang::On::Answer;
-        let limits: Vec<usize> = (0..listed.limits.len()).filter(is_answer).collect();
-        for limit in limits {
-            let is_hidden = listed.hidden.clone().or((self.book.bodies[at].is_empty()).then(|| "nobody can see its body".into()));
-            answers.push((limit, is_hidden.map_or(Verdict::Ok, Verdict::Unsure)));
+        // What holds for the bodies that are known may not hold for others
+        let at_best = || self.book.not_all[at].clone().map_or(Verdict::Ok, Verdict::Unsure);
+        answers.extend((0..listed.limits.len()).filter(is_answer).map(|limit| (limit, at_best())));
+        if self.book.bodies[at].is_empty() {
+            let sites = self.book.inner[at].iter().flat_map(|one| self.book.sites(self.program, *one));
+            calls.extend(sites.map(|one| ((one.line, one.listed), at_best())));
         }
         let (mut is_partial, mut is_beside, mut leaned) = (false, false, FxHashSet::default());
         let mut breaks = (self.forbidden[at] != Needs::NOTHING).then_some(Verdict::Ok);
@@ -343,7 +361,7 @@ impl<'a> Prover<'a> {
                     }
                 }
                 for (key, verdict) in self.at_sites(run, body, &sites, &own, &mut is_beside, &mut done) {
-                    calls.entry(key).or_insert(Verdict::Ok).and(verdict);
+                    calls.entry(key).or_insert_with(at_best).and(verdict);
                 }
             }
             for rule in by_asking {
@@ -364,7 +382,7 @@ impl<'a> Prover<'a> {
         }
         for &closure in &self.book.lying[at] {
             for (key, verdict) in self.with_anything(at, closure, &FxHashSet::from_iter([closure]), right, &mut done).0 {
-                calls.entry(key).or_insert(Verdict::Ok).and(verdict);
+                calls.entry(key).or_insert_with(|| self.listed[at].hidden.clone().map_or(Verdict::Ok, Verdict::Unsure)).and(verdict);
             }
         }
         let mut calls: Vec<(u32, usize, Verdict)> = calls.into_iter().map(|one| (one.0.0, one.0.1, one.1)).collect();
@@ -412,7 +430,7 @@ impl<'a> Prover<'a> {
         let checks = &machine.checks;
         // What nobody follows any more, and in which line that was named, if anybody knows
         let mut lost: FxHashMap<Fun, Vec<Option<u32>>> = FxHashMap::default();
-        let mut lose = |target: Target, line: Option<u32>| self.book.reached(self.program, target).iter().for_each(|one| lost.entry(*one).or_default().push(line));
+        let mut lose = |target: Target, line: Option<u32>| self.book.reached(machine.names(target), target).iter().for_each(|one| lost.entry(*one).or_default().push(line));
         checks.away.iter().for_each(|one| lose(*one, None));
         // Gone too, but it's another function that knows about it. A closure may be in there that this one has handed over
         let mut below: Vec<Fun> = vec![];
@@ -423,7 +441,7 @@ impl<'a> Prover<'a> {
                 Some((fun, line)) if own.contains(&fun) => lose(code.target, Some(line).filter(|one| sites.iter().any(|site| site.line == *one))),
                 // Whoever has named it knows that it's gone. But if that one was only told, it's a matter of those who have told it, too
                 Some((fun, _)) if self.book.told.contains_key(&fun) => lose(code.target, None),
-                Some(_) => below.extend(self.book.reached(self.program, code.target).iter()),
+                Some(_) => below.extend(self.book.reached(machine.names(code.target), code.target).iter()),
                 None => lose(code.target, None),
             }
         }
@@ -501,7 +519,7 @@ impl<'a> Prover<'a> {
         done(&mut run);
         let checks = &run.machine.checks;
         let away = checks.gone.iter().map(|one| run.machine.codes[*one as usize].target).chain(checks.away.iter().copied());
-        let mut away: Vec<Fun> = away.flat_map(|one| self.book.reached(self.program, one).to_vec()).collect();
+        let mut away: Vec<Fun> = away.flat_map(|one| self.book.reached(run.machine.names(one), one).to_vec()).collect();
         if run.incomplete.is_some() {
             // Whatever it would have done further on, nobody has seen that
             away.extend(self.book.led_to(self.program, at, vec![closure]));
@@ -527,6 +545,29 @@ impl<'a> Prover<'a> {
         }
         (result, away)
     }
+}
+
+/// Which functions can this one still call by their names from here on, and in which lines?
+fn to_come(program: &Program, frame: &Frame, known: &mut FxHashMap<BlockId, FxHashSet<(u32, Fun)>>) -> FxHashSet<(u32, Fun)> {
+    let function = function(&frame.unit, frame.fun);
+    let calls = |block: BlockId, from: usize| {
+        let block = &function.blocks[block as usize];
+        work::spend(1 + block.steps.len());
+        let called = |name| if let Target::Fun(fun) = program.target(frame.fun.0, name) { Some(fun) } else { None };
+        let steps = std::iter::zip(&block.steps, lines_of(function, block)).skip(from);
+        steps.filter_map(move |(step, line)| if let What::Call { who: Who::Known(name), .. } = step.what { Some((line, called(name)?)) } else { None })
+    };
+    let behind = known.entry(frame.block).or_insert_with(|| {
+        let next = |block: BlockId| loops::behind(&function.blocks[block as usize]);
+        let mut todo = next(frame.block);
+        let (mut seen, mut found): (FxHashSet<BlockId>, _) = (todo.iter().copied().collect(), FxHashSet::default());
+        while let Some(block) = todo.pop() {
+            found.extend(calls(block, 0));
+            todo.extend(next(block).into_iter().filter(|one| seen.insert(*one)));
+        }
+        found
+    });
+    behind.iter().copied().chain(calls(frame.block, frame.step)).collect()
 }
 
 /// One root, with everything that's asked about it.
@@ -569,7 +610,7 @@ impl<'p, 'a> Run<'p, 'a> {
         for number in 0..MOST_TRIES {
             self.machine.begin_again();
             let checks = &mut self.machine.checks;
-            (checks.incomplete, checks.failed, checks.unsure, checks.examples) = (None, None, FxHashMap::default(), vec![]);
+            (checks.incomplete, checks.unsure, checks.examples) = (None, FxHashMap::default(), vec![]);
             (checks.gone, checks.has_unseen) = (vec![], false);
             // A global only gets in there once, when it's first seen, and it's still known the next time
             checks.away.retain(|one| matches!(one, Target::Glob(_)));
@@ -662,7 +703,7 @@ impl<'p, 'a> Run<'p, 'a> {
     fn run_example(&mut self, fun: Fun, example: Example, only: Option<Key>) -> usize {
         let machine = &mut self.machine;
         let before = (machine.steps, machine.steps_for_guesses, machine.again.take(), std::mem::take(&mut machine.plan));
-        let (incomplete, failed) = (machine.checks.incomplete.take(), machine.checks.failed.take());
+        let incomplete = machine.checks.incomplete.take();
         (machine.steps, machine.steps_for_guesses, machine.example) = (0, 0, Some(example));
         machine.checks.shown.clear();
         machine.lost_in_start = false;
@@ -685,7 +726,7 @@ impl<'p, 'a> Run<'p, 'a> {
         }
         let machine = &mut self.machine;
         (machine.steps, machine.steps_for_guesses, machine.again, machine.plan) = before;
-        (machine.checks.incomplete, machine.checks.failed, machine.example) = (incomplete, failed, None);
+        (machine.checks.incomplete, machine.example) = (incomplete, None);
         steps
     }
 
@@ -771,7 +812,15 @@ impl Machine<'_> {
                                 Err(Stop::GiveUp(why)) => return Err(why),
                                 Err(_) => return Err("has a limit that nobody can work out".into()),
                             };
-                            for mut end in ends {
+                            for end in ends {
+                                let mut end = match end {
+                                    Outcome::Gives(end) => end,
+                                    Outcome::Crashes => continue, // so it isn't true
+                                    Outcome::Anything(why) => {
+                                        self.nothing_is_sure(&path, &why);
+                                        continue;
+                                    }
+                                };
                                 let Some(Value::One(Atom::Num(bit))) = end.given.take() else { return Err("has a limit that nobody can work out".into()) };
                                 let fits = self.terms.is(bit, 1);
                                 if self.know(&mut end.memory, fits).is_ok() {
@@ -789,12 +838,13 @@ impl Machine<'_> {
 
     /// A function with limits on its inputs gets called.
     pub fn called(&mut self, path: &mut Path, fun: Fun, code: Option<u32>, args: &[Value]) -> Res<()> {
-        if self.checks.is_quiet {
+        if self.checks.quiet.is_some() || !self.checks.book.has_inputs(fun) {
             return Ok(());
         }
         let Some(blame) = self.blame(path, fun, code) else { return Ok(()) };
         let rules = self.checks.book.rules[&fun].clone();
-        let mut asked = path.clone(); // a helper only has to work for what the ranges leave
+        // A helper only has to work for what the ranges leave, so these come first
+        let mut left = vec![];
         for (on, rule) in &rules.inputs {
             match &rule.test {
                 Test::Unknown(why) => self.checks.doubt(&blame, why),
@@ -802,10 +852,20 @@ impl Machine<'_> {
                     let number = self.input_number(&mut path.memory, fun, *on, args)?;
                     let fits = self.fits(number, ranges, *signed);
                     self.judge(&path.memory, &blame, fits);
-                    if self.know(&mut asked.memory, fits).is_err() {
-                        return Ok(());
-                    }
+                    left.push(fits);
                 }
+                Test::Asks(_) => {}
+            }
+        }
+        let mut asked = path.clone();
+        for fits in left {
+            if self.know(&mut asked.memory, fits).is_err() {
+                return Ok(());
+            }
+        }
+        for (_, rule) in &rules.inputs {
+            match &rule.test {
+                Test::Unknown(_) | Test::Ranges(..) => {}
                 Test::Asks(helper) => {
                     let args = self.same_args(fun, *helper, args)?;
                     let ends = match self.aside(&asked, *helper, args) {
@@ -816,9 +876,19 @@ impl Machine<'_> {
                         other => other?,
                     };
                     for end in ends {
-                        let Some(Value::One(Atom::Num(bit))) = end.given else { return give_up("calls something with a limit that nobody can work out") };
-                        let fits = self.terms.is(bit, 1);
-                        self.judge(&end.memory, &blame, fits);
+                        let why = match end {
+                            Outcome::Gives(end) => {
+                                let Some(Value::One(Atom::Num(bit))) = end.given else { return give_up("calls something with a limit that nobody can work out") };
+                                let fits = self.terms.is(bit, 1);
+                                self.judge(&end.memory, &blame, fits);
+                                continue;
+                            }
+                            Outcome::Crashes => "asks for something that crashes with this".into(),
+                            Outcome::Anything(why) => why,
+                        };
+                        if self.example.is_none() {
+                            self.checks.doubt(&blame, &why);
+                        }
                     }
                 }
             }
@@ -829,7 +899,7 @@ impl Machine<'_> {
     /// It gets to something of the library that has these needs. True: there's nothing more to find out on this path.
     pub fn uses(&mut self, path: &Path, needs: Needs) -> bool {
         self.checks.used |= needs;
-        if self.checks.is_quiet || needs.0 & self.checks.forbidden.0 == 0 {
+        if self.checks.quiet.is_some() || needs.0 & self.checks.forbidden.0 == 0 {
             return false;
         }
         if self.example.is_some() {
@@ -877,7 +947,7 @@ impl Machine<'_> {
             }
             None => {
                 // It comes out of a global. Which line has named that?
-                let sites = |fun: Fun| book.sites(self.program, fun).into_iter().filter(|one| !one.is_call && one.listed == listed);
+                let sites = |fun: Fun| book.sites(self.names(Target::Fun(fun)), fun).into_iter().filter(|one| !one.is_call && one.listed == listed);
                 let mut lines: Vec<u32> = self.checks.own.iter().flat_map(|one| sites(*one)).map(|one| one.line).collect();
                 lines.sort_unstable();
                 lines.dedup();
@@ -968,7 +1038,7 @@ impl Machine<'_> {
 
     /// The function in question gives its answer.
     pub fn gave(&mut self, path: &mut Path, value: &Value) -> Res<()> {
-        if self.checks.is_quiet {
+        if self.checks.quiet.is_some() {
             return Ok(());
         }
         self.lose(&path.memory, &pieces_of(std::slice::from_ref(value)));
@@ -999,9 +1069,16 @@ impl Machine<'_> {
     pub fn ended(&mut self, path: &Path, why: Option<Text>) {
         self.lose_inputs(path); // whoever catches the crash has what lies behind them
         self.lost_in_start |= self.example.is_some() && why.is_some() && path.frames.iter().skip(1).any(|one| self.program.starts.contains(&one.fun));
-        let Some(why) = why.filter(|_| self.example.is_none()) else { return };
-        let to = if self.checks.is_quiet { &mut self.checks.failed } else { &mut self.checks.incomplete };
-        to.get_or_insert(why);
+        let to = match &mut self.checks.quiet {
+            Some(seen) => {
+                seen.has_crashed |= why.is_none();
+                &mut seen.lost
+            }
+            None => &mut self.checks.incomplete,
+        };
+        if let Some(why) = why.filter(|_| self.example.is_none()) {
+            to.get_or_insert(why);
+        }
     }
 
     /// The language doesn't say what happens here. So whatever it gives, it isn't what anybody has promised.
@@ -1012,15 +1089,42 @@ impl Machine<'_> {
     }
 
     pub fn may_be_undefined(&mut self) {
-        for (memory, what, why) in std::mem::take(&mut self.undefined) {
+        let all = std::mem::take(&mut self.undefined);
+        for (memory, what, why) in if self.checks.quiet.is_none() { all } else { vec![] } {
             let keys: Vec<Key> = self.checks.answers.iter().map(|one| Key::Answer(one.limit)).collect();
             if self.example.is_some() {
                 self.checks.shown.extend(keys);
                 self.checks.is_done = true;
-            } else if !self.checks.is_quiet {
+            } else {
                 keys.into_iter().for_each(|key| self.may_be(&memory, key, what, &why));
             }
         }
+    }
+
+    /// From here on, nobody knows what the program does: maybe something that its language doesn't define. The path only goes on as if all were well, and
+    /// so it says nothing about what it comes to, and nothing about what it doesn't come to either.
+    pub fn nothing_is_sure(&mut self, path: &Path, why: &Text) {
+        if let Some(seen) = &mut self.checks.quiet {
+            seen.doubt.get_or_insert_with(|| why.clone());
+            return;
+        }
+        if self.example.is_some() {
+            return;
+        }
+        let mut keys: Vec<Key> = self.checks.answers.iter().map(|one| Key::Answer(one.limit)).collect();
+        keys.extend(self.checks.forbids_something().then_some(Key::Breaks));
+        let first = &path.frames[0];
+        let (sites, is_again) = self.checks.sites.get_or_insert_with(|| {
+            let (book, own) = (self.checks.book, &self.checks.own);
+            (own.iter().flat_map(|one| book.sites(self.program, *one).into_iter().map(|site| (*one, site))).collect(), book.calls_itself(self.program, first.fun))
+        });
+        if !sites.is_empty() {
+            let to_come: FxHashSet<(u32, usize)> = to_come(self.program, first, &mut self.checks.to_come).into_iter().filter_map(|one| Some((one.0, self.checks.book.rules.get(&one.1)?.listed))).collect();
+            // What was only handed on can be called at any time
+            let can_come = |one: &&(Fun, Site)| *is_again || one.0 != first.fun || !one.1.is_call || to_come.contains(&(one.1.line, one.1.listed));
+            keys.extend(sites.iter().filter(can_come).map(|one| Key::Call(one.1.line, one.1.listed)));
+        }
+        self.checks.doubt(&Blame { keys, why: None }, why);
     }
 
     /// Something that nobody looks into gets these values, and can call what's in them.
@@ -1031,21 +1135,21 @@ impl Machine<'_> {
         }
     }
 
-    /// What this function gives according to its own lines, for which it isn't looked into: nothing if they aren't known to be right.
-    pub fn lines_say(&mut self, path: &mut Path, fun: Fun, args: &[Value]) -> Res<Vec<Rule>> {
+    /// What this function gives according to its own lines, for which it isn't looked into. None: they aren't known to be right.
+    pub fn lines_say(&mut self, path: &mut Path, fun: Fun, args: &[Value]) -> Res<Option<Vec<Rule>>> {
         if self.checks.trusted.get(&fun) != Some(&true) {
-            return Ok(vec![]);
+            return Ok(None);
         }
         let rules = self.checks.book.rules[&fun].clone();
         for (on, rule) in &rules.inputs {
-            let Test::Ranges(ranges, signed) = &rule.test else { return Ok(vec![]) };
+            let Test::Ranges(ranges, signed) = &rule.test else { return Ok(None) };
             let number = self.input_number(&mut path.memory, fun, *on, args)?;
             let fits = self.fits(number, ranges, *signed);
             if path.memory.facts.decide(&mut self.terms, fits) != Some(true) {
-                return Ok(vec![]);
+                return Ok(None);
             }
         }
-        Ok(rules.answers.iter().filter(|one| matches!(one.test, Test::Ranges(..))).cloned().collect())
+        Ok(Some(rules.answers.iter().filter(|one| matches!(one.test, Test::Ranges(..))).cloned().collect()))
     }
 
     // --- how an example is written

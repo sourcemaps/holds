@@ -114,7 +114,7 @@ bytes from the beginning of the value (`Loaded`), or the address of the whole va
 
 **`Type`** says what people know about a value from outside. The core makes its inputs from it, and prints them in `at`.
 - `Num::only`: the numbers that it can be at all, such as those of an enum.
-- `Address { to, may_be_null, access }`: exactly one `to` lies there. If your language doesn't promise that (a pointer in C), say `Unknown`: reading on would be undefined, and that ends as a false `mistake`.
+- `Address { to, may_be_null, access }`: exactly one `to` lies there. If your language doesn't promise that, say `Unknown`: reading on would be undefined, and that ends as a false `mistake`. For C's pointers see `Unit::raw_addresses`.
 - `Access`: nobody changes it (`Fixed`), only who has it (`Alone`), others may have the address too (`Many`, the usual one in Java and .NET), or it changes at any time (`Shared`). **`Fixed` and `Alone` are promises.**
   What's read through `Many` stays known until something is written through another address that may be the same, or until something runs that nobody looks into. In between, no other thread changes it, unless a step says so: put a
   harmless `Unknown` in front of whatever waits for others or looks at what they do (a lock, `volatile`, something atomic). In doubt it's `Shared`: then every look gives something new.

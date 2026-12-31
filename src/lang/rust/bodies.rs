@@ -44,6 +44,9 @@ struct LlvmApi {
     dispose_module: unsafe extern "C" fn(*mut c_void),
     get_named_fn: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     get_named_global: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    get_named_alias: unsafe extern "C" fn(*mut c_void, *const c_char, usize) -> *mut c_void,
+    aliasee: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    get_value_name: unsafe extern "C" fn(*mut c_void, *mut usize) -> *const c_char,
     get_type_by_name: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     is_declaration: unsafe extern "C" fn(*mut c_void) -> c_int,
     print_value: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
@@ -91,6 +94,9 @@ impl LlvmApi {
                 dispose_module: sym(handle, b"LLVMDisposeModule\0")?,
                 get_named_fn: sym(handle, b"LLVMGetNamedFunction\0")?,
                 get_named_global: sym(handle, b"LLVMGetNamedGlobal\0")?,
+                get_named_alias: sym(handle, b"LLVMGetNamedGlobalAlias\0")?,
+                aliasee: sym(handle, b"LLVMAliasGetAliasee\0")?,
+                get_value_name: sym(handle, b"LLVMGetValueName2\0")?,
                 get_type_by_name: sym(handle, b"LLVMGetTypeByName2\0")?,
                 is_declaration: sym(handle, b"LLVMIsDeclaration\0")?,
                 print_value: sym(handle, b"LLVMPrintValueToString\0")?,
@@ -226,8 +232,29 @@ fn print_value(api: &LlvmApi, val: *mut c_void) -> Option<String> {
     }
 }
 
+/// LLVM keeps only one of several functions with the same code, and the others are a second name for it. The function that this name leads to.
+fn behind_alias(api: &LlvmApi, m: &LazyModule, name: &CStr) -> Option<String> {
+    unsafe {
+        let alias = (api.get_named_alias)(m.module, name.as_ptr(), name.count_bytes());
+        let to = (!alias.is_null()).then(|| (api.aliasee)(alias)).filter(|one| !one.is_null())?;
+        let mut size = 0;
+        let text = (api.get_value_name)(to, &mut size);
+        // An address in the middle of something has no name
+        (size > 0).then(|| String::from_utf8_lossy(std::slice::from_raw_parts(text.cast(), size)).into_owned())
+    }
+}
+
 fn extract_ir(api: &LlvmApi, m: &LazyModule, name: &str) -> Option<String> {
     let c_name = CString::new(name).ok()?;
+    if let Some(other) = behind_alias(api, m, &c_name) {
+        let text = extract_ir(api, m, &other)?;
+        // The function itself comes last
+        let head = text.rfind("\ndefine ").map_or(0, |at| at + 1);
+        let end = head + text[head..].find('\n')?;
+        let is_quoted = text[head..end].contains(&format!("@\"{other}\"("));
+        let old = if is_quoted { format!("@\"{other}\"(") } else { format!("@{other}(") };
+        return text[head..end].contains(&old).then(|| format!("{}{}{}", &text[..head], text[head..end].replacen(&old, &format!("@\"{name}\"("), 1), &text[end..]));
+    }
     let mut func = unsafe { (api.get_named_fn)(m.module, c_name.as_ptr()) };
     let is_data = func.is_null();
     if is_data {
@@ -363,5 +390,15 @@ mod tests {
         assert_eq!(fix_entry_label(&format!("; a\ndefine void @f(ptr %0, i8 %one, i64 noundef %1) #3 {body}")).lines().nth(2), Some("2:"));
         let named = "define void @f(ptr %0) {\nstart:\n  ret void\n}\n";
         assert_eq!(fix_entry_label(named), named);
+    }
+
+    #[test]
+    fn alloc_shim_byte_is_provided_for_older_rust() {
+        let bodies = StdBodies::new(PathBuf::new(), BitcodeIndex::default());
+        assert!(bodies.mark().is_some());
+        for name in ["__rust_no_alloc_shim_is_unstable", "__rust_no_alloc_shim_is_unstable_v2"] {
+            let unit = bodies.find(name).unwrap_or_else(|| panic!("missing global for {name}"));
+            assert!(unit.globals.iter().any(|one| &**unit.name(one.symbol) == name), "{name}: {:?}", unit.globals);
+        }
     }
 }
