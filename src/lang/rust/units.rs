@@ -4,8 +4,10 @@ use super::build::{Copy, Made};
 use super::library;
 use super::read::{self, IsSet, MacroUse, Read, bare};
 use super::types::Rusts;
+use crate::llvm::Dialect;
+use crate::llvm::debug::{Metadata, Types};
 use crate::core::check::in_parallel;
-use crate::core::form::{Case, End, Function, Is, Jump, Place, Step, Symbol, Text, Type, Unit, Val, What, Who};
+use crate::core::form::{Access, Case, End, Function, Is, Jump, Kind, Place, Step, Symbol, Text, Type, TypeId, Unit, Val, What, Who};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,9 +17,30 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub struct Known(Mutex<FxHashMap<PathBuf, Piece>>);
 
+/// What the compiler says about the heads of its functions, by their place in the piece.
+pub type Heads = FxHashMap<usize, Head>;
+
+#[derive(Default)]
+pub struct Head {
+    /// It's one of many: there's another one for each type.
+    pub has_kinds: bool,
+    pub inputs: Vec<Named>,
+}
+
+/// An input that has a name.
+pub struct Named {
+    /// Its place, beginning with 0.
+    pub at: usize,
+    pub name: Text,
+    /// Where the name stands. If a macro gets it with `$name:ident`, that's in the text of the macro.
+    pub file: Option<Text>,
+    pub line: u32,
+}
+
 struct Piece {
     mark: u64,
     unit: Arc<Unit>,
+    heads: Arc<Heads>,
     /// Somebody has asked for it since the last `forget`.
     is_used: bool,
 }
@@ -33,6 +56,8 @@ pub struct About<'a> {
     pub copy: Option<&'a Copy>,
     /// Its files, and how they're called.
     pub names: FxHashMap<PathBuf, Text>,
+    /// The files of the other crates, and their copies. What's generic or `#[inline]` in there gets compiled in this one, too.
+    pub others: &'a FxHashMap<PathBuf, Text>,
     pub reads: &'a [Arc<Read>],
     pub is_set: IsSet<'a>,
     /// What the functions that we've put in begin with.
@@ -41,14 +66,14 @@ pub struct About<'a> {
 
 impl Known {
     /// `about`: nothing for a crate that isn't the project's own.
-    pub fn units(&self, made: &Made, about: Option<&About<'_>>) -> Vec<Arc<Unit>> {
+    pub fn units(&self, made: &Made, about: Option<&About<'_>>) -> Vec<(Arc<Unit>, Arc<Heads>)> {
         // The text of a piece doesn't say where the macros are used that have written something in it
         let (reads, is_set) = about.map_or((&[][..], &(|_: &str| true) as IsSet<'_>), |one| (one.reads, one.is_set));
         let macros: FxHashSet<&str> = reads.iter().flat_map(|one| &one.macros).map(|one| &*one.name).collect();
         let uses: Vec<Use<'_>> = reads.iter().flat_map(|read| read.uses_of_macros(&macros, is_set).into_iter().map(|one| (&read.file, one))).collect();
         let lines = reads.iter().filter(|one| !one.macros.is_empty()).map(|one| format!("{} {:?}", one.file, one.macros.iter().map(|one| (one.first, one.last)).collect::<Vec<_>>()));
         let includes = reads.iter().filter(|one| one.text.contains("include!")).map(|one| format!("inc {} {:?}", one.file, one.included_at("")));
-        let mut names: Vec<String> = about.iter().flat_map(|one| &one.names).map(|one| format!("{one:?}")).chain(lines).chain(includes).chain(uses.iter().map(|one| format!("{one:?}"))).collect();
+        let mut names: Vec<String> = about.iter().flat_map(|one| one.names.iter().chain(one.others)).map(|one| format!("{one:?}")).chain(lines).chain(includes).chain(uses.iter().map(|one| format!("{one:?}"))).collect();
         names.sort();
         let seed = super::plan::hash(names.concat().as_bytes());
         in_parallel(&made.units, |path| {
@@ -57,7 +82,7 @@ impl Known {
                 let mut all = self.0.lock().unwrap();
                 let one = all.iter_mut().find(|one| is_it(one.0, one.1))?.1;
                 one.is_used = true;
-                Some(one.unit.clone())
+                Some((one.unit.clone(), one.heads.clone()))
             };
             if made.is_old && about.is_none() && let Some(unit) = old(&|one, _| one == path) {
                 return unit;
@@ -68,8 +93,12 @@ impl Known {
                 return unit;
             }
             let none = FxHashMap::default();
-            let dialect = Rusts { base: about.map_or(Path::new(""), |one| one.base), names: about.map_or(&none, |one| &one.names), copy: about.and_then(|one| one.copy) };
-            let mut unit = crate::llvm::read(std::str::from_utf8(&text).unwrap_or(""), &dialect);
+            let dialect = Rusts { base: about.map_or(Path::new(""), |one| one.base), names: about.map_or(&none, |one| &one.names), copy: about.and_then(|one| one.copy), others: about.map_or(&none, |one| one.others) };
+            let text = std::str::from_utf8(&text).unwrap_or("");
+            let mut unit = crate::llvm::read(text, &dialect);
+            erased_kinds(&mut unit, text, &dialect);
+            says_caught(&mut unit);
+            let heads = Arc::new(if about.is_some() { heads(&unit, text, &dialect) } else { Heads::default() });
             // The table of the library knows its own variables. The others are C's, such as `environ`, and anybody can change those
             let symbols = &unit.symbols;
             unit.outer.retain(|one| !symbols[one.symbol as usize].name.starts_with("_R") && !symbols[one.symbol as usize].name.starts_with("_ZN"));
@@ -78,8 +107,8 @@ impl Known {
             }
             set_right(&mut unit);
             let unit = Arc::new(unit);
-            self.0.lock().unwrap().insert(path.clone(), Piece { mark, unit: unit.clone(), is_used: true });
-            unit
+            self.0.lock().unwrap().insert(path.clone(), Piece { mark, unit: unit.clone(), heads: heads.clone(), is_used: true });
+            (unit, heads)
         })
     }
 
@@ -87,6 +116,95 @@ impl Known {
     pub fn forget(&self) {
         self.0.lock().unwrap().retain(|_, one| std::mem::take(&mut one.is_used));
     }
+}
+
+/// What a crash has done before somebody catches it, see `library::add_caught`. Behind it stands the name of the function that catches it.
+pub const CAUGHT: &str = "holds::caught ";
+
+/// Each `catch_unwind` has a function of its own that runs after a crash.
+fn says_caught(unit: &mut Unit) {
+    for at in 0..unit.functions.len() {
+        let one = &unit.functions[at];
+        let name = unit.name(one.symbol).clone();
+        if one.is_ours || !name.contains("do_catch") || !library::is_std_file(&unit.files[one.place.file as usize]) || !library::path_of(&name).ends_with("::do_catch") {
+            continue;
+        }
+        let who = Who::Known(unit.symbol(&format!("{CAUGHT}{name}")));
+        let one = &mut unit.functions[at];
+        let place = one.place;
+        if let Some(first) = one.blocks.first_mut() {
+            first.steps.insert(0, Step { place, what: What::Call { to: None, kind: Kind::Nothing, who, args: vec![], if_crash: None } });
+        }
+    }
+}
+
+/// Types of the library that don't say what they keep. There, only the functions have kinds: `<RawTableInner>::drop_elements::<(u8, Box<dyn Any>)>`.
+const ERASED: [&str; 1] = ["RawTableInner"];
+
+/// If one of these kinds can have code in it, a call in there may come out of everything that the function gets, whatever its types say.
+fn erased_kinds(unit: &mut Unit, text: &str, dialect: &Rusts<'_>) {
+    let is_named = |text: &str| ERASED.iter().any(|one| memchr::memmem::find(text.as_bytes(), one.as_bytes()).is_some());
+    if !is_named(text) {
+        return;
+    }
+    let mut lines = vec![];
+    for line in text.lines().filter(|one| one.starts_with('!')) {
+        let Some((id, said)) = line[1..].split_once(" = ") else { continue };
+        let Ok(id) = id.parse::<usize>() else { continue };
+        lines.resize(lines.len().max(id + 1), "");
+        lines[id] = said;
+    }
+    let mut types = Types::new(Metadata { lines: std::rc::Rc::new(lines) }, dialect);
+    let mut found: FxHashSet<&str> = FxHashSet::default();
+    for id in 0..types.metadata.lines.len() as u32 {
+        let one = types.metadata.get(id);
+        if one.is("DISubprogram") && is_named(one.text("linkageName")) {
+            let kinds: Vec<_> = types.params(id).into_iter().map(|one| types.of(one.1)).collect();
+            found.extend(kinds.into_iter().any(|one| types.hides_code(one)).then(|| one.text("linkageName")));
+        }
+    }
+    for at in 0..unit.functions.len() {
+        if found.contains(&**unit.name(unit.functions[at].symbol)) {
+            unit.functions[at].inputs = Err("keeps something of a kind that its type doesn't say".into());
+        }
+    }
+}
+
+/// `!7 = distinct !DISubprogram(name: "wrap<shelf::Safe>", linkageName: "_R..", ..)`, `!9 = !DILocalVariable(name: "x", arg: 1, scope: !7, file: !1, line: 3, ..)`
+fn heads(unit: &Unit, text: &str, dialect: &Rusts<'_>) -> Heads {
+    let numbers: FxHashMap<&str, usize> = unit.functions.iter().enumerate().filter(|one| one.1.is_ours).map(|(at, one)| (&*unit.symbols[one.symbol as usize].name, at)).collect();
+    let all = |kind: &'static str| {
+        memchr::memmem::find_iter(text.as_bytes(), kind).map(move |at| {
+            let begin = text[..at].rfind('\n').map_or(0, |one| one + 1);
+            let line = text[begin..].lines().next().unwrap_or("");
+            (line.split(' ').next().unwrap_or(""), line)
+        }).collect::<Vec<_>>()
+    };
+    let part = |line: &'_ str, name: &str| Some(line.split_once(name)?.1.split(['"', ',', ')']).next()?.to_string());
+    let (mut found, mut by_id) = (Heads::default(), FxHashMap::default());
+    for (id, line) in all("!DISubprogram(name: \"") {
+        let Some(name) = line.split_once("(name: \"").and_then(|one| one.1.split('"').next()) else { continue };
+        let symbol = part(line, "linkageName: \"").unwrap_or(name.into());
+        if let Some(number) = numbers.get(&*symbol).filter(|_| line.contains("DISPFlagDefinition")) {
+            found.insert(*number, Head { has_kinds: name.ends_with('>'), inputs: vec![] });
+            by_id.insert(id.to_string(), *number);
+        }
+    }
+    let files: FxHashMap<&str, Option<Text>> = all("!DIFile(filename: \"").into_iter().map(|(id, line)| {
+        let folder = part(line, "directory: \"").unwrap_or_default();
+        (id, dialect.ours(&Path::new(&folder).join(part(line, "(filename: \"").unwrap_or_default()).to_string_lossy()))
+    }).collect();
+    for (_, line) in all("!DILocalVariable(name: \"") {
+        let one = || {
+            let (number, at) = (by_id.get(&part(line, " scope: ")?)?, part(line, " arg: ")?.parse::<usize>().ok()?.checked_sub(1)?);
+            let file = files.get(&*part(line, " file: ")?).cloned().flatten();
+            Some((*number, Named { at, name: bare(&part(line, "(name: \"")?).into(), file, line: part(line, " line: ")?.parse().ok()? }))
+        };
+        if let Some((number, named)) = one() {
+            found.entry(number).or_default().inputs.push(named);
+        }
+    }
+    found
 }
 
 /// Which compiled functions of the project stand where.
@@ -101,6 +219,15 @@ impl Places {
                 all.0.entry((unit.files[one.place.file as usize].clone(), one.place.line)).or_default().push((at, number));
             }
         }
+        all
+    }
+
+    /// Only what this crate has compiled of the others. Nobody asks about the body of an `async` function there.
+    pub fn of_others(units: &[Arc<Unit>], own: &[Arc<Read>]) -> Self {
+        let mut all = Places::new(units);
+        let own: FxHashSet<&Text> = own.iter().map(|one| &one.file).collect();
+        all.0.retain(|place, _| !own.contains(&place.0));
+        all.0.values_mut().for_each(|all| all.retain(|at| !is_later(units[at.0].name(units[at.0].functions[at.1].symbol))));
         all
     }
 
@@ -195,6 +322,16 @@ pub fn is_later(body: &str) -> bool {
     body.trim_start_matches(DEBUG).starts_with("_RNC")
 }
 
+/// Does it stand in a trait, for all types that have nothing of their own, or in a closure there? For the compiler, that's `Y` with the type, the trait and
+/// the name, and `X` or `M` if it stands in an `impl`.
+pub fn is_default(symbol: &str) -> bool {
+    let mut path = symbol.trim_start_matches(DEBUG).strip_prefix("_R").unwrap_or("");
+    while let Some(inner) = path.strip_prefix("NC").or(path.strip_prefix('I')) {
+        path = inner;
+    }
+    path.starts_with("NvY")
+}
+
 /// An `async` closure (`async |x| ..`) compiles to a closure that returns a coroutine struct without
 /// mentioning the coroutine's poll function by symbol. Link the parent closure to its coroutine body so
 /// `core::ask` sees the body when the outer closure escapes or is returned.
@@ -258,12 +395,19 @@ fn hash_of(bytes: &[u8], seed: u64) -> u64 {
 fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
     let own: FxHashMap<&Text, &Arc<Read>> = about.reads.iter().map(|one| (&one.file, one)).collect();
     // Also those of another crate of the project, but nobody needs to hear about each function that `bitflags!` writes
-    let is_near: Vec<bool> = unit.files.iter().map(|one| [about.base].iter().chain(&about.near).any(|folder| Path::new(&**one).starts_with(folder))).collect();
+    let is_near: Vec<bool> = unit.files.iter().map(|one| [about.base].iter().chain(&about.near).any(|folder| about.base.join(&**one).starts_with(folder))).collect();
     let is_own: Vec<bool> = unit.files.iter().map(|one| about.names.values().any(|own| own == one)).collect();
     for number in 0..unit.functions.len() {
-        let one = &unit.functions[number];
+        let here = unit.functions[number].place;
+        if let Some(read) = own.get(&unit.files[here.file as usize]) {
+            keep_alone(unit, number, read);
+        }
+        let one = &mut unit.functions[number];
         let name = &unit.symbols[one.symbol as usize].name;
         let here = one.place;
+        // In the file of another crate, only what's that one's own stays there. The rest comes from a macro
+        let is_of_crate = library::path_of(name).split("::").next().is_some_and(|one| one.trim_start_matches('<') == about.name);
+        one.is_ours &= is_own[here.file as usize] || !is_of_crate || is_default(name);
         let macro_at = |place: Place| own.get(&unit.files[place.file as usize])?.macros.iter().find(|one| (one.first..=one.last).contains(&place.line));
         let made_by = macro_at(here).map(|one| (one.name.clone(), one.first..=one.last));
         if one.is_ours && made_by.is_none() && !name.contains(about.letters) {
@@ -295,7 +439,6 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
         }
         let one = &unit.functions[number];
         // A macro has written it, maybe one of another crate. Then it belongs to where that's used, and so does everything from the macro's own text
-        let is_of_crate = path.split("::").next().is_some_and(|one| one.trim_start_matches('<') == about.name);
         if own.get(&unit.files[here.file as usize]).is_some_and(|read| read.is_derived(here.line, &library::shown(name))) {
             continue;
         }
@@ -324,6 +467,26 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &[Use<'_>]) {
         }
     }
     move_included(unit, &own, &is_own);
+}
+
+/// Nobody else has what comes in as `&mut`, also if there's a cell in it. Only behind another `&` that's not so, see `types.rs`.
+fn keep_alone(unit: &mut Unit, number: usize, read: &Read) {
+    let one = &unit.functions[number];
+    let path = library::path_of(&unit.symbols[one.symbol as usize].name);
+    let name = path.rsplit("::").next().unwrap_or("");
+    let Some(of) = read.functions.iter().find(|of| (of.first..=of.last).contains(&one.place.line) && super::read::bare(&of.short) == name) else { return };
+    let is_mut = |name: &str| of.inputs.iter().any(|one| one.name == name && read.is_mut(one));
+    let found = one.inputs.iter().flatten().enumerate().filter(|(_, input)| is_mut(&input.name));
+    let found: Vec<(usize, TypeId)> = found.filter_map(|(at, input)| match &unit.types[input.ty as usize] {
+        Type::Address { to, access: Access::Many | Access::Shared, .. } => Some((at, *to)),
+        _ => None,
+    }).collect();
+    for (at, to) in found {
+        let ty = unit.add_type(Type::Address { to, may_be_null: false, access: Access::Alone });
+        if let Ok(inputs) = &mut unit.functions[number].inputs {
+            inputs[at].ty = ty;
+        }
+    }
 }
 
 /// Steps in a piece that `include!` brought into a function get the line of that `include!`.
@@ -423,8 +586,7 @@ pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i
 fn set_right(unit: &mut Unit) {
     hide_what_waits(unit);
     let is_quiet = |name: &str| {
-        let path = if name.contains("var_os") || name.contains("4park") { library::path_of(name) } else { return false };
-        path == "std::env::var_os" || path.starts_with("std::thread::") && path.ends_with("::Thread::park")
+        name.contains("var_os") && library::path_of(name) == "std::env::var_os"
     };
     let quiet = unit.symbols.iter().any(|one| is_quiet(&one.name)).then(|| unit.symbol(library::QUIET));
     let (symbols, files) = (&unit.symbols, &unit.files);
@@ -438,9 +600,8 @@ fn set_right(unit: &mut Unit) {
         if !path.starts_with("std::process::") {
             forget_last_words(one, symbols);
         }
-        // `std::thread` asks for `RUST_MIN_STACK`, and a scope waits for its threads. Nobody means that when they say that a function needs the environment, or
-        // that it waits. `threads` says it all
-        if path.starts_with("std::thread::") && (path.contains("::spawn") || path.ends_with("::scope")) {
+        // `std::thread` asks for `RUST_MIN_STACK`. Nobody means that when they say that a function needs the environment
+        if path.starts_with("std::thread::") && path.contains("::spawn") {
             for step in one.blocks.iter_mut().flat_map(|one| &mut one.steps) {
                 if let (What::Call { who: Who::Known(name), .. }, Some(quiet)) = (&mut step.what, quiet) && is_quiet(&symbols[*name as usize].name) {
                     *name = quiet;

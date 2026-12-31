@@ -5,7 +5,7 @@ use super::words::Needs;
 use crate::lang::{Bodies, Look, Outside};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// A function of the program: its unit, and its place there.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -65,6 +65,16 @@ pub struct Program {
     /// What the names in the units mean that they've left behind.
     links: FxHashMap<(u32, SymId), Target>,
 }
+
+/// After these, a thread sees what others have written before, or a function runs that has been told to somebody before (`raise`). POSIX has the list, under
+/// "Memory Synchronization". After all others, whoever looks at what another thread writes has undefined behaviour.
+const WAITS: &str = "pthread_create pthread_join pthread_exit pthread_once pthread_barrier_wait pthread_spin_lock pthread_spin_trylock pthread_spin_unlock \
+    pthread_mutex_lock pthread_mutex_trylock pthread_mutex_timedlock pthread_mutex_clocklock pthread_mutex_unlock pthread_cond_wait pthread_cond_timedwait \
+    pthread_cond_clockwait pthread_cond_signal pthread_cond_broadcast pthread_rwlock_rdlock pthread_rwlock_tryrdlock pthread_rwlock_timedrdlock \
+    pthread_rwlock_wrlock pthread_rwlock_trywrlock pthread_rwlock_timedwrlock pthread_rwlock_unlock sem_wait sem_trywait sem_timedwait sem_clockwait sem_post \
+    thrd_create thrd_join thrd_exit call_once mtx_lock mtx_trylock mtx_timedlock mtx_unlock cnd_wait cnd_timedwait cnd_signal cnd_broadcast \
+    fork vfork wait waitpid waitid raise kill killpg tgkill pthread_kill sigqueue sigsuspend pause sigwait sigwaitinfo sigtimedwait sigprocmask pthread_sigmask \
+    sched_yield semop semtimedop futex syscall";
 
 /// What the names in the units mean. A machine also knows that of the units that it has fetched, and nobody else does.
 pub trait Names {
@@ -244,8 +254,14 @@ impl Program {
     }
 
     pub fn outside(&self, name: &str) -> Option<&Outside> {
-        static MORE: std::sync::LazyLock<Outside> = std::sync::LazyLock::new(|| Outside { calls_handed: true, ..Outside::default() });
+        static MORE: LazyLock<Outside> = LazyLock::new(|| Outside { calls_handed: true, ..Outside::default() });
         if name == MORE_INPUTS || name == HIDDEN_CODE { Some(&MORE) } else { self.outside.get(name) }
+    }
+
+    /// See `Outside::waits`.
+    pub fn waits(&self, name: &str) -> bool {
+        static ALL: LazyLock<FxHashSet<&str>> = LazyLock::new(|| WAITS.split_whitespace().collect());
+        ALL.contains(name) || self.outside(name).is_none_or(|one| one.waits)
     }
 }
 

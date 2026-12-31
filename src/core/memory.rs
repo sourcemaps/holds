@@ -4,7 +4,7 @@ use super::facts::{Facts, Found};
 use super::form::{Access, Case, Field, Global, Kind, Shown, Text, Type, TypeId, Unit, Val};
 use super::program::{Glob, Target, global};
 use super::run::{Code, Machine, Res, Stop, give_up, is_plain};
-use super::terms::{Likely, Op, Range, Term, Terms, mask};
+use super::terms::{Likely, Node, Op, Range, Term, Terms, mask};
 use super::work;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -147,6 +147,8 @@ pub struct Memory {
     pub named: u32,
     /// How often others may have changed what they hold. After that, whoever looks into it for the first time doesn't find what was there at the beginning.
     pub turns: u32,
+    /// What somebody has found beside an input: where, in which turn, and what.
+    beside: Rc<Vec<((Obj, Term, u32), Kind, Value)>>,
     /// Why nothing is proven on this path, although it goes on.
     pub doubt: Option<Text>,
 }
@@ -337,7 +339,7 @@ impl Machine<'_> {
     /// Something in memory of which nobody knows what it is, not even its type.
     fn any_bytes(&mut self, memory: &mut Memory, size: u64) -> Atom {
         let any = self.anything(memory, size as u8 * 8);
-        self.untyped.insert(any);
+        self.untyped.insert(any, None);
         Atom::Num(any)
     }
 
@@ -414,7 +416,8 @@ impl Machine<'_> {
                 }
                 let range = match (ranges.iter().map(|one| one.0).min(), ranges.iter().map(|one| one.1).max()) {
                     (Some(low), Some(high)) if *signed => Range::from_to_s(low, high, width),
-                    (Some(low), Some(high)) => Range::from_to(low as u128, high as u128, width),
+                    // With 128 bits, the last number of all doesn't fit in there: `i128::MAX` stands for it
+                    (Some(low), Some(high)) => Range::from_to(low as u128, if high == i128::MAX { mask(width) } else { high as u128 }, width),
                     _ if *bits < width => Range::from_to(0, mask(*bits), width),
                     _ => Range::all(width),
                 };
@@ -498,7 +501,7 @@ impl Machine<'_> {
                 if size / 8 > MOST_PIECES {
                     return give_up("has a value that's very big");
                 }
-                Ok(steps(0, *size).map(|(at, size)| Piece { at, size, val: Atom::Num(self.anything(memory, size as u8 * 8)) }).collect())
+                Ok(steps(0, *size).map(|(at, size)| Piece { at, size, val: self.any_bytes(memory, size) }).collect())
             }
         }
     }
@@ -542,6 +545,16 @@ impl Machine<'_> {
             {
                 *is_asked = true;
             }
+        }
+    }
+
+    /// Is that a number, or an address just as this function got it, with nothing gone behind it?
+    pub fn is_as_handed(&self, memory: &Memory, one: Atom, is_address: bool) -> bool {
+        match one {
+            Atom::Num(one) => self.terms.is_set(one) && !is_address,
+            Atom::Ptr(obj, _) => memory.peek(obj).is_some_and(|one| one.came.is_some() && !one.pieces.iter().any(|one| self.is_junk(one))),
+            Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) => true,
+            Atom::Junk => false,
         }
     }
 
@@ -850,8 +863,8 @@ impl Machine<'_> {
     pub fn global(&mut self, one: Glob) -> Atom {
         let zero = self.terms.number(0, 64);
         let naming = self.naming;
-        if self.staying.contains(&one) && !self.checks.away.contains(&Target::Glob(one)) {
-            self.checks.away.push(Target::Glob(one)); // whoever takes a function out of it, nobody sees that
+        if self.staying.contains(&one) {
+            self.hands_out(one);
         }
         if let Some(&obj) = self.by_global.get(&(one, naming)) {
             return Atom::Ptr(obj, zero);
@@ -885,9 +898,17 @@ impl Machine<'_> {
         if *is_constant {
             self.globals[(obj - GLOBAL) as usize].pieces = self.pieces_of(one);
         } else {
-            self.checks.away.push(Target::Glob(one)); // whoever takes a function out of it, nobody sees that
+            self.hands_out(one);
         }
         Atom::Ptr(obj, zero)
+    }
+
+    /// Whoever takes a function out of it, nobody sees that. But none has room in a small number.
+    fn hands_out(&mut self, one: Glob) {
+        let is_small = self.program.numbers_stay_numbers && !global(&self.unit(one.0), one).may_get_code && (1..8).contains(&global(&self.unit(one.0), one).size);
+        if !is_small && !self.checks.away.contains(&Target::Glob(one)) {
+            self.checks.away.push(Target::Glob(one));
+        }
     }
 
     /// The same address, no matter who has named it.
@@ -1129,10 +1150,31 @@ impl Machine<'_> {
         let Some((obj, at)) = self.place(memory, from, bytes, null_crashes)? else {
             if null_crashes {
                 memory.doubt = doubt; // where a bad address ends in a crash, there's something good behind all others. Only nobody knows what
+            } else if let (Atom::Ptr(obj, at), None) = (from, &self.example) {
+                // `Answer::points` says that there's something good beside an input as well, and it stays the same until somebody writes. An example would have
+                // to know what it is
+                memory.doubt = doubt;
+                let place = (obj, at, memory.turns);
+                if let Some(known) = memory.beside.iter().find(|one| one.0 == place && one.1 == *kind) {
+                    return Ok(known.2.clone());
+                }
+                let value = self.any_value(memory, kind);
+                if memory.beside.len() < 64 {
+                    Rc::make_mut(&mut memory.beside).push((place, kind.clone(), value.clone()));
+                }
+                return Ok(value);
             }
             return Ok(self.any_value(memory, kind));
         };
         let atom = self.load_atom(memory, obj, at, size)?;
+        if let Atom::Num(byte) = atom
+            && let Some(taken) = self.untyped.get_mut(&byte)
+            && *taken.get_or_insert_with(|| kind.clone()) != *kind
+            && (*kind == Kind::Num(1) || *taken == Some(Kind::Num(1)))
+        {
+            // Then the look as a `bool` says nothing about it
+            memory.doubt("takes the same byte for a `bool` and for a number");
+        }
         if let (Kind::Num(1), Atom::Num(byte)) = (kind, atom)
             && self.terms.width(byte) == 8
             && self.terms.is_set(byte)
@@ -1140,7 +1182,8 @@ impl Machine<'_> {
             const WHY: &str = "takes something for a `bool` that's neither 0 nor 1";
             let one = self.terms.number(1, 8);
             let is_bool = self.terms.at_most(byte, one, false);
-            if self.untyped.contains(&byte) && memory.facts.range(&mut self.terms, byte) == Range::all(8) {
+            let whole = match self.terms.node(byte) { Node { op: Op::Cut(_), args, .. } => args[0], _ => byte };
+            if self.untyped.contains_key(&whole) && memory.facts.range(&mut self.terms, byte) == Range::all(8) {
                 // This look is all that says of which type it is, and nobody has found out anything else about it
                 self.know(memory, is_bool).or(Err(Stop::Undefined(WHY.into())))?;
             } else {

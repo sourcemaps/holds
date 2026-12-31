@@ -7,9 +7,9 @@ use super::build::{self, Copy, How, Made, Said};
 use super::copy::{self, Texts, What};
 use super::plan::{Call, Kept, Plan};
 use super::read::{self, Function, IsSet, Line, Part, Read, bare};
-use super::units::{self, About, Known, Places};
+use super::units::{self, About, Head, Heads, Known, Named, Places};
 use crate::core::check::in_parallel;
-use crate::core::form::{Shown, Text, Type, Unit};
+use crate::core::form::{self, Shown, Text, Type, Unit};
 use crate::core::lines::{Pattern, ranges};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,14 @@ pub struct Asked {
     pub function: usize,
     pub line: Line,
     pub by: By,
+}
+
+/// Where the compiler has put what a line is about.
+pub enum Where {
+    Here(usize),
+    /// The build leaves it out.
+    Gone,
+    Unsure,
 }
 
 impl Asked {
@@ -64,6 +72,8 @@ pub struct Crate<'a> {
     forced: FxHashSet<(usize, usize, u32, String)>,
     /// Constants for which a function of their own doesn't compile: the file, and the place in there.
     no_values: FxHashSet<(usize, usize)>,
+    /// What can't have a mark of ours in front: the file, and the byte in there. A macro may take nothing but what it knows.
+    no_marks: FxHashSet<(usize, usize)>,
     /// Nothing can be put into these, because something names their whole path.
     fixed: FxHashSet<PathBuf>,
     /// Our texts don't compile, and nobody knows why.
@@ -73,6 +83,8 @@ pub struct Crate<'a> {
     copy: Option<Copy>,
     pub made: Result<Made, Vec<Said>>,
     pub units: Vec<Arc<Unit>>,
+    /// One for each of `units`.
+    pub heads: Vec<Arc<Heads>>,
     pub places: Places,
     pub troubles: Vec<Trouble>,
 }
@@ -89,6 +101,8 @@ pub struct Rounds<'a> {
     pub renamed: FxHashMap<String, Vec<String>>,
     /// Those of them that may be called without their name.
     hidden: Hidden,
+    /// Every file of the project, and what it's called, also where it's a copy.
+    names: FxHashMap<PathBuf, Text>,
     /// Those that can't get a mark. The compiler says nothing about them.
     pub unmarked: FxHashSet<String>,
     /// What our functions begin with.
@@ -99,11 +113,14 @@ pub struct Rounds<'a> {
     pub elsewhere: Vec<Loose>,
 }
 
+/// The pieces of a debug build, the heads of their functions, and whether somebody else has this piece already.
+pub type Debug = (Vec<Arc<Unit>>, Vec<Arc<Heads>>, Vec<bool>);
+
 /// All crates of the project, the pieces of all others, and those of a debug build.
 pub struct Compiled<'a> {
     pub crates: Vec<Crate<'a>>,
     pub others: Vec<Arc<Unit>>,
-    pub debug: Vec<Arc<Unit>>,
+    pub debug: Debug,
     /// Files that belong to one of the crates and aren't built, and why.
     pub left_out: Vec<(Arc<Read>, Text)>,
 }
@@ -123,6 +140,59 @@ const ABOUT_PATTERNS: [&str; 14] = ["E0023", "E0026", "E0027", "E0029", "E0030",
 impl<'a> Crate<'a> {
     fn function(&self, asked: &Asked) -> &Function {
         &self.reads[asked.file].functions[asked.function]
+    }
+
+    /// Which input of the compiled ones is it about? `bodies`: all that the compiler has made from this function.
+    pub fn input_of(&self, asked: &Asked, bodies: &[(&form::Function, Option<&Head>)]) -> Where {
+        let (read, of) = (&self.reads[asked.file], self.function(asked));
+        let On::Input(mut at) = asked.line.on else { return Where::Unsure };
+        if read.has_all_inputs(of) || of.inputs.len() <= at {
+            return Where::Here(at);
+        }
+        let is_kept: Vec<Option<bool>> = of.inputs.iter().map(|one| read.is_kept(one, &*self.is_set)).collect();
+        if asked.line.line < read.line_of(&of.inputs[0]) && is_kept[at] == Some(false) {
+            // Above the function, it's about the one with that name that's there
+            at = (0..is_kept.len()).find(|other| is_kept[*other] != Some(false) && of.inputs[*other].name == of.inputs[at].name).unwrap_or(at);
+        }
+        let counts = |bodies: usize| is_kept.iter().filter(|one| **one == Some(true)).count() == bodies && !is_kept.contains(&None);
+        let rank = is_kept[..at].iter().filter(|one| **one == Some(true)).count();
+        let all_fit = bodies.iter().all(|one| one.0.inputs.as_ref().is_ok_and(|all| counts(all.len())));
+        if !of.is_input && !is_kept.contains(&None) {
+            let fits = |all: &[form::Input]| of.inputs[at].name.is_empty() || all.get(rank).is_some_and(|one| bare(&one.name) == of.inputs[at].name);
+            return match is_kept[at] {
+                Some(false) if all_fit => Where::Gone,
+                Some(true) if all_fit && bodies.iter().all(|one| one.0.inputs.as_ref().is_ok_and(|all| fits(all))) => Where::Here(rank),
+                _ => Where::Unsure,
+            };
+        }
+        // If all of them have the same names in the same places, it's still the same head
+        let is_same = |one: &(&form::Function, Option<&Head>)| {
+            let name = |at: usize| one.1?.inputs.iter().find(|one| one.at == at).map(|one| &*one.name);
+            one.0.inputs.as_ref().is_ok_and(|all| all.len() == of.inputs.len()) && of.inputs.iter().enumerate().all(|(at, input)| name(at).unwrap_or("") == input.name)
+        };
+        if !bodies.is_empty() && !of.inputs[at].name.is_empty() && bodies.iter().all(is_same) {
+            return Where::Here(at);
+        }
+        // A macro can write them in any order, and others between them, and some may be gone. But the name stays the same
+        let (name, line) = (&of.inputs[at].name, read.line_of(&of.inputs[at]));
+        let macros: FxHashSet<&str> = self.reads.iter().flat_map(|one| &one.macros).map(|one| &*one.name).collect();
+        let is_plain = read.is_plain_line(of, line, &macros);
+        let is_from_here = |one: &Named| {
+            let in_macro = || self.reads.iter().any(|read| one.file.as_ref() == Some(&read.file) && read.macros.iter().any(|item| (item.first..=item.last).contains(&one.line)));
+            if one.file.as_ref() == Some(&read.file) && one.line == line { is_plain } else { in_macro() && !read::may_write(name, read, of, &self.reads) }
+        };
+        let spots: FxHashSet<Option<usize>> = bodies.iter().map(|one| {
+            let all: Vec<_> = one.1?.inputs.iter().filter(|one| *one.name == **name).collect();
+            if let [one] = all[..] && is_from_here(one) { Some(one.at) } else { None }
+        }).collect();
+        let is_alone = of.inputs.iter().filter(|one| one.name == *name).count() == 1;
+        match spots.into_iter().collect::<Vec<_>>()[..] {
+            _ if name.is_empty() || !is_alone => Where::Unsure,
+            [] => Where::Here(at),
+            [Some(found)] if !matches!(asked.by, By::Check(_)) || found == rank && all_fit => Where::Here(found),
+            [None] if is_kept[at] == Some(false) => Where::Gone,
+            _ => Where::Unsure,
+        }
     }
 
     pub fn is_built(&self) -> bool {
@@ -154,9 +224,14 @@ impl<'a> Crate<'a> {
 
     /// Which file does the compiler mean by this name?
     pub fn file_of(&self, name: &str) -> Option<usize> {
-        let path = build::direct(&self.copy.as_ref().map_or(self.call.folder.clone(), |one| one.inside(&self.call.folder)).join(name));
-        let path = self.copy.as_ref().map_or(path.clone(), |one| one.real(&path));
+        let path = self.real(name);
         self.files.iter().position(|one| *one == path)
+    }
+
+    /// The file on the disk that has this name for the compiler.
+    pub fn real(&self, name: &str) -> PathBuf {
+        let path = build::direct(&self.copy.as_ref().map_or(self.call.folder.clone(), |one| one.inside(&self.call.folder)).join(name));
+        self.copy.as_ref().map_or(path.clone(), |one| one.real(&path))
     }
 
     /// The place in the real file that the compiler talks about: the file and the token.
@@ -216,7 +291,22 @@ impl<'a> Crate<'a> {
 
 impl<'a> Rounds<'a> {
     pub fn new(plan: &'a Plan, kept: &'a Kept<'a>, changed: &'a [PathBuf], known: &'a Known, reads: &'a mut FxHashMap<PathBuf, Arc<Read>>) -> Self {
-        Rounds { plan, kept, changed, known, reads, limited: FxHashSet::default(), renamed: FxHashMap::default(), hidden: Hidden::default(), unmarked: FxHashSet::default(), letters: String::new(), on_functions: FxHashSet::default(), elsewhere: vec![] }
+        Rounds { plan, kept, changed, known, reads, limited: FxHashSet::default(), renamed: FxHashMap::default(), hidden: Hidden::default(), names: FxHashMap::default(), unmarked: FxHashSet::default(), letters: String::new(), on_functions: FxHashSet::default(), elsewhere: vec![] }
+    }
+
+    /// The names of all functions with lines, and of whatever names one of these.
+    pub fn names_with_lines(&self, crates: &[Crate<'_>]) -> FxHashSet<String> {
+        let mut found: FxHashSet<String> = self.limited.iter().chain(self.renamed.keys()).cloned().collect();
+        let reads = || crates.iter().flat_map(|one| &one.reads);
+        found.extend(reads().flat_map(|one| &one.aliases).filter(|one| one.pattern.is_some()).map(|one| one.name.clone()));
+        loop {
+            let of = |read: &'_ Arc<Read>| read.macros.iter().chain(&read.values).filter(|one| !found.contains(&one.name) && read.has_one_of(one.part, &found)).map(|one| one.name.clone()).collect::<Vec<_>>();
+            let new: Vec<String> = reads().flat_map(of).collect();
+            if new.is_empty() {
+                return found;
+            }
+            found.extend(new);
+        }
     }
 
     pub fn name(&self, path: &Path) -> Text {
@@ -242,7 +332,7 @@ impl<'a> Rounds<'a> {
             let is_set = move |what: &str| if what == "test" { is_test } else { all_set.get_or_init(|| How { plan, call, kept, is_debug: false, copy: None, with_mir: false, changed }.set()).contains(what) };
             let mut one = Crate {
                 call, is_set: Box::new(is_set), files: vec![], reads: vec![], words: vec![], unused: vec![], uses: None, asked: vec![], refused: FxHashMap::default(), forced: FxHashSet::default(),
-                no_values: FxHashSet::default(), fixed: FxHashSet::default(), is_plain: false, texts: Texts::default(), copy: None, made: Err(vec![]), units: vec![], places: Places::default(), troubles: vec![],
+                no_values: FxHashSet::default(), no_marks: FxHashSet::default(), fixed: FxHashSet::default(), is_plain: false, texts: Texts::default(), copy: None, made: Err(vec![]), units: vec![], heads: vec![], places: Places::default(), troubles: vec![],
             };
             let known = build::files_of(self.kept, call);
             let files = if known.is_empty() { self.modules(&call.source, &*one.is_set) } else { known };
@@ -379,7 +469,7 @@ impl<'a> Rounds<'a> {
             let texts = if one.is_plain { Texts::default() } else { self.texts(one, has_alias_lines) };
             is_new |= texts != one.texts;
             one.texts = texts;
-            let unmarked = one.asked.iter().filter(|asked| one.is_plain || one.fixed.contains(&one.files[asked.file]));
+            let unmarked = one.asked.iter().filter(|asked| one.is_plain || one.fixed.contains(&one.files[asked.file]) || one.no_marks.contains(&(asked.file, one.function(asked).begin)));
             self.unmarked.extend(unmarked.map(|asked| bare(&one.function(asked).short).to_string()));
         }
         is_new
@@ -391,16 +481,16 @@ impl<'a> Rounds<'a> {
         for (at, asked) in one.asked.iter().enumerate() {
             if let (By::Check(number), Ok(pattern)) = (&asked.by, &asked.line.pattern) {
                 let (read, of) = (&one.reads[asked.file], one.function(asked));
-                more.push((asked.file, of.behind, What::Line(at), copy::check(read, of, &asked.line, pattern, &format!("{}{number}", self.letters))));
+                more.push((asked.file, of.behind, What::Line(at), copy::check(read, of, &*one.is_set, &asked.line, pattern, &format!("{}{number}", self.letters))));
             }
         }
         let has_lines = |file: usize, function: usize| one.asked.iter().any(|one| (one.file, one.function) == (file, function) && matches!(one.line.on, On::Input(_)));
         for (file, read) in one.reads.iter().enumerate().filter(|each| !one.fixed.contains(&one.files[each.0])) {
             let is_named = |(at, of): &(usize, &Function)| self.hidden.in_traits.contains(&of.name) || of.own.is_none_or(|one| one.of.is_none()) && has_lines(file, *at);
-            let marked = read.functions.iter().enumerate().filter(|each| !read.is_so(each.1.is_marked, &*one.is_set)).filter(is_named);
-            more.extend(marked.map(|(_, of)| (file, of.begin, What::Mark, copy::mark("holds"))));
-            let aliases = read.aliases.iter().enumerate().filter(|each| has_alias_lines && !read.is_so(each.1.is_marked, &*one.is_set));
-            more.extend(aliases.map(|(at, alias)| (file, alias.begin, What::Mark, copy::mark(&format!("holds {at} {}", read.file)))));
+            let marked = read.functions.iter().enumerate().filter(|each| !read.is_so(each.1.is_marked, &*one.is_set)).filter(|each| !one.no_marks.contains(&(file, each.1.begin))).filter(is_named);
+            more.extend(marked.map(|(_, of)| (file, of.begin, What::Mark(of.begin), copy::mark("holds"))));
+            let aliases = read.aliases.iter().enumerate().filter(|each| has_alias_lines && !read.is_so(each.1.is_marked, &*one.is_set) && !one.no_marks.contains(&(file, each.1.begin)));
+            more.extend(aliases.map(|(at, alias)| (file, alias.begin, What::Mark(alias.begin), copy::mark(&format!("holds {at} {}", read.file)))));
             for (at, value) in read.values.iter().enumerate().filter(|each| !one.no_values.contains(&(file, each.0)) && (read.has_one_of(each.1.value, &self.limited) || read.names_in(each.1.value).any(|one| self.renamed.contains_key(one)))) {
                 let [begin, end] = copy::function_of(read, value, &format!("{}v{file}_{at}", self.letters));
                 more.extend([begin, end].map(|(byte, text)| (file, byte, What::Value(at), text)));
@@ -413,6 +503,12 @@ impl<'a> Rounds<'a> {
     fn compile(&mut self, all: &mut [Crate<'a>]) -> Vec<Arc<Unit>> {
         for one in all.iter_mut() {
             one.copy = if one.texts.is_empty() { None } else { one.texts.write(&self.kept.join("copy").join(&one.call.stem), &one.call.folder, &one.files).ok() };
+        }
+        self.names.clear();
+        for (one, file) in all.iter().filter(|_| all.len() > 1).flat_map(|one| one.files.iter().map(move |file| (one, file))) {
+            let name = self.name(file);
+            self.names.extend(one.copy.as_ref().map(|copy| (copy.inside(file), name.clone())));
+            self.names.insert(file.clone(), name);
         }
         let own: &[Crate<'a>] = all;
         let mut made = in_order(self.plan, |one| one.is_ours || !one.is_linked, &FxHashMap::default(), |call, used| {
@@ -434,7 +530,7 @@ impl<'a> Rounds<'a> {
                 one.made = built.made;
             }
         }
-        self.plan.calls.iter().filter_map(|one| made.remove(&*one.stem)).filter_map(|one| one.made.ok()).flat_map(|one| self.known.units(&one, None)).collect()
+        self.plan.calls.iter().filter(|one| !self.plan.known.contains(&one.stem)).filter_map(|one| made.remove(&*one.stem)).filter_map(|one| one.made.ok()).flat_map(|one| self.known.units(&one, None)).map(|one| one.0).collect()
     }
 
     /// The crates that a debug build may make something else of: those that say so, and those that use them.
@@ -455,29 +551,33 @@ impl<'a> Rounds<'a> {
     }
 
     /// The pieces of a debug build, only for what functions need.
-    fn debug_units(&self, all: &[Crate<'a>], made: &FxHashMap<&str, Built>) -> Vec<Arc<Unit>> {
-        let units = |call: &Call| {
+    fn debug_units(&self, all: &[Crate<'a>], made: &FxHashMap<&str, Built>) -> Debug {
+        let mut is_known = vec![];
+        let mut units = |call: &Call| {
             let made = made.get(&*call.stem)?.made.as_ref().ok()?;
             let own = all.iter().find(|one| std::ptr::eq(one.call, call));
             // Whoever only sees these would think that nobody has to ask about any value
             if own.is_some_and(|one| !one.is_built()) {
                 return None;
             }
-            Some(self.known.units(made, own.map(|one| self.about(one, made, None)).as_ref()))
+            let found = self.known.units(made, own.map(|one| self.about(one, made, None)).as_ref());
+            is_known.resize(is_known.len() + found.len(), self.plan.known.contains(&call.stem));
+            Some(found)
         };
-        units::renamed(self.plan.calls.iter().filter_map(units).flatten().collect())
+        let (units, heads) = self.plan.calls.iter().filter_map(&mut units).flatten().unzip();
+        (units::renamed(units), heads, is_known)
     }
 
     fn about<'l>(&'l self, one: &'l Crate<'a>, made: &Made, copy: Option<&'l Copy>) -> About<'l> {
         let near = self.plan.calls.iter().filter(|one| one.is_ours).map(|one| &*one.package).collect();
-        About { name: &one.call.name, base: &self.plan.base, near, copy, names: made.sources.iter().map(|one| (one.clone(), self.name(one))).collect(), reads: &one.reads, is_set: &*one.is_set, letters: &self.letters }
+        About { name: &one.call.name, base: &self.plan.base, near, copy, others: &self.names, names: made.sources.iter().map(|one| (one.clone(), self.name(one))).collect(), reads: &one.reads, is_set: &*one.is_set, letters: &self.letters }
     }
 
     /// What the compiler has said about this crate, and what's in its pieces.
     fn learn(&mut self, one: &mut Crate<'a>) {
         one.words.clear();
         one.unused.clear();
-        (one.units, one.places) = (vec![], Places::default());
+        (one.units, one.heads, one.places) = (vec![], vec![], Places::default());
         let made = match one.made.clone() {
             Ok(made) => made,
             Err(all) => return self.errors(one, &all),
@@ -488,7 +588,7 @@ impl<'a> Rounds<'a> {
             one.made = Err(vec![]);
             return;
         }
-        let mut units = self.known.units(&made, Some(&self.about(one, &made, one.copy.as_ref())));
+        let (mut units, heads): (Vec<_>, Vec<_>) = self.known.units(&made, Some(&self.about(one, &made, one.copy.as_ref()))).into_iter().unzip();
         // `include!` takes files with any name
         let has_code: FxHashSet<&Text> = units.iter().flat_map(|unit| unit.functions.iter().filter(|one| one.is_ours).map(|one| &unit.files[one.place.file as usize])).collect();
         let is_code = |path: &&PathBuf| path.extension().is_some_and(|one| one == "rs") || has_code.contains(&self.name(path));
@@ -498,7 +598,7 @@ impl<'a> Rounds<'a> {
         }
         units::right_lines(&mut units, &self.letters);
         units::link_async_closures(&mut units);
-        (one.places, one.units) = (Places::new(&units), units);
+        (one.places, one.units, one.heads) = (Places::new(&units), units, heads);
         // The compiler says each word as often as it's there: twice for `twice!(days(3))`, and once more for each module that the file is
         let times = self.times(&one.call.source, &*one.is_set);
         let times = |file: &PathBuf| times.get(file).map_or(1, |one| (*one).max(1));
@@ -558,17 +658,20 @@ impl<'a> Rounds<'a> {
             one.words.extend(at.into_iter().flat_map(|(file, line)| std::iter::repeat_n((file, name.clone(), line), count)));
         }
         // Without marks it can't say who uses a type
-        uses.extend(one.uses_by_name(|file| one.copy.is_none() || one.fixed.contains(file)));
+        uses.extend(one.uses_by_name(|file| one.copy.is_none() || !one.no_marks.is_empty() || one.fixed.contains(file)));
         uses.sort();
         uses.dedup();
         one.uses = Some(uses);
         for asked in one.asked.iter().filter(|one| matches!(one.by, By::Ranges(_))) {
             let bodies = one.places.of(&one.units, &one.reads[asked.file].file, one.function(asked));
-            let mut bodies = bodies.iter().map(|at| (&one.units[at.0], &one.units[at.0].functions[at.1]));
-            let Some((unit, body)) = bodies.find(|one| !units::is_later(one.0.name(one.1.symbol))) else { continue };
+            let mut bodies = bodies.iter().map(|at| (&one.units[at.0], &one.units[at.0].functions[at.1], one.heads[at.0].get(&at.1)));
+            let Some((unit, body, head)) = bodies.find(|one| !units::is_later(one.0.name(one.1.symbol))) else { continue };
             let ty = match asked.line.on {
                 On::Answer => body.answer,
-                On::Input(at) => body.inputs.as_ref().ok().and_then(|all| all.get(at)).map(|one| one.ty),
+                On::Input(_) => match one.input_of(asked, &[(body, head)]) {
+                    Where::Here(at) => body.inputs.as_ref().ok().and_then(|all| all.get(at)).map(|one| one.ty),
+                    _ => None,
+                },
             };
             if ty.is_some_and(|ty| !is_number_for(&unit.types[ty as usize], &asked.line)) {
                 one.forced.insert(asked.key());
@@ -581,7 +684,7 @@ impl<'a> Rounds<'a> {
     /// What we know is about places in other files.
     fn starts_again(&self, one: &mut Crate<'a>) {
         (one.asked, one.uses, one.made) = (vec![], None, Err(vec![]));
-        (one.refused, one.forced, one.no_values) = Default::default();
+        (one.refused, one.forced, one.no_values, one.no_marks) = Default::default();
     }
 
     fn errors(&mut self, one: &mut Crate<'a>, all: &[Said]) {
@@ -595,7 +698,7 @@ impl<'a> Rounds<'a> {
         for said in all {
             match one.blamed(said) {
                 Some((file, What::Value(at))) => drop(one.no_values.insert((file, *at))),
-                Some((_, What::Mark)) => one.is_plain = true,
+                Some((file, What::Mark(at))) => drop(one.no_marks.insert((file, *at))),
                 Some((_, What::Line(_))) => self.refuse(one, said),
                 None => {}
             }

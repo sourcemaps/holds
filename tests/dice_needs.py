@@ -38,9 +38,9 @@ for i in range(count):
     kinds, parts, mine = pick.sample(list(WAYS), pick.choice([1, 1, 2])), [], set()
     for kind in kinds:
         places += 1; outside, inside = WAYS[kind]
-        if kind in ("thread", "scope"): mine.add("threads")  # the way itself needs that
+        if kind in ("thread", "scope"): mine |= {"threads", "waits"}  # the way itself needs that
         if i and pick.random() < .7: j = pick.randrange(max(0, i - 15), i); mine |= needs[j]; called = f"f{j}(3)"
-        else: word = pick.choice(list(USES)); mine |= {word} - {None}; called = pick.choice(USES[word])
+        else: word = pick.choice(list(USES)); mine |= {word} - {None} | ({"waits"} if word == "programs" else set()); called = pick.choice(USES[word])
         out.append(f"fn c{places}() -> bool {{ {called} }} {named(outside, places)}"); parts.append(f"({named(inside, places)})")
     out.append(f"pub fn f{i}(x: u8) -> bool {{ {' ^ '.join(parts)} }}"); needs.append(mine); way_of.append(kinds)
 text = "#![allow(unused, dropping_references)]\n" + "\n".join(out) + "\n"

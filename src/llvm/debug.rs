@@ -331,7 +331,9 @@ impl<'a, 'd> Types<'a, 'd> {
                 if one.raw("flags").is_some_and(|flags| flags.contains("BitField")) {
                     // Several can share a byte. The field itself is nothing here, but it says how all of it is laid out
                     let (from, to) = (one.number("offset") / 8, (one.number("offset") + one.number("size")).div_ceil(8));
-                    let byte = self.unknown(1, "has fields that are smaller than a byte");
+                    // Only one that's as wide as an address can have a function in it, as a number
+                    let has_code = one.number("size") > 32;
+                    let byte = self.add(Type::Unknown { size: 1, why: "has fields that are smaller than a byte".into(), has_code });
                     fields.extend((from.max(shared)..to).map(|at| Field { name: "".into(), at, ty: byte }));
                     shared = shared.max(to);
                     let ty = self.add(Type::Array { item: ty, count: 0 });

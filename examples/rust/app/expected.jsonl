@@ -4,10 +4,10 @@
 {"file": "src/commands.rs", "function": "render_plain", "needs": [], "open": false, "promise": "kept"}
 {"file": "src/commands.rs", "function": "render_json", "needs": [], "open": false, "promise": "kept"}
 {"file": "src/commands.rs", "function": "render_stats", "needs": [], "open": false, "promise": "kept"}
-{"file": "src/commands.rs", "function": "run_external", "needs": ["programs"], "open": false, "promise": "kept"}
+{"file": "src/commands.rs", "function": "run_external", "needs": ["programs", "waits"], "open": false, "promise": "kept"}
 {"file": "src/commands.rs", "function": "check_config_file", "needs": ["files"], "open": false, "promise": "kept"}
 {"file": "src/commands.rs", "function": "print_summary", "needs": ["prints"], "open": false, "promise": "kept"}
-{"file": "src/commands.rs", "function": "run_external_broken", "needs": ["programs"], "open": false, "promise": "broken"}
+{"file": "src/commands.rs", "function": "run_external_broken", "needs": ["programs", "waits"], "open": false, "promise": "broken"}
 {"file": "src/config.rs", "function": "ConfigError::fmt", "needs": [], "open": true}
 {"file": "src/config.rs", "function": "parse_kv", "needs": [], "open": false, "promise": "kept"}
 {"file": "src/config.rs", "function": "from_map", "needs": [], "open": false, "promise": "kept", "types": "ok"}

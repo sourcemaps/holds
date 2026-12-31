@@ -6,7 +6,7 @@
 
 use super::build::Copy;
 use super::plan::hash;
-use super::read::{Code, Function, Item, Line, Part, Read, bare};
+use super::read::{Code, Function, IsSet, Item, Line, Part, Read, bare};
 use super::super::On;
 use crate::core::lines::{Bound, Pattern};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -19,7 +19,8 @@ pub enum What {
     Line(usize),
     /// The constant at this place in the file.
     Value(usize),
-    Mark,
+    /// In front of what stands at this byte of the file.
+    Mark(usize),
 }
 
 /// Something that was put into a file.
@@ -175,7 +176,7 @@ fn plain_type(code: Code<'_>, part: Part, one: &Function) -> String {
 }
 
 /// A function that says whether the line fits, as another one beside it. `name`: what it's called.
-pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: &str) -> String {
+pub fn check(read: &Read, one: &Function, is_set: IsSet<'_>, line: &Line, pattern: &Pattern, name: &str) -> String {
     let code = read.code();
     let short = &one.short;
     let own_name = |(at, input): (usize, &super::read::Input)| match &*input.name {
@@ -187,7 +188,9 @@ pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: 
     let ty = |input: &super::read::Input| input.receiver.as_ref().map_or_else(|| plain_type(code, input.ty, one), |receiver| {
         receiver.replace("Self", &format!("({})", one.own.map_or(String::new(), |own| code.plain(own.ty))))
     });
-    let inputs: Vec<String> = std::iter::zip(&names, &one.inputs).map(|(name, input)| format!("{name}: {}", ty(input))).collect();
+    let is_kept: Vec<bool> = one.inputs.iter().map(|one| read.is_kept(one, is_set) != Some(false)).collect();
+    let inputs: Vec<String> = std::iter::zip(&names, &one.inputs).enumerate().filter(|one| is_kept[one.0]).map(|(_, (name, input))| format!("{name}: {}", ty(input))).collect();
+    let all = names.iter().enumerate().filter(|one| is_kept[one.0]).map(|one| one.1.as_str()).collect::<Vec<_>>().join(", ");
     let lifetimes: Vec<String> = [one.own.map_or((0, 0), |one| one.lifetimes), one.lifetimes].into_iter().filter(|one| one.0 < one.1).map(|one| code.plain(one).trim().trim_end_matches(',').to_string()).filter(|one| !one.is_empty()).collect();
     let bounds: Vec<String> = [one.own.map_or((0, 0), |one| one.bounds), one.bounds].into_iter().filter(|one| one.0 < one.1).map(|part| plain_type(code, part, one).trim().trim_end_matches(',').to_string()).filter(|one| !one.is_empty()).collect();
     let where_clause = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
@@ -198,7 +201,7 @@ pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: 
                 None if one.is_nested => short.clone(),
                 None => format!("self::{short}"),
             };
-            let call = format!("{callee}({})", names.join(", "));
+            let call = format!("{callee}({all})");
             let call = if one.is_unsafe { format!("unsafe {{ {call} }}") } else { call };
             (if one.is_async { awaited(&call, name) } else { call }, format!("{name}_core::mem::forget({name}_value);"))
         }
@@ -207,7 +210,7 @@ pub fn check(read: &Read, one: &Function, line: &Line, pattern: &Pattern, name: 
             let rest = line.value.trim_start_matches('*');
             let stars = &line.value[..line.value.len() - rest.len()];
             let fields = rest.split_once('.').map_or(String::new(), |one| format!(".{}", one.1));
-            (format!("&({stars}{own}{fields})"), format!("{name}_core::mem::forget(({},));", names.join(", ")))
+            (format!("&({stars}{own}{fields})"), format!("{name}_core::mem::forget(({all},));"))
         }
     };
     let own = one.own.map(|own| code.plain(own.ty));
@@ -226,9 +229,13 @@ fn awaited(call: &str, name: &str) -> String {
     format!("{{ let mut {name}_task = {name}_core::pin::pin!({call}); loop {{ if let {name}_core::task::Poll::Ready({name}_value) = {next} {{ break {name}_value }} }} }}")
 }
 
+/// These can only be the name of something with `r#` in front.
+pub const WORDS: [&str; 35] = [
+    "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "try", "type", "unsafe", "use", "where", "while", "yield",
+];
+
 fn raw(name: &str) -> String {
-    let words = ["as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "try", "type", "unsafe", "use", "where", "while", "yield"];
-    if words.contains(&name) { format!("r#{name}") } else { name.into() }
+    if WORDS.contains(&name) { format!("r#{name}") } else { name.into() }
 }
 
 /// `own`: what `Self` is. A name that stands alone would be a new variable if nothing is called like that, and everything would fit. With `self::` in front

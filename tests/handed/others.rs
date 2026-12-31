@@ -22,7 +22,8 @@ pub trait Limited {
     fn w_wide(&self) -> u8 { self.deep(3) }
 }
 impl Limited for u8 { fn deep(&self, n: u8 /* holds: 0..=5 */) -> u8 { n } }
-pub trait Constant: Sized { const W_SIZE: fn() -> usize = || days(std::mem::size_of::<Self>()); const R_FIXED: fn() -> usize = || days(3); }
+pub trait Constant: Sized { const W_SIZE: fn() -> usize = || days(std::mem::size_of::<Self>());
+    const R_FIXED: fn() -> usize = || days(3); }
 impl Constant for u8 {}
 macro_rules! make { ($name:ident) => { pub trait $name { fn w_made(&self) -> usize { days(std::mem::size_of_val(self)) } } impl $name for u8 {} }; }
 make!(Made);

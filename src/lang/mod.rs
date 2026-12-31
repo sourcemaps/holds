@@ -89,6 +89,14 @@ pub struct Outside {
     pub open: Option<Text>,
     /// It may call functions that it's handed, or that lie in what it's handed.
     pub calls_handed: bool,
+    /// It puts numbers from outside at the address in its first input, as many bytes as the second one says.
+    pub brings_numbers: bool,
+    /// The address that it gives may be one that somebody has handed over before: `strtok(0, ":")`.
+    pub gives_kept: bool,
+    /// What others have done until then can be seen after it: it takes a lock, for instance, or waits for another thread, or lets a function of the project
+    /// run that was given to somebody before. The core knows that of those in the library of C. Whatever else says `What::Unknown` with `to: None` and
+    /// `is_harmless` in front of the call does the same.
+    pub waits: bool,
     pub does: Does,
 }
 
@@ -112,7 +120,7 @@ pub enum Does {
     Resizes { at: usize, size: usize, may_fail: bool },
     /// Compares two pieces of memory: 0 if they're equal, and otherwise less or more than 0. Inputs: two addresses and how many bytes.
     ComparesBytes,
-    /// Does nothing at all.
+    /// Does nothing at all. In the search for needs, what its other inputs lead to may lie behind the first one then.
     Nothing,
     /// Nobody may ever call it: the language doesn't say what happens then. So whoever does breaks every line that people rely on.
     Undefined,

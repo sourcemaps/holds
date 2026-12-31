@@ -45,3 +45,13 @@ pub fn o_quad() { let f: fn() = unsafe { std::mem::transmute(std::ptr::null::<u3
 pub fn w_nonzero_128(x: std::num::NonZeroU128) -> u8 { if x.get() > i128::MAX as u128 { 99 } else { 0 } }
 // holds: gives 0..=0
 pub fn q_nonzero_128(x: Option<std::num::NonZeroU128>) -> u8 { x.is_some_and(|x| x.get() == 0) as u8 }
+
+// Where the library keeps these differs from version to version
+// holds: gives 0..=999_999_999
+pub fn r_nanos(d: std::time::Duration) -> u32 { d.subsec_nanos() }
+// holds: gives 1..=12
+pub fn r_rc(r: std::rc::Rc<u8>) -> u8 { (*r % 12) + 1 }
+// holds: gives 1..=12
+pub fn r_arc(r: std::sync::Arc<u8>) -> u8 { (*r % 12) + 1 }
+// holds: gives 1..=12
+pub fn m_rc(r: std::rc::Rc<u8>) -> u8 { *r }

@@ -3,6 +3,7 @@
 use super::form::{Block, Function, Is, SymId, Text, Type, What, Who};
 use super::needs::{vals_at_end, vals_of};
 use super::program::{Fun, Glob, Names, Program, Target, function, global, names_in};
+use super::work;
 use crate::lang::{Fits, Listed, On, Source};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
@@ -376,7 +377,14 @@ impl Book {
     pub fn calls_itself(&self, program: &Program, fun: Fun) -> bool {
         let (mut seen, mut todo) = (FxHashSet::default(), vec![fun]);
         while let Some(one) = todo.pop().filter(|_| !seen.contains(&fun)) {
-            mentions(program, Target::Fun(one), &mut |_, _, target| todo.extend(self.reached(program, target).iter().filter(|one| seen.insert(**one))));
+            work::spend(10);
+            mentions(program, Target::Fun(one), &mut |_, _, target| {
+                // Not everything that's looked at belongs to somebody
+                if target == Target::Fun(fun) {
+                    seen.insert(fun);
+                }
+                todo.extend(self.reached(program, target).iter().filter(|one| seen.insert(**one)));
+            });
         }
         seen.contains(&fun)
     }

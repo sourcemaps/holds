@@ -16,6 +16,7 @@ impl Needs {
     pub const NOTHING: Needs = Needs(0);
     /// Works with something that somebody else has opened, and nobody can say what that is.
     pub const OPEN: Needs = Needs(1 << 17);
+    pub const WAITS: Needs = Needs(1 << 16);
     /// `files network programs keyboard prints`: whoever may do that may also work with what's open.
     pub const OPENS: Needs = Needs(1 << 6 | 1 << 7 | 1 << 8 | 1 << 12 | 1 << 13);
 

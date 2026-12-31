@@ -34,11 +34,13 @@ pub struct Shown {
     is_all: bool,
     is_colored: bool,
     files: BTreeMap<String, Vec<(u64, Mark, String)>>,
+    /// How many functions have a good answer that takes something for granted.
+    assuming: usize,
 }
 
 impl Shown {
     pub fn new(is_all: bool, is_colored: bool) -> Self {
-        Shown { is_all, is_colored, files: BTreeMap::new() }
+        Shown { is_all, is_colored, files: BTreeMap::new(), assuming: 0 }
     }
 
     /// Takes one line of the answers.
@@ -96,6 +98,13 @@ impl Shown {
             };
             self.say(&file, first, Mark::Info, format!("{name}: {needs}{}", open.map(|why| format!(", and it's open: {why}")).unwrap_or_default()));
         }
+        if let Some(assumes) = text(&one, "assumes") {
+            let is_fine = |one: &Value| verdict(one) == Mark::Fine;
+            self.assuming += (one["promise"] == "kept" || one["types"].as_array().is_some_and(|all| all.iter().any(is_fine))) as usize;
+            if self.is_all {
+                self.say(&file, first, Mark::Info, format!("{name}: all of that only if {assumes}"));
+            }
+        }
     }
 
     fn say(&mut self, file: &str, line: u64, mark: Mark, what: String) {
@@ -131,6 +140,12 @@ impl Shown {
             0 if number == 0 => said += "No `holds:` comments in these files. `holds --help` shows how to write one, and `--all` what each function uses.\n",
             0 => {}
             all => said += &format!("{all} {} checked: {fine} ok, {wrong} wrong, {open} open\n", if all == 1 { "thing" } else { "things" }),
+        }
+        match self.assuming {
+            _ if self.is_all => {}
+            0 => {}
+            1 => said += "1 function is only ok if something holds that nobody checks: `holds check --all` says what\n",
+            many => said += &format!("{many} functions are only ok if something holds that nobody checks: `holds check --all` says what\n"),
         }
         said
     }
@@ -173,11 +188,16 @@ fn answers_as_text() {
         r#"{"file": "a.rs", "function": "price", "first": 2, "last": 4, "needs": [], "open": null, "promise": "kept", "types": [{"line": 3, "what": "calls days", "verdict": "mistake", "at": "x = 0"}]}"#,
         r#"{"file": "a.rs", "function": null, "name": "ALL", "line": 5, "what": "calls days", "verdict": "unsure", "why": "w", "error": "ALL calls days, and nobody knows"}"#,
         r#"{"file": "a.rs", "function": null, "line": 1, "error": "no such word"}"#,
+        r#"{"file": "b.c", "function": "first", "first": 1, "last": 1, "needs": [], "open": null, "promise": "kept", "assumes": "p points to something valid wherever it's followed"}"#,
+        r#"{"file": "b.c", "function": "second", "first": 3, "last": 3, "needs": [], "open": null, "types": [{"line": 3, "what": "gives 1..=3", "verdict": "unsure", "why": "w"}], "assumes": "p points to something valid wherever it's followed"}"#,
         "torn",
     ] {
         shown.add(line);
     }
-    let text = "holds\n  WRONG  nobody can read this answer: torn\n\na.rs\n  WRONG  line 1: no such word\n  WRONG  line 3: price calls days: that doesn't fit, for example with x = 0\n  open   line 5: ALL calls days, and nobody knows\n  WRONG  line 7: greet breaks its promise: it prints, uses files\n\n6 things checked: 1 ok, 4 wrong, 1 open\n";
+    let text = "holds\n  WRONG  nobody can read this answer: torn\n\na.rs\n  WRONG  line 1: no such word\n  WRONG  line 3: price calls days: that doesn't fit, for example with x = 0\n  open   line 5: ALL calls days, and nobody knows\n  WRONG  line 7: greet breaks its promise: it prints, uses files\n\nb.c\n  open   line 3: second gives 1..=3: not proved, w\n\n8 things checked: 2 ok, 4 wrong, 2 open\n1 function is only ok if something holds that nobody checks: `holds check --all` says what\n";
     assert_eq!(shown.text(1), text);
     assert_eq!(Shown::new(false, false).text(3), "");
+    let mut shown = Shown::new(true, false);
+    shown.add(r#"{"file": "b.c", "function": "first", "first": 1, "last": 1, "needs": [], "open": null, "promise": "kept", "assumes": "p points to something valid"}"#);
+    assert_eq!(shown.text(0), "b.c\n  ok     line 1: first keeps its promise\n         line 1: first: uses nothing\n         line 1: first: all of that only if p points to something valid\n\n1 thing checked: 1 ok, 0 wrong, 0 open\n");
 }

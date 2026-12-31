@@ -164,7 +164,7 @@ fn line<'l>(all: &'l [String], function: &str) -> &'l str {
 #[test]
 fn breaking_down_only_costs_its_own_function() {
     let folder = Folder::new("breaks");
-    for (lines, how) in std::iter::zip(10.., ["panic", "abort", "overflow", "forever", "memory"]) {
+    for (lines, how) in std::iter::zip(10.., ["panic", "abort", "overflow", "forever", "busy", "memory"]) {
         // In other lines, so that nothing is known from before
         folder.write(&format!("{}{SOURCE}", "\n".repeat(lines)));
         let (broken, number) = folder.check(&format!("right:{how}"));
@@ -246,6 +246,7 @@ fn is_right(said: &serde_json::Value) -> Option<bool> {
         "c" => said["open"].is_null() && said["needs"] == serde_json::json!(["clock"]),
         "o" => said["open"].is_string(),
         "x" => said["promise"] == "broken",
+        "p" => said["promise"] == "open",
         "y" => said["promise"] == "kept",
         _ => return None,
     };
@@ -263,9 +264,11 @@ fn is_rust(version: &str) -> bool {
 fn a_function_is_followed_wherever_it_goes() {
     // 1.85 leaves a closure out that nobody calls, and the body of an `async` function that nobody waits for. For 1.85 and 1.86, a call in a chain of
     // methods stands in the line where the chain begins
-    let is_gone = |one: &str| ["doesn't show what happens with it", "hasn't made its body yet"].iter().any(|why| one.contains(why)) && (is_rust("1.85") || is_rust("1.86"));
+    let is_gone = |one: &str| ["doesn't show what happens with it", "hasn't made its body yet"].iter().any(|why| one.contains(why)) && (is_rust("1.85") || is_rust("1.86"))
+        // Since the core keeps apart what others may change, 1.85's way to call a `Box<dyn Fn>` is one step too far for it
+        || one.contains("\"c_boxed\"") && one.contains("a place that others may change") && is_rust("1.85");
     // Each file, and how many answers in there have such a name. One that's missing would be silent
-    for (name, count) in [("own", 25), ("ways", 37), ("roundabout", 43), ("given_back", 13), ("inputs", 18), ("needs", 61), ("told", 31), ("globals", 21), ("unwritten", 22), ("names", 42), ("generic", 28), ("everyday", 29), ("left_out", 18), ("later", 56), ("inner", 9), ("hidden", 14), ("numbers", 25), ("bools", 31), ("rooms", 16), ("given_away", 23), ("parts", 12), ("stored", 31), ("beside", 4), ("always", 7), ("spread", 12), ("constants", 13), ("made", 5), ("wrapped", 24), ("dropped", 8), ("kinds", 12), ("twice", 6), ("lazy", 6), ("again", 21), ("renamed", 7)] {
+    for (name, count) in [("owned", 28), ("caught", 47), ("strangers", 22), ("cells", 22), ("boxed", 5), ("lines", 11), ("arcs", 27), ("own", 25), ("ways", 37), ("roundabout", 43), ("given_back", 13), ("inputs", 18), ("needs", 61), ("told", 31), ("globals", 21), ("unwritten", 22), ("names", 42), ("generic", 28), ("everyday", 29), ("left_out", 18), ("later", 56), ("inner", 9), ("hidden", 14), ("numbers", 29), ("bools", 31), ("rooms", 16), ("given_away", 23), ("parts", 12), ("stored", 31), ("beside", 4), ("always", 7), ("spread", 12), ("constants", 13), ("made", 6), ("wrapped", 24), ("dropped", 8), ("kinds", 12), ("twice", 6), ("lazy", 6), ("again", 21), ("renamed", 7), ("exported", 3), ("moved", 44), ("got_out", 11), ("made_new", 7), ("shared", 22)] {
         let folder = Folder::new(&format!("handed-{name}"));
         folder.write(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/handed/{name}.rs"))).unwrap());
         let (all, _) = folder.check("");
@@ -276,6 +279,47 @@ fn a_function_is_followed_wherever_it_goes() {
         let is_quiet = |one: &String| is_right(&serde_json::from_str(one).unwrap()).is_some() || !one.contains("\"unsure\"") || one.contains("every type can have its own");
         assert!(name != "everyday" || all.iter().all(is_quiet), "{all:#?}");
     }
+}
+
+/// Nothing in the text calls these: the project's own allocator, a function with a name that the library calls, or what runs when a thread or the program ends.
+#[test]
+fn what_hooks_itself_in_counts() {
+    let text = |name: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/handed/{name}.rs"))).unwrap();
+    let is_wrong = |one: &serde_json::Value, need: &str| match one["function"].as_str().and_then(|one| one.split_once('_')) {
+        Some(("w", name)) => !one["needs"].as_array().unwrap().iter().any(|one| one == need) && name != "take_hook" || one["promise"] == "kept",
+        Some(("y", _)) => one["promise"] != "kept",
+        _ => false,
+    };
+    for (name, need, count) in [("allocator", "computer", 11), ("counted", "", 2), ("hooks", "prints", 9), ("ending", "computer", 11), ("instead", "computer", 10)] {
+        let all = Folder::of(&format!("hooks-{name}"), &[("Cargo.toml", &package(name, "")), ("src/lib.rs", &text(name))]);
+        assert_eq!(all.iter().filter(|one| one["promise"].is_string()).count(), count, "{all:#?}");
+        let wrong: Vec<_> = all.iter().filter(|one| is_wrong(one, need)).collect();
+        assert!(wrong.is_empty(), "{name}: {wrong:#?}");
+    }
+    // One that only the tests have says nothing about the library
+    let one = text("allocator").split("// holds:").next().unwrap().to_string() + "#[test] fn all() { of_tests::consume(String::from(\"a\")) }\n";
+    let all = Folder::of("hooks-tests", &[("Cargo.toml", &package("of-tests", "")), ("src/lib.rs", "// holds: uses nothing\npub fn consume(_: String) {}\n"), ("tests/one.rs", &one)]);
+    assert!(all.iter().any(|one| one["promise"] == "kept"), "{all:#?}");
+}
+
+/// Cargo tells tests and benches where the project's programs are, also those with a dash in their name (no shell knows such a variable) and those that need a
+/// feature. No program has to be built for that. And if a test doesn't compile, everybody else still gets an answer.
+#[test]
+fn tests_know_where_the_programs_are() {
+    let more = "[features]\nextra = []\n[[bin]]\nname = \"with-dash\"\npath = \"src/a.rs\"\n[[bin]]\nname = \"needs-more\"\npath = \"src/a.rs\"\nrequired-features = [\"extra\"]\n[[bench]]\nname = \"two\"\nharness = false\n";
+    let main = "// holds: uses nothing\nfn kept_in() {}\nfn main() { kept_in() }\n";
+    let test = |more: &str| format!("const DASH: &str = env!(\"CARGO_BIN_EXE_with-dash\");\nconst ALL: [&str; 6] = [env!(\"CARGO_BIN_EXE_be-env\"), env!(\"CARGO_BIN_EXE_needs-more\"), env!(\"CARGO_TARGET_TMPDIR\"), env!(\"CARGO_CRATE_NAME\"), env!(\"CARGO_PRIMARY_PACKAGE\"), env!(\"CARGO_PKG_NAME\")];\n\
+        // holds: gives 47\nfn kept_byte() -> u8 {{ DASH.as_bytes()[0] }}\n{more}\nfn main() {{ kept_byte(); }}\n");
+    let example = "// holds: gives 1..=9\nfn kept_len() -> usize { env!(\"CARGO_BIN_NAME\").len() }\nfn main() { kept_len(); }\n";
+    let files = [("Cargo.toml", package("be-env", more)), ("src/lib.rs", "// holds: uses nothing\npub fn kept_lib() {}\n".into()), ("src/main.rs", main.into()), ("src/a.rs", main.into()), ("examples/three.rs", example.into()),
+        ("tests/one.rs", test("#[test] fn all() { ALL; }")), ("tests/broken.rs", test("fn odd() -> u8 { \"\" }")), ("benches/two.rs", test(""))];
+    let all = Folder::of("where-programs-are", &files.each_ref().map(|one| (one.0, &*one.1)));
+    let is_right = |one: &&serde_json::Value| one["promise"] == "kept" || one["types"][0]["verdict"] == "ok";
+    let mut right: Vec<&str> = all.iter().filter(|one| one["function"].as_str().is_some_and(|one| one.starts_with("kept"))).filter(is_right).map(|one| one["file"].as_str().unwrap()).collect();
+    right.sort();
+    assert_eq!(right, ["benches/two.rs", "examples/three.rs", "src/a.rs", "src/lib.rs", "src/main.rs", "tests/one.rs"], "{all:#?}");
+    let errors: Vec<&str> = all.iter().filter(|one| one["error"].is_string()).map(|one| one["file"].as_str().unwrap()).collect();
+    assert_eq!(errors, ["tests/broken.rs"], "{all:#?}");
 }
 
 /// `debug_assert!` makes a second build of everything. What the release build says comes first, in the order of the lines.
@@ -780,6 +824,13 @@ pub mod inner {
     }
 }
 pub fn m_deep() -> u8 { inner::deep::few(6) }
+#[anew]
+pub fn outside() -> u8 {
+    fn small(x: u8 /* holds: 1..=5 */) -> u8 { x }
+    fn m_in() -> u8 { small(6) }
+    fn r_in() -> u8 { small(5) }
+    m_in() + r_in()
+}
 ");
     std::fs::write(folder.0.join("Cargo.toml"), "[package]\nname = \"anew\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nmac = { path = \"mac\" }\n").unwrap();
     std::fs::create_dir_all(folder.0.join("mac/src")).unwrap();
@@ -787,11 +838,267 @@ pub fn m_deep() -> u8 { inner::deep::few(6) }
     std::fs::write(folder.0.join("mac/src/lib.rs"), "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro_attribute]\npub fn anew(_: TokenStream, all: TokenStream) -> TokenStream { all.to_string().parse().unwrap() }\n").unwrap();
     let said = folder.holds().arg("check").arg(&folder.0).output().unwrap().stdout;
     let all: Vec<serde_json::Value> = String::from_utf8(said).unwrap().lines().map(|one| serde_json::from_str(one).unwrap()).collect();
-    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 7], "{all:#?}");
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 9], "{all:#?}");
 }
 
 fn package(name: &str, more: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}\n")
+}
+
+/// An attribute can put inputs in front of the others, or change their order, and nobody can read that anywhere.
+#[test]
+fn an_attribute_moves_the_inputs() {
+    let main = "use changes::*;
+#[front] pub fn w_same(x: u8 /* holds: 0..=4 */) -> u8 { x }
+#[front]
+// holds: gives 0..=4
+pub fn r_front(x: u8 /* holds: 0..=4 */) -> u8 { x }
+pub fn m_calls() -> u8 { r_front(0, 9) }
+pub fn r_calls() -> u8 { r_front(9, 0) }
+#[front]
+// holds: gives 0..=4
+pub fn w_front(x: u8 /* holds: 0..=4 */, y: u8) -> u8 { y }
+#[turned]
+// holds: gives 0..=4
+pub fn w_turned(x: u8 /* holds: 0..=4 */, y: u8) -> u8 { y }
+#[turned]
+// holds: gives 0..=4
+pub fn r_turned(x: u8 /* holds: 0..=4 */, y: u8) -> u8 { x }
+pub fn m_calls_turned() -> u8 { r_turned(0, 9) }
+pub fn r_calls_turned() -> u8 { r_turned(9, 0) }
+#[other]
+// holds: gives 0..=4
+pub fn w_other(x: u8 /* holds: 0..=4 */) -> u8 { x }
+#[kind]
+// holds: gives 0..=4
+pub fn o_kind(x: u8 /* holds: 0..=4 */) -> u8 { x }
+pub fn uses() -> u8 { o_kind::<u8>(1) }
+";
+    let changes = "use proc_macro::*;
+fn inputs(all: TokenStream, change: impl Fn(TokenStream) -> TokenStream) -> TokenStream {
+    let mut is_done = false;
+    all.into_iter().map(|one| match one {
+        TokenTree::Group(one) if one.delimiter() == Delimiter::Parenthesis && !is_done => { is_done = true; Group::new(Delimiter::Parenthesis, change(one.stream())).into() }
+        one => one,
+    }).collect()
+}
+#[proc_macro_attribute] pub fn front(_: TokenStream, all: TokenStream) -> TokenStream { inputs(all, |one| \"_tag: u8,\".parse::<TokenStream>().unwrap().into_iter().chain(one).collect()) }
+#[proc_macro_attribute] pub fn turned(_: TokenStream, all: TokenStream) -> TokenStream {
+    inputs(all, |one| {
+        let all: Vec<TokenTree> = one.into_iter().collect();
+        let mut parts: Vec<Vec<TokenTree>> = all.split(|one| matches!(one, TokenTree::Punct(one) if one.as_char() == ',')).map(|one| one.to_vec()).collect();
+        parts.reverse();
+        parts.into_iter().flat_map(|one| one.into_iter().chain([Punct::new(',', Spacing::Alone).into()])).collect()
+    })
+}
+/// `x` is what it gets then, and the old one is half of that.
+#[proc_macro_attribute] pub fn other(_: TokenStream, all: TokenStream) -> TokenStream {
+    let all = inputs(all, |_| \"x: u8\".parse().unwrap());
+    all.into_iter().map(|one| match one {
+        TokenTree::Group(one) if one.delimiter() == Delimiter::Brace => \"{ x.wrapping_mul(2) }\".parse::<TokenStream>().unwrap().into_iter().next().unwrap(),
+        one => one,
+    }).collect()
+}
+#[proc_macro_attribute] pub fn kind(_: TokenStream, all: TokenStream) -> TokenStream {
+    let mut is_done = false;
+    all.into_iter().flat_map(|one| match one {
+        TokenTree::Group(ref of) if of.delimiter() == Delimiter::Parenthesis && !is_done => { is_done = true; \"<T: Copy>\".parse::<TokenStream>().unwrap().into_iter().chain([one]).collect::<Vec<_>>() }
+        one => vec![one],
+    }).collect()
+}
+";
+    let toml = package("moves", "[workspace]\n[dependencies]\nchanges = { path = \"changes\" }");
+    let all = Folder::of("moves", &[("Cargo.toml", &toml), ("src/lib.rs", main), ("changes/Cargo.toml", &package("changes", "[lib]\nproc-macro = true")), ("changes/src/lib.rs", changes)]);
+    assert_eq!(all.iter().filter_map(is_right).filter(|is_right| *is_right).count(), 11, "{all:#?}");
+}
+
+/// An `async` one, a generic one with another name, one from an exported macro, and one behind a pointer: the crate that calls them has their bodies.
+#[test]
+fn what_is_inline_somewhere_else_is_called_in_many_ways() {
+    let dep = "use std::{future::Future, task::{Context, Poll, Waker}};
+pub fn block_on<F: Future>(all: F) -> F::Output {
+    let mut all = std::pin::pin!(all);
+    loop { if let Poll::Ready(one) = all.as_mut().poll(&mut Context::from_waker(Waker::noop())) { return one; } }
+}
+#[inline(always)] pub async fn later(x: u8 /* holds: 1..=5 */) -> u8 { x }
+pub trait Kind { fn tweak(x: u8) -> u8; }
+pub struct Safe;
+impl Kind for Safe { fn tweak(x: u8) -> u8 { x } }
+pub fn kinds<T: Kind>(x: u8 /* holds: 0..=4 */) -> u8 { T::tweak(x) }
+#[inline] pub fn few(x: u8 /* holds: 0..=4 */) -> u8 { x }
+#[macro_export] macro_rules! call_few { ($e:expr) => { $crate::few($e) }; }
+#[cfg_attr(not(feature = \"off\"), deprecated)] #[inline(always)] pub fn marked(x: u8 /* holds: 0..=5 */) -> u8 { x }
+";
+    let app = "pub use dep::kinds as other;
+pub fn m_later(x: u8 /* holds: 1..=9 */) -> u8 { dep::block_on(dep::later(x)) }
+pub fn r_later(x: u8 /* holds: 1..=4 */) -> u8 { dep::block_on(dep::later(x)) }
+pub fn m_kinds(x: u8 /* holds: 0..=5 */) -> u8 { other::<dep::Safe>(x) }
+pub fn r_kinds(x: u8 /* holds: 0..=4 */) -> u8 { other::<dep::Safe>(x) }
+pub fn m_macro(x: u8 /* holds: 0..=5 */) -> u8 { dep::call_few!(x) }
+pub fn r_macro(x: u8 /* holds: 0..=4 */) -> u8 { dep::call_few!(x) }
+const CONST: fn(u8) -> u8 = |v| dep::few(v);
+static STATIC: fn(u8) -> u8 = |v| dep::few(v);
+pub fn m_const(x: u8 /* holds: 0..=5 */) -> u8 { CONST(x) }
+pub fn r_const(x: u8 /* holds: 0..=4 */) -> u8 { CONST(x) }
+pub fn m_static(x: u8 /* holds: 0..=5 */) -> u8 { STATIC(x) }
+pub fn r_static(x: u8 /* holds: 0..=4 */) -> u8 { STATIC(x) }
+";
+    let all = Folder::of("inline-ways", &[("Cargo.toml", "[workspace]\nmembers = [\"dep\", \"app\"]\nresolver = \"2\"\n"), ("dep/Cargo.toml", &package("dep", "[features]\noff = []")), ("dep/src/lib.rs", dep),
+        ("app/Cargo.toml", &package("app", "[dependencies]\ndep = { path = \"../dep\" }")), ("app/src/lib.rs", app)]);
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 10], "{all:#?}");
+}
+
+/// A macro that takes nothing but a plain function can't get a mark of ours. That's no reason to know less about the rest, or to take `mod` for a call of `r#mod`.
+#[test]
+fn one_function_without_a_mark() {
+    let main = "pub mod other;
+#[derive(Clone, Copy, PartialEq)] pub enum E { A, B }
+macro_rules! only { (pub fn $n:ident($p:ident: u8) -> u8 $b:block) => { pub fn $n($p: u8) -> u8 $b }; }
+only! { pub fn few(x: u8 /* holds: 0..=4 */) -> u8 { x } }
+only! { pub fn r#mod(x: u8 /* holds: 0..=4 */) -> u8 { x } }
+// holds: gives E::A
+pub fn r_kind(e: E /* holds: E::A */) -> E { e }
+// holds: gives E::A
+pub fn m_kind(e: E) -> E { e }
+pub fn m_calls() -> E { r_kind(E::B) }
+";
+    let other = "pub use crate::few as third;
+pub use crate::few;
+pub fn m_third() -> u8 { third(7) }
+pub fn r_third() -> u8 { third(1) }
+pub fn m_few() -> u8 { few(7) }
+pub fn m_mod() -> u8 { crate::r#mod(7) }
+pub fn r_mod() -> u8 { crate::r#mod(1) }
+";
+    let all = Folder::of("no-mark", &[("Cargo.toml", &package("no_mark", "[workspace]")), ("src/lib.rs", main), ("src/other.rs", other)]);
+    assert!(all.iter().filter_map(is_right).collect::<Vec<_>>() == [true; 8] && all.iter().all(|one| one["function"].is_string()), "{all:#?}");
+}
+
+/// Nothing in these files says `holds:`, but they call something that does.
+#[test]
+fn tests_and_examples_count_like_programs() {
+    let library = "// holds: gives 1..=5
+pub fn bounded(x: u8 /* holds: 0..=4 */) -> u8 { x + 1 }
+#[macro_export] macro_rules! nine { () => { $crate::bounded(9) }; }
+pub use bounded as other;
+";
+    let toml = package("called", "[workspace]\n[features]\nmore = []\n[[test]]\nname = \"odd\"\npath = \"odd/place.rs\"");
+    let files = [
+        ("src/lib.rs", library), ("tests/it.rs", "#[test]\nfn m_test() { called::bounded(99); }\n"), ("tests/deep/main.rs", "mod helper;\n#[test]\nfn n_deep() { helper::m_helps(); }\n"),
+        ("tests/deep/helper.rs", "use called::other as third;\npub fn m_helps() { third(5); }\n"), ("examples/ex.rs", "fn m_example() { called::nine!(); }\nfn main() { m_example(); }\n"),
+        ("examples/right.rs", "fn r_example() -> u8 { called::bounded(4) }\nfn main() { r_example(); }\n"), ("odd/place.rs", "#[test]\nfn m_odd() { called::bounded(7); }\n"),
+        ("examples/has_nothing.rs", "fn main() { std::fs::remove_file(\"a\").unwrap(); }\n"), ("tests/no_part.rs.txt", "called::bounded(99)"), ("ui/broken.rs", "fn no( { called::bounded(9) }\n"),
+    ];
+    let with_toml = |toml: &str| -> Vec<(String, String)> { files.iter().chain([&("Cargo.toml", toml)]).map(|one| (one.0.to_string(), one.1.to_string())).collect() };
+    let of = |name: &str, all: &[(String, String)]| Folder::of(name, &all.iter().map(|one| (&*one.0, &*one.1)).collect::<Vec<_>>());
+    let all = of("called", &with_toml(&toml));
+    assert_eq!(all.iter().filter_map(is_right).filter(|is_right| *is_right).count(), 5, "{all:#?}");
+    assert!(all.iter().all(|one| one["file"] != "examples/has_nothing.rs" && one["file"] != "ui/broken.rs" && one["function"] != "main" || one["file"] == "examples/ex.rs" || one["file"] == "examples/right.rs"), "{all:#?}");
+    // Built in another way, nobody knows whether the rest is still the same. And one that doesn't compile is no reason to say nothing about the rest
+    let mut broken = with_toml(&toml);
+    broken.push(("tests/broken.rs".into(), "fn no() { called::bounded(9); nothing(); }\n".into()));
+    let other = with_toml(&format!("{toml}\n[dev-dependencies]\ncalled = {{ path = \".\", features = [\"more\"] }}"));
+    for (name, files) in [("called-broken", broken), ("called-other", other)] {
+        let all = of(name, &files);
+        assert!(all.iter().any(|one| one["function"] == "bounded" && one["open"].is_null() && one["types"][0]["verdict"] == "ok"), "{all:#?}");
+        let says = |file: &str| all.iter().any(|one| one["file"] == file && one["verdict"] == "unsure");
+        assert!(["tests/it.rs", "tests/deep/helper.rs", "examples/ex.rs", "examples/right.rs", "odd/place.rs"].iter().all(|one| says(one)), "{all:#?}");
+    }
+}
+
+/// The library's answers are the same with and without them, whatever a build script says and writes, and whatever kinds and packages only a test has.
+#[test]
+fn tests_and_examples_change_nothing_about_the_library() {
+    let toml = package("same", "[dev-dependencies]\nstrange = { path = \"strange\" }\n[workspace]\nexclude = [\"strange\"]\n");
+    let build = "fn main() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let text = format!(\"pub const NOW: u128 = {now};\\n// holds: gives 0..=4\\npub fn made(x: u8 /* holds: 0..=4 */) -> u8 {{ x }}\\n\");
+    std::fs::write(std::path::Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"made.rs\"), text).unwrap();
+    println!(\"cargo:rustc-cfg=small\\ncargo:rustc-check-cfg=cfg(small)\\ncargo:rustc-env=LIMIT=four\\ncargo:rerun-if-changed=build.rs\");
+}
+";
+    let library = "include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));
+#[cfg(small)] pub fn sized(x: u8 /* holds: 0..=2 */) -> u8 { x }
+#[cfg(not(small))] pub fn sized(x: u8 /* holds: 0..=200 */) -> u8 { x }
+// holds: gives 4..=4
+pub fn length() -> usize { env!(\"LIMIT\").len() }
+pub fn m_library() -> u8 { made(50) + sized(3) }
+pub trait Go { fn go(&self) -> u8; fn twice(&self, x: u8 /* holds: 1..=2 */) -> u8 { made(self.go()) * x } fn once(&self, x: u8 /* holds: 1..=2 */) -> u8 { self.go() + x } }
+pub struct Own;
+impl Go for Own { fn go(&self) -> u8 { 1 } }
+// holds: uses nothing
+pub fn any<T: Go>(one: T, x: u8 /* holds: 1..=2 */) -> u8 { one.go() + x }
+// holds: gives 0..=4
+pub fn through<T: Go>(one: T) -> u8 { made(one.go()) }
+pub fn library() -> u8 { any(Own, 1) + through(Own) + Own.twice(1) + Own.once(1) }
+// holds: gives 1..=100
+pub fn size(text: &str) -> u32 { if let Ok(n) = text.trim().parse::<u32>() { if (1..=100).contains(&n) { return n; } } 20 }
+// holds: gives 1..=100
+pub fn page(text: &str) -> u32 { size(text) }
+// holds: uses nothing
+pub fn steps(mut n: u32) -> u32 { let mut all = 0; while n > 1 { n = if n % 2 == 0 { n / 2 } else { n.wrapping_mul(3) + 1 }; all += 1; } all }
+";
+    let test = "use same::*;
+struct Mine;
+impl Go for Mine { fn go(&self) -> u8 { println!(); strange::raw(&77) } }
+#[test] fn m_test() { made(9); }
+#[test] fn r_test() { made(4); }
+#[test] fn m_kind() { any(Mine, 3); }
+#[test] fn m_trait() { Mine.once(3); }
+#[test] fn w_trait() { Mine.once(2); }
+struct Plain;
+impl Go for Plain { fn go(&self) -> u8 { 2 } }
+#[test] fn r_plain() { Plain.once(2); }
+#[test] fn m_plain() { any(Plain, 3); }
+#[test] fn w_twice() { Mine.twice(3); }
+#[test] fn w_through() { through(Mine); }
+#[test] fn w_raw() { made(strange::raw(&3)); }
+#[test] fn w_macro() { made(strange::first!([3u8, 4])); }
+#[test] fn w_other() { made(strange::other!([3u8, 4])); }
+#[test] fn r_safe() { made(3); }
+";
+    let folder = Folder::new("same");
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(folder.0.join(file).parent().unwrap()).unwrap();
+        std::fs::write(folder.0.join(file), text).unwrap();
+    };
+    let (raw, small) = ("pub fn raw(one: &u8) -> u8 { unsafe { *(one as *const u8) } }\n#[macro_export] macro_rules! other { ($all:expr) => { $crate::first!($all) }; }\n#[macro_export] macro_rules! first { ($all:expr) => { unsafe { *$all.get_unchecked(0) } }; }\n", package("strange", ""));
+    [("Cargo.toml", &*toml), ("build.rs", build), ("src/lib.rs", library), ("strange/Cargo.toml", &small), ("strange/src/lib.rs", raw)].iter().for_each(|one| write(one.0, one.1));
+    let is_theirs = |one: &serde_json::Value| one["file"].as_str().is_some_and(|one| one.starts_with("tests/") || one.starts_with("examples/"));
+    let look = |cache: &str| {
+        let said = folder.holds().arg("check").arg(&folder.0).env("HOLDS_CACHE", folder.0.join(cache)).output().unwrap().stdout;
+        // What a script writes lies in the cache
+        let said = String::from_utf8(said).unwrap().replace(&folder.0.join(cache).canonicalize().unwrap().display().to_string(), "");
+        let own = |one: &serde_json::Value| one["file"].as_str().unwrap().rsplit("/out/").next().unwrap().to_string();
+        let all = said.lines().map(|one| serde_json::from_str::<serde_json::Value>(one).unwrap());
+        let (theirs, mut library): (Vec<_>, Vec<_>) = all.partition(is_theirs);
+        library.iter_mut().for_each(|one| one["file"] = own(one).into());
+        library.sort_by_key(|one| one.to_string());
+        (library, theirs)
+    };
+    let (before, _) = look(".one");
+    let verdict = |name: &str, at: usize| before.iter().find(|one| one["function"] == name).unwrap()["types"][at]["verdict"].clone();
+    assert!(verdict("m_library", 0) == "mistake" && verdict("m_library", 1) == "mistake" && verdict("made", 0) == "ok" && verdict("length", 0) == "ok" && verdict("size", 0) == "ok", "{before:#?}");
+    let mut served = Served::new(&folder, "");
+    served.answers();
+    write("tests/it.rs", test);
+    write("examples/ex.rs", "fn main() { same::made(9); }\n");
+    let new: Vec<serde_json::Value> = served.changed(&folder.0.join("tests/it.rs")).iter().map(|one| serde_json::from_str(one).unwrap()).collect();
+    assert!(new.iter().all(is_theirs), "{new:#?}");
+    served.end();
+    // What's kept from before, nothing that's kept, and what's kept from there
+    for cache in [".one", ".two", ".two"] {
+        let (after, theirs) = look(cache);
+        assert_eq!(before, after);
+        let right: Vec<bool> = theirs.iter().filter_map(is_right).collect();
+        assert!(!right.contains(&false) && right.len() >= 9, "{theirs:#?}");
+        let has_answer = |name: &str| theirs.iter().any(|one| one["function"] == name && one["types"].as_array().is_some_and(|all| !all.is_empty()));
+        assert!(theirs.iter().all(|one| one["function"].is_string()), "{theirs:#?}");
+        assert!(["w_twice", "w_through", "w_raw", "w_macro", "w_other", "main"].iter().all(|one| has_answer(one)), "{theirs:#?}");
+    }
+    std::fs::remove_file(folder.0.join("tests/it.rs")).unwrap();
+    std::fs::remove_file(folder.0.join("examples/ex.rs")).unwrap();
+    assert_eq!(before, look(".two").0);
 }
 
 /// What's in a library as well as in a program can get kinds that nobody here knows. So can what tests reach through another name or a macro.
@@ -878,6 +1185,114 @@ pub fn add<T: std::ops::Add<u8>>(x: T) -> T::Output { x + 99 }
     assert!(all.iter().any(|one| one["function"] == "w_other" && one["types"][0]["verdict"] == "unsure"), "{all:#?}");
 }
 
+/// A generic function that a macro writes, and that nobody uses, is in no compiled program. What it calls gets an answer where the macro is used.
+#[test]
+fn a_macro_writes_something_generic() {
+    let near = "pub struct Sum<T>(pub T);
+impl<T> std::ops::Add<u8> for Sum<T> { type Output = Sum<T>; fn add(self, by: u8 /* holds: 1..=12 */) -> Sum<T> { let _ = by; self } }
+#[macro_export] macro_rules! far { ($n:ident) => { pub fn $n<T>(one: $crate::Sum<T>) -> $crate::Sum<T> { one + 0 } }; }
+#[macro_export] macro_rules! two { () => { $crate::far!(w_two); }; }
+";
+    let lib = r#"pub struct Sum<T>(pub T);
+impl<T> std::ops::Add<u8> for Sum<T> { type Output = Sum<T>; fn add(self, by: u8 /* holds: 1..=12 */) -> Sum<T> { let _ = by; self } }
+pub struct Month(pub u8);
+impl From<u8> for Month { fn from(m: u8 /* holds: 1..=12 */) -> Month { Month(m) } }
+pub struct Lim(pub u8);
+impl Drop for Lim {
+    // holds: self.0 is 1..=12
+    fn drop(&mut self) {}
+}
+pub fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }
+macro_rules! adds { () => { pub fn w_adds<T>(one: Sum<T>) -> Sum<T> { one + 0 } }; }
+adds!(); // w_
+macro_rules! any { ($n:ident) => { pub fn $n<T: std::ops::Add<u8>>(one: T) -> T::Output { one + 0 } }; }
+any!(w_any); // w_
+macro_rules! into { () => { pub fn w_into<T: Into<Month>>(one: T) -> Month { one.into() } }; }
+into!(); // w_
+macro_rules! drops { () => { pub fn w_drops<T>(one: T) { drop(one) } }; }
+drops!(); // w_
+macro_rules! named { () => { pub fn w_named<T>(_: T) -> u8 { days(0) } }; }
+named!(); // w_
+macro_rules! inner { () => { pub fn w_inner<T>(one: Sum<T>) -> Sum<T> { one + 0 } }; }
+macro_rules! outer { () => { inner!(); }; }
+outer!(); // w_
+macro_rules! method { ($t:ty) => { impl<T> Way<T> for $t { fn way(one: Sum<T>) -> Sum<T> { one + 0 } } }; }
+pub trait Way<T> { fn way(one: Sum<T>) -> Sum<T>; }
+method!(u8); // w_
+macro_rules! plain { ($n:ident, $v:expr) => { pub fn $n(one: Sum<u8>) -> Sum<u8> { let _ = String::new(); one + $v } }; }
+plain!(r_plain, 3);
+plain!(m_plain, 13);
+macro_rules! converts { () => { pub fn r_converts() -> Month { 3u8.into() } }; }
+converts!(); // r_
+macro_rules! nothing { () => { pub fn w_list<T>(x: Vec<T>) -> usize { x.len() } } }
+nothing!(); // w_
+macro_rules! nothing_there { () => { pub fn quiet(x: &[Month]) -> usize { x.len() } } }
+nothing_there!();
+macro_rules! lists { () => { pub fn r_list(x: Vec<String>) -> Option<Month> { let _ = x.into_iter().map(|x| x.len()).collect::<Vec<_>>(); Some(3u8.into()) } }; }
+lists!(); // r_
+near::far!(w_far); // w_
+near::two!(); // w_
+pub mod below { near::far!(w_deep); } // w_
+"#;
+    let all = Folder::of("writes-generic", &[("src/lib.rs", lib), ("near/src/lib.rs", near), ("Cargo.toml", &package("tried", "[dependencies]\nnear = { path = \"near\" }\n[workspace]\n")), ("near/Cargo.toml", &package("near", ""))]);
+    let here = || all.iter().filter(|one| one["file"] == "src/lib.rs");
+    let loose = here().filter(|one| one["function"].is_null() && one["verdict"] == "unsure").map(|one| one["line"].as_u64().unwrap() as usize).collect::<std::collections::BTreeSet<_>>();
+    let wanted = lib.lines().enumerate().filter(|one| one.1.ends_with("// w_")).map(|one| one.0 + 1).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(loose, wanted, "{all:#?}");
+    let right = here().filter_map(is_right).collect::<Vec<_>>();
+    assert_eq!(right, [true; 4], "{all:#?}");
+    let quiet = here().find(|one| one["function"] == "quiet").unwrap();
+    assert!(quiet["types"].is_null(), "{quiet}");
+}
+
+/// What's generic or `#[inline]` in a crate gets compiled in those that use it, and that's where the values are.
+#[test]
+fn another_crate_has_the_body() {
+    let near = "#[inline(always)] pub fn always(m: u8 /* holds: 1..=12 */) -> u8 { m }
+#[inline] pub fn inline(m: u8 /* holds: 1..=12 */) -> u8 { m }
+pub fn plain(m: u8 /* holds: 1..=12 */) -> u8 { m }
+pub fn generic<T>(m: u8 /* holds: 1..=12 */, _: T) -> u8 { m }
+pub struct Of<T>(pub T);
+impl<T: Copy> Of<T> { pub fn method(&self, m: u8 /* holds: 1..=12 */) -> T { inline(m % 12 + 1); self.0 } }
+// holds: gives 1..=12
+#[inline] pub fn gives(x: u8) -> u8 { x % 12 + 1 }
+pub fn m_size<T>(_: &T) -> u8 { plain(size_of::<T>() as u8) }
+pub async fn later<T>(m: u8 /* holds: 1..=12 */, _: T) -> u8 { m }
+#[macro_export] macro_rules! call { ($x:expr) => { $crate::inline($x) }; }
+pub trait Named { fn named(&self, m: u8 /* holds: 1..=12 */) -> u8 { (|| m)() } }
+";
+    let middle = "pub use near::inline as other; #[inline] pub fn r_through(x: u8) -> u8 { near::inline(near::gives(x)) }
+pub fn r_middle<T: Copy>(x: T) -> T { near::Of(x).method(3) }
+";
+    let lib = "pub fn r_always() -> u8 { near::always(5) }
+pub fn m_always() -> u8 { near::always(99) }
+pub fn r_inline(x: u8) -> u8 { near::inline(x % 12 + 1) }
+pub fn m_inline(x: u8) -> u8 { near::inline(x) }
+pub fn r_generic() -> u8 { near::generic(5, 1u8) }
+pub fn m_generic() -> u8 { near::generic(0, 1u8) }
+pub fn r_method() -> u8 { near::Of(1).method(5) }
+pub fn m_method() -> u8 { near::Of(1).method(50) }
+pub fn r_gives(x: u8) -> u8 { near::always(near::gives(x)) }
+pub fn r_macro() -> u8 { near::call!(7) }
+pub fn m_macro() -> u8 { near::call!(77) }
+pub fn r_other() -> u8 { middle::other(7) }
+pub fn m_other() -> u8 { middle::other(77) }
+pub fn sizes() -> u8 { near::m_size(&[0u8; 20]) + middle::r_through(200) + middle::r_middle(3) }
+struct Own; impl near::Named for Own {}
+pub fn r_named() -> u8 { near::Named::named(&Own, 3) }
+pub fn m_named() -> u8 { near::Named::named(&Own, 33) }
+pub fn w_later() { let _ = near::later(99, 1u8); }
+";
+    let near_by = |name: &str, all: &[&str]| package(name, &format!("[dependencies]\n{}{}", all.iter().map(|one| format!("{one} = {{ path = \"{}{one}\" }}\n", if name == "tried" { "" } else { "../" })).collect::<String>(), if name == "tried" { "[workspace]" } else { "" }));
+    let all = Folder::of("bodies", &[("src/lib.rs", lib), ("near/src/lib.rs", near), ("middle/src/lib.rs", middle), ("Cargo.toml", &near_by("tried", &["near", "middle"])), ("near/Cargo.toml", &near_by("near", &[])), ("middle/Cargo.toml", &near_by("middle", &["near"]))]);
+    let size = all.iter().find(|one| one["function"] == "m_size").unwrap();
+    assert!(size.to_string().contains("mistake") && size["open"].is_string(), "{size}");
+    let middle = all.iter().find(|one| one["function"] == "r_middle").unwrap();
+    assert!(middle["types"][0]["verdict"] == "unsure", "{middle}");
+    let right = all.iter().filter(|one| one["function"] != "r_middle").filter_map(is_right).collect::<Vec<_>>();
+    assert_eq!(right, [true; 18], "{all:#?}");
+}
+
 /// What a trait has for all types may not fit for one that somebody else brings along, unless this is a program or nobody else can have the trait.
 #[test]
 fn a_trait_of_a_library_is_for_others() {
@@ -895,7 +1310,7 @@ fn a_trait_of_a_library_is_for_others() {
     for (name, says) in entries(&all, true) {
         assert_eq!(says.contains("\"ok\""), !name.starts_with("m_") && name != "w_generic", "{name}: {says}");
     }
-    let values: Vec<_> = all.iter().filter(|one| one["line"] == 25).map(|one| (one["name"].as_str().unwrap(), one["verdict"].as_str().unwrap())).collect();
+    let values: Vec<_> = all.iter().filter(|one| one["line"] == 25 || one["line"] == 26).map(|one| (one["name"].as_str().unwrap(), one["verdict"].as_str().unwrap())).collect();
     assert_eq!(values, [("W_SIZE", "unsure"), ("R_FIXED", "ok")]);
     let all = Folder::of("own-traits", &[("src/main.rs", &format!("{text}\nfn main() {{ all() }}"))]);
     assert!(entries(&all, false).iter().all(|one| !one.1.contains("every type can have its own")) && entries(&all, true).len() == count, "{all:#?}");
@@ -915,6 +1330,27 @@ make!();
     let all = Folder::of("added", &[("src/lib.rs", lib)]);
     let needs = all.iter().map(|one| format!("{} {}", one["function"], one["needs"])).collect::<Vec<_>>();
     assert_eq!(needs, ["\"String::eq\" [\"prints\"]", "\"Vec::from\" [\"files\"]"], "{all:#?}");
+}
+
+/// Somebody's own `derive` isn't the compiler's, whatever trait it's for. And a closure that an attribute has written is a part of the function around it.
+#[test]
+fn what_a_program_writes_belongs_somewhere() {
+    let lib = "pub fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }
+#[derive(Clone, mac::MyDefault, Debug)]
+pub struct S(pub u8);
+#[mac::wrap_mod]
+pub mod m {
+    pub fn first(x: u8) -> u8 { if x >= 1 && x <= 12 { crate::days(x) } else { 1 } }
+    pub fn second(x: u8) -> u8 { x.wrapping_add(1) }
+    pub fn m_third(x: u8) -> u8 { crate::days(x) }
+}
+";
+    let all = Folder::of("mac-writes", &[("src/lib.rs", lib), ("Cargo.toml", &package("tried", "[dependencies]\nmac = { path = \"mac\" }\n[workspace]")), ("mac/Cargo.toml", &package("mac", "[lib]\nproc-macro = true")), ("mac/src/lib.rs", include_str!("handed/writes/macros.rs"))]);
+    let default = all.iter().find(|one| one["function"] == "S::default").unwrap();
+    assert!(default["needs"] == serde_json::json!(["files"]) && default["types"][0]["verdict"] != "ok", "{all:#?}");
+    assert!(!all.iter().any(|one| one["function"].is_null() || one["function"].as_str().unwrap().contains("clone")), "{all:#?}");
+    let says = |name: &str| all.iter().find(|one| one["function"] == name).unwrap()["types"].to_string();
+    assert!(says("second") == "null" && says("m_third").contains("mistake") && !says("first").contains("mistake"), "{all:#?}");
 }
 
 /// An attribute can write something generic, and nobody sees that in the text.
@@ -969,11 +1405,13 @@ fn main() { show(1u8); alone(1u8); 1u8.thrice(); drop(Around(Has(1u8))); }
 ";
     let open = |all: &[String], name: &str| line(all, name).contains("\"promise\": \"open\"");
     let check = |tests: &str| {
-        std::fs::write(&main, text).unwrap();
+        std::fs::write(&main, if tests.is_empty() { text.replace("mod tests;", "mod tests { use super::*; #[test] fn a() { show(1u16); } }") } else { text.to_string() }).unwrap();
         std::fs::write(folder.0.join("src/tests.rs"), tests).unwrap();
         let done = folder.holds().arg("check").arg(&main).output().unwrap();
         String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect::<Vec<_>>()
     };
+    let all = check("");
+    assert!(open(&all, "show") && open(&all, "inner") && !open(&all, "alone"), "{all:#?}");
     let kind = "use super::*; impl Out for u16 { fn out(&self) { println!(\"x\") } }";
     let all = check(&format!("{kind} #[test] fn a() {{ show(1u16); 1u16.thrice(); }}"));
     assert!(open(&all, "show") && open(&all, "inner") && open(&all, "Out::thrice") && !open(&all, "alone") && !open(&all, "Has::drop"), "{all:#?}");
@@ -1140,13 +1578,15 @@ fn a_named_file_always_has_an_answer() {
     // What's kept can also lie beside whoever asks
     let done = folder.holds().current_dir(folder.0.join("src")).env("HOLDS_CACHE", "kept").args(["check", "lib.rs"]).output().unwrap();
     assert_eq!(String::from_utf8(done.stdout).unwrap().lines().collect::<Vec<_>>(), plain);
+    let done = folder.holds().current_dir(folder.0.join("src")).env("HOLDS_CACHE", "../src/../kept").args(["check", "lib.rs"]).output().unwrap();
+    assert_eq!(String::from_utf8(done.stdout).unwrap().lines().collect::<Vec<_>>(), plain);
 }
 
 /// What was true before a change isn't said after it, neither by `serve` nor from what `check` has kept.
 #[test]
 fn every_change_counts() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "scripts", "toolchain", "library in C", "locked", "panic abort", "included piece"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
+    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "scripts", "toolchain", "library in C", "locked", "panic abort", "included piece", "called"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
     // Everybody shall see that, also if the rest is fine, and then only `print!` and the like are swallowed
     String::from_utf8_lossy(&done.stdout).lines().filter(|one| one.contains("SKIPPED")).for_each(|one| _ = writeln!(std::io::stderr(), "\n{one}"));
     assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));

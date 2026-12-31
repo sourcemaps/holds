@@ -20,6 +20,17 @@
 - `#[test]` functions and `#[cfg(..)]`-excluded items are always listed with their reason, even without a `holds:` line.
 - Each project gets a locked cache folder under `HOLDS_CACHE` keyed by the executable stamp (`open` in `mod.rs`), cleaned up when the project disappears or is unused for a month.
 
+## The words
+They say what a result can depend on outside of the program and what it can change there, and mean the same in all languages. How the library gets there is part of the word: a name that begins in the current folder is only `files`, the search for a program only `programs`, and the time zone's file only `clock`. `tests/handed/words.rs` has a case for each; `system.rs` and `kind_of` in `library.rs` are where they're set.
+- `waits`: the function stops until time has passed or until another thread or program has done something: `sleep`, `join` (also a scope's own), `park`, `Condvar::wait*`, `Barrier`, `recv`, the `send` of a channel with a limit, `Child::wait`, `status`, `output`, and from C `pthread_join`, `sem_wait`, `waitpid`, `system`, `poll`. Not a lock that only protects data, not `spawn`, `try_*`, `is_finished`, and not reading or writing (`files`, `network`, `keyboard`).
+- `programs`: starts another program or talks to it. Waiting for it is `waits` as well.
+- `clock`: what time it is, and the time zone (`localtime`, `mktime`, `tzset`). The calendar alone (`gmtime`, `timegm`) needs nothing.
+- `folder`: the current folder comes out or gets changed (`current_dir`, `set_current_dir`, `path::absolute`; `canonicalize` is `files` and `folder`).
+- `random`: also if it only goes into the name of a new file (`mkstemp`).
+- `exit`: what the project has handed over for the end counts there: `atexit`, `on_exit`, `at_quick_exit` (for `quick_exit`), and the `Drop` of a `thread_local`. The same for `pthread_atfork` and whatever may `fork` (a `Command` with `pre_exec` or `uid`). Not known: `.fini_array`, and what a library in C registers.
+- What a library asks for once and for itself, such as `RUST_MIN_STACK`, isn't counted.
+- Never: memory, locks, how the program is loaded. But if the project has an allocator of its own, or a function with a name that Rust's library calls (`#[no_mangle] fn write`), what that one needs counts for whoever gets there (`memory.rs`).
+
 ## What stays `unsure` or open
 - Library generic functions and `pub` trait defaults (and uncalled or `const` binary generics): external code or CTFE can instantiate unknown types. Pattern helpers aren't generated for generic or trait default functions.
 - Closures stored in globals/heaps or returned through generic functions; values read back from `static` locks, `thread_local!`, raw pointers or `catch_unwind`.

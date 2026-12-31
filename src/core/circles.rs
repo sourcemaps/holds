@@ -57,7 +57,7 @@ impl Circles {
 }
 
 /// The number of the circle for each node (Tarjan's way, without calling itself).
-fn numbers(next: &[Vec<usize>]) -> Vec<usize> {
+pub fn numbers(next: &[Vec<usize>]) -> Vec<usize> {
     let (mut of, mut seen, mut first) = (vec![NONE; next.len()], vec![0; next.len()], vec![0; next.len()]);
     let (mut count, mut circles, mut open) = (0, 0, vec![]);
     for root in 0..next.len() {

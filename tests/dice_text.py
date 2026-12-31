@@ -83,6 +83,8 @@ with moment.folder("text") as top:
                     mine = mine or [each for each in values if each[0] in where[line] and each[1] == about]
                     if verdict == "unsure" and any(each[2] == "mistake" for each in mine): continue  # in lines of their own, more gets decided
                     if mine and verdict != "unsure" and min(WORST.index(each[2]) for each in mine) == 1: careful += 1; continue
+                    # Two constants in one line give whoever uses them an `ok`, too. In lines of their own they only answer for themselves, and there it's still said
+                    if not mine and verdict == "ok" and any(f" {about}, and nobody knows" in str(each[3]) for name, each, _ in new if name[0].startswith("value ")): careful += 1; continue
                     if not mine and is_blank and about.startswith("gives") or is_value and any(each[2] == verdict for each in mine): continue
                     if not mine or min(WORST.index(each[2]) for each in mine) != WORST.index(verdict): bad.append(f"{name} line {line} {about}: {verdict} -> {mine}, at {sorted(where[line])}")
             new, old = ([one for one in all if one[0][0] != "_::inner" and not one[0][0].startswith("value ")] for all in (new, old))

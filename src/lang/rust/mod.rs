@@ -8,6 +8,7 @@ mod calls;
 mod copy;
 mod library;
 mod list;
+mod memory;
 mod plan;
 mod read;
 mod rounds;
@@ -17,8 +18,11 @@ mod units;
 
 use super::*;
 use crate::core::check::Clock;
+use crate::core::lines::may_be_in;
 use bodies::StdBodies;
 use plan::{Kept, Plan};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeSet;
 use std::fs::File;
 use rounds::{Compiled, Rounds};
 
@@ -42,30 +46,37 @@ impl Language for Rust {
         let program = std::env::current_exe().map_or(0, |one| build::stamp(&one));
         let mark = plan::hash(format!("{} {program} {:016x}", root.display(), plan::hash_of_env()).as_bytes());
         // Cargo runs somewhere else, and gets some of these paths
-        let kept = std::path::absolute(kept).unwrap_or(kept.into()).join(format!("rust-{mark:016x}"));
+        let _ = std::fs::create_dir_all(kept);
+        let kept = kept.canonicalize().or(std::path::absolute(kept)).unwrap_or(kept.into()).join(format!("rust-{mark:016x}"));
         if !kept.join(plan::OF).is_file() {
             plan::begin_in(&kept, root);
         }
-        let part = |kept: PathBuf, has_extra| Part { root: root.into(), kept, has_extra, plan: None, library: None, known: units::Known::default(), reads: FxHashMap::default() };
-        Box::new(Rusty { usual: part(kept.clone(), false), extra: part(kept.join("extra"), true) })
+        let part = |kept: PathBuf, has_extra| Part { root: root.into(), kept, has_extra, plan: Err(String::new()), library: None, known: units::Known::default(), reads: FxHashMap::default(), names: FxHashSet::default(), missed: vec![] };
+        Box::new(Rusty { usual: part(kept.clone(), false), extra: part(kept.join("extra"), true), had_extra: false })
     }
 }
 
-/// Examples and tests get built only if somebody asks about one of their files, and somewhere else. So nobody can tell from the other answers whether
-/// that has ever happened.
+/// Examples and tests get built only if somebody asks about one of their files, or if one of them names something with a line. That happens somewhere
+/// else, so nobody can tell from the other answers whether it has ever happened.
 struct Rusty {
     usual: Part,
     extra: Part,
+    /// The last look at the whole project needed `extra`, so the next one probably needs it, too.
+    had_extra: bool,
 }
 
 struct Part {
     root: PathBuf,
     kept: PathBuf,
     has_extra: bool,
-    plan: Option<Plan>,
+    plan: Result<Plan, String>,
     library: Option<Library>,
     known: units::Known,
     reads: FxHashMap<PathBuf, Arc<read::Read>>,
+    /// Whoever names one of these may use something with a line.
+    names: FxHashSet<String>,
+    /// What has changed since it was looked at.
+    missed: Vec<PathBuf>,
 }
 
 /// Rust's own library.
@@ -74,31 +85,162 @@ struct Library {
     of: (PathBuf, u64),
     /// Without what's strange in this project.
     outside: FxHashMap<Text, Outside>,
+    ways: library::Ways,
     bodies: Arc<dyn Bodies>,
 }
 
 impl Project for Rusty {
     fn look(&mut self, named: &[PathBuf], changed: &[PathBuf]) -> Look {
         let lock = plan::lock(&self.usual.kept);
-        let look = self.usual.look(&lock, named, changed);
-        let base = &self.usual.root;
-        let has = |look: &Look, file: &PathBuf| look.sources.iter().any(|one| base.join(&*one.file) == *file);
-        if !base.is_dir() || look.troubles.iter().any(|one| !one.is_note && one.line == 0) || named.iter().all(|one| has(&look, one)) {
+        self.extra.missed.extend_from_slice(changed);
+        self.usual.prepare(&lock, changed);
+        let Rusty { usual, extra, had_extra } = self;
+        // The examples and tests get compiled on top of what's there
+        let plan = usual.plan.as_ref().ok().cloned();
+        let more = |extra: &mut Part| {
+            extra.prepare(&lock, &[]);
+            let new = extra.plan.as_ref().ok().zip(plan.as_ref()).and_then(|(own, usual)| own.on_top_of(usual));
+            (new.is_some(), extra.look(&lock, named, new))
+        };
+        let (look, early) = std::thread::scope(|scope| {
+            let early = (named.is_empty() && *had_extra).then(|| scope.spawn(|| more(extra)));
+            (usual.look(&lock, named, None), early.and_then(|one| one.join().ok()))
+        });
+        let has = |look: &Look, file: &PathBuf| look.sources.iter().any(|one| usual.root.join(&*one.file) == *file);
+        if !usual.root.is_dir() || look.troubles.iter().any(|one| !one.is_note && one.line == 0) || !named.is_empty() && named.iter().all(|one| has(&look, one)) {
             return look;
         }
-        let more = self.extra.look(&lock, named, changed);
-        if named.iter().any(|one| !has(&look, one) && has(&more, one)) { more } else { look }
+        let wanted = if named.is_empty() { usual.wanted(&look) } else { vec![] };
+        if named.is_empty() {
+            *had_extra = !wanted.is_empty();
+            if wanted.is_empty() {
+                return look;
+            }
+        }
+        let (is_on_top, more) = early.unwrap_or_else(|| more(extra));
+        if !named.is_empty() {
+            let is_better = named.iter().any(|one| !has(&look, one) && has(&more, one));
+            return if !is_better { look } else if is_on_top { usual.joined(look, more, extra, |_| true) } else { more };
+        }
+        let is_known = |one: &Trouble| one.is_note || look.troubles.iter().any(|other| (&other.file, other.line, &other.what) == (&one.file, one.line, &one.what));
+        let why = more.troubles.iter().find(|one| !is_known(one)).map(|one| format!("the examples and tests don't get built: {}", one.what.lines().next().unwrap_or("")));
+        let why = why.or_else(|| (!is_on_top).then(|| "with the examples and tests, cargo builds the project with other features".into()));
+        let Some(why) = why else { return usual.joined(look, more, extra, |file| wanted.iter().any(|one| &*one.file == file)) };
+        let (built, mut look): (FxHashSet<&Text>, Look) = (more.sources.iter().map(|one| &one.file).collect(), look);
+        // Whoever asks about the whole project asks about each file with a line once more
+        for read in wanted.iter().filter(|one| built.contains(&one.file) && !may_be_in(&one.text)) {
+            look.loose.extend(read.naming(&usual.names).map(|(name, line)| Loose { file: read.file.clone(), line, name: None, what: format!("calls {name}"), why: why.as_str().into() }));
+        }
+        look
     }
 }
 
 impl Part {
-    fn look(&mut self, lock: &Option<File>, named: &[PathBuf], changed: &[PathBuf]) -> Look {
+    /// The files of our packages that the build doesn't have, and that have a line or name something with one.
+    fn wanted(&self, look: &Look) -> Vec<Arc<read::Read>> {
+        let Some(plan) = self.plan.as_ref().ok().filter(|_| self.root.is_dir()) else { return vec![] };
+        let seen: FxHashSet<PathBuf> = look.sources.iter().map(|one| plan.base.join(&*one.file)).collect();
+        let packages: BTreeSet<&PathBuf> = plan.calls.iter().filter(|one| one.is_ours && one.is_member).map(|one| &one.package).collect();
+        let mut found = vec![];
+        for folder in packages {
+            let is_its = |one: &PathBuf| one.ancestors().skip(1).find(|one| one.join("Cargo.toml").is_file()) == Some(folder);
+            for path in plan::rust_files(folder).into_iter().filter(|one| !seen.contains(one) && is_its(one)) {
+                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+                if may_be_in(&text) || self.names.iter().any(|one| text.contains(one)) {
+                    let read = read::read(&path.strip_prefix(&plan.base).unwrap_or(&path).display().to_string(), &text);
+                    found.extend((may_be_in(&text) || read.naming(&self.names).next().is_some()).then(|| Arc::new(read)));
+                }
+            }
+        }
+        found
+    }
+
+    /// What's in `more` about other files than those in `look` comes in, too. Nothing that's said about these changes.
+    fn joined(&self, mut look: Look, mut more: Look, extra: &Part, counts: impl Fn(&str) -> bool) -> Look {
+        let seen: FxHashSet<Text> = look.sources.iter().map(|one| one.file.clone()).collect();
+        let is_new = |file: &Text| !seen.contains(file) && counts(file);
+        let has_limits = |one: &&Listed| one.limits.iter().any(|one| matches!(one.on, On::Input(_)));
+        let limited = look.functions.iter().chain(&more.functions).filter(has_limits).flat_map(|one| &one.bodies);
+        let old: FxHashSet<&Text> = look.units.iter().flat_map(|unit| unit.functions.iter().filter(|one| one.is_ours).map(|one| unit.name(one.symbol))).collect();
+        let index = list::Index::new(more.units.clone());
+        let calls_some: FxHashSet<Text> = index.leading_to(limited, |_, _| true).into_iter().cloned().collect();
+        // What's generic or a trait's own in one of the old files can have a new body, for a type that only a test has. Whoever calls that has to keep to its
+        // limits. What it calls itself would be another answer about an old file, so then the core is told nothing about it, and says so at the call
+        let is_new_body = |one: &&Text| index.has(one) && !old.contains(one);
+        let is_clear = |one: &Listed| !one.limits.iter().any(|one| matches!((&one.on, &one.fits), (On::Input(_), Fits::Unknown(_))));
+        let mut untold: FxHashMap<Text, String> = FxHashMap::default();
+        let instances: Vec<Listed> = more.functions.iter().filter(|one| seen.contains(&one.file) && !one.only_needs).filter(has_limits).filter_map(|one| {
+            let (bodies, others): (Vec<Text>, Vec<Text>) = one.bodies.iter().filter(is_new_body).cloned().partition(|body| is_clear(one) && !calls_some.contains(body));
+            untold.extend(others.into_iter().map(|body| (body, one.last_name().to_string())));
+            let limits = one.limits.iter().filter(|one| matches!(one.on, On::Input(_))).cloned().collect();
+            (!bodies.is_empty()).then(|| Listed { bodies, limits, file: one.file.clone(), name: format!("{}(for a test)", one.name), is_value: true, ..Listed::default() })
+        }).collect();
+        let own: FxHashSet<&Text> = instances.iter().flat_map(|one| &one.bodies).collect();
+        if look.is_safe && !more.is_safe && let Ok(plan) = &extra.plan {
+            let gets_there = list::gets_to_unsafe(&index, &more.functions, plan, &extra.kept, &seen);
+            let asks = |one: &Listed| !one.limits.is_empty() || one.uses.is_some() || one.bodies.iter().any(|one| calls_some.contains(one));
+            std::iter::zip(&mut more.functions, gets_there).filter(|one| one.1 && is_new(&one.0.file) && asks(one.0)).for_each(|one| _ = one.0.hidden.get_or_insert_with(|| "it may get to something `unsafe`".into()));
+        }
+        // The compiler writes a `main` of its own that calls each test, and those answer for themselves
+        let listed: FxHashSet<&Text> = more.functions.iter().flat_map(|one| &one.bodies).collect();
+        let with_tests: FxHashSet<&PathBuf> = extra.plan.iter().flat_map(|plan| &plan.calls).filter(|one| one.args.iter().any(|one| one == "--test")).map(|one| &one.source).collect();
+        let is_harness = |file: &Text, name: &Text| with_tests.contains(&self.root.join(&**file)) && !listed.contains(name) && library::path_of(name).split("::").skip(1).eq(["main"]);
+        let mut units = more.units;
+        if let (Some(library), Ok(plan)) = (&self.library, &self.plan) {
+            // Those of the tests have been told about their own ones already
+            let own: Vec<Text> = look.units.iter().flat_map(|unit| unit.functions.iter().map(|one| unit.name(one.symbol))).filter(|one| memory::is_own(one)).cloned().collect();
+            memory::hand_on(&mut units, &library.ways, &library::foreign_defined(&plan.foreign), own);
+        }
+        for unit in &mut units {
+            let is_quiet = |unit: &Unit, one: &crate::core::form::Function| {
+                let (name, file) = (unit.name(one.symbol), &unit.files[one.place.file as usize]);
+                one.is_ours && (seen.contains(file) && !own.contains(name) && !old.contains(name) || is_harness(file, name))
+            };
+            let quiet: Vec<usize> = unit.functions.iter().enumerate().filter(|one| is_quiet(unit, one.1)).map(|one| one.0).collect();
+            if !quiet.is_empty() {
+                let unit = Arc::make_mut(unit);
+                quiet.into_iter().for_each(|at| unit.functions[at].is_ours = false);
+            }
+        }
+        // The core only looks for names in the text, and a macro may have written this one
+        for one in more.functions.iter().filter(|one| is_new(&one.file)) {
+            let Some(source) = more.sources.iter().find(|source| source.file == one.file) else { continue };
+            let is_written = |name: &str| source.words.iter().any(|word| *word.0 == *name && (one.first..=one.last).contains(&word.1));
+            let called: BTreeSet<&String> = one.bodies.iter().flat_map(|body| index.names_in(body)).filter_map(|name| untold.get(&name)).filter(|name| !is_written(name)).collect();
+            let why = "a macro has written this, and nobody can tell what happens there";
+            look.loose.extend(called.into_iter().map(|name| Loose { file: one.file.clone(), line: one.first, name: Some(one.name.clone()), what: format!("calls {name}"), why: why.into() }));
+        }
+        drop(old);
+        look.functions.extend(instances);
+        look.functions.extend(more.functions.iter().filter(|one| is_new(&one.file)).cloned());
+        look.loose.extend(more.loose.into_iter().filter(|one| is_new(&one.file)));
+        look.troubles.extend(more.troubles.into_iter().filter(|one| is_new(&one.file)));
+        look.sources.extend(more.sources.into_iter().filter(|one| is_new(&one.file)));
+        look.units.extend(units);
+        if let (Some(library), Ok(plan)) = (&self.library, &self.plan) {
+            look.outside = library.outside_of(&look.units, &plan.foreign);
+            memory::tell(&mut look);
+        }
+        look
+    }
+
+    /// Finds out what cargo wants to have compiled.
+    fn prepare(&mut self, lock: &Option<File>, changed: &[PathBuf]) {
+        self.missed.extend_from_slice(changed);
+        let kept = Kept { folder: self.kept.clone(), lock };
+        if !self.plan.as_ref().is_ok_and(|one| one.is_right(&self.missed)) {
+            self.plan = Plan::of(&self.root, &kept, self.has_extra, &self.missed);
+        }
+    }
+
+    /// `prepare` comes first. `plan`: another one than its own.
+    fn look(&mut self, lock: &Option<File>, named: &[PathBuf], plan: Option<Plan>) -> Look {
+        let changed = &std::mem::take(&mut self.missed)[..];
         let kept = Kept { folder: self.kept.clone(), lock };
         let mut look = Look { shown: Some(library::shown), tables_are_open: true, crashes_plainly: Some(library::crashes_plainly), ..Look::default() };
         let about: Text = if self.root.is_file() { self.root.file_name().unwrap_or_default().to_string_lossy().into() } else { "Cargo.toml".into() };
         let trouble = |what: String| Trouble { file: about.clone(), line: 0, what, is_note: false };
-        let old = self.plan.take().filter(|one| one.is_right(changed));
-        let plan = match old.map_or_else(|| Plan::of(&self.root, &kept, self.has_extra, changed), Ok) {
+        let plan = match plan.map_or_else(|| self.plan.clone(), Ok) {
             Ok(plan) => plan,
             Err(why) => {
                 self.list_unbuilt(&mut look, &kept, named, &why);
@@ -117,23 +259,26 @@ impl Part {
         let mut rounds = Rounds::new(&plan, &kept, changed, &self.known, &mut self.reads);
         let Compiled { mut crates, others, debug, left_out } = rounds.run();
         clock.say("  the compiler");
+        self.names = rounds.names_with_lines(&crates);
         list::list(&mut look, &rounds, &mut crates, &debug, &left_out);
         list::list_unbuilt(&mut look, &rounds, &left_out);
         clock.say("  what people see");
         self.known.forget();
-        look.units = crates.into_iter().flat_map(|one| one.units).chain(others).chain(debug).collect();
-        if let Some((outside, index)) = begun.and_then(|one| one.join().ok()).filter(|one| !one.0.is_empty()) {
-            self.library = Some(Library { of: of.clone(), outside, bodies: Arc::new(StdBodies::new(plan.sysroot.clone(), index)) });
+        let debug = std::iter::zip(debug.0, debug.2).filter(|one| !one.1).map(|one| one.0);
+        look.units = crates.into_iter().filter(|one| !plan.known.contains(&one.call.stem)).flat_map(|one| one.units).chain(others).chain(debug).collect();
+        if let Some((outside, ways, index)) = begun.and_then(|one| one.join().ok()).filter(|one| !one.0.is_empty()) {
+            self.library = Some(Library { of: of.clone(), outside, ways, bodies: Arc::new(StdBodies::new(plan.sysroot.clone(), index)) });
         }
         match self.library.as_ref().filter(|one| one.of == of) {
             Some(library) => {
+                memory::hand_on(&mut look.units, &library.ways, &library::foreign_defined(&plan.foreign), vec![]);
                 look.outside = library.outside_of(&look.units, &plan.foreign);
+            memory::tell(&mut look);
                 look.bodies = Some(library.bodies.clone());
             }
             None => look.troubles.push(trouble("there's no `rustc` here, or it has no library".into())),
         }
         clock.say("  what Rust's own library does");
-        self.plan = Some(plan);
         look
     }
 
@@ -164,6 +309,7 @@ impl Library {
                 library::add_std_override(&mut table, unit.name(one.symbol), &unit.files[one.place.file as usize]);
             }
         }
+        library::add_caught(&mut table, units, &self.ways.panicking);
         Arc::new(table)
     }
 }

@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 const PLACES: usize = 64;
 /// How often it begins again for the same answers.
 const MOST_TIMES: usize = 100;
+/// And how long it goes on with that.
+const MOST_TIME: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[repr(C)]
 struct Shared {
@@ -33,6 +35,8 @@ pub struct Before {
     pub suspects: Vec<u64>,
     /// That didn't help, so there's only one at a time.
     pub is_slow: bool,
+    /// It has gone on like that for a long time. What isn't proven by now won't be.
+    pub is_late: bool,
     /// It breaks down each time, and not over a function: nobody can say anything about the project as it is.
     pub is_hopeless: bool,
     /// The last one had given all answers already.
@@ -46,14 +50,25 @@ pub fn before() -> &'static Before {
     BEFORE.get_or_init(Before::default)
 }
 
-/// How often each thread has begun with something new, or come back to something.
+/// How often each thread has begun with something new, or come back to something, and which one that is.
 static TURNS: [AtomicU64; PLACES] = [const { AtomicU64::new(0) }; PLACES];
+static THREADS: [AtomicU64; PLACES] = [const { AtomicU64::new(0) }; PLACES];
 
-/// How much memory it had when the first proof began. That's what the project itself needs, however big it is.
-static AT_FIRST: OnceLock<usize> = OnceLock::new();
+/// How much memory it had when the proofs began. That's what the project itself needs, however big it is.
+static AT_FIRST: AtomicUsize = AtomicUsize::new(0);
+
+/// From here on, it works on another project, or on another state of it.
+pub fn begins() {
+    AT_FIRST.store(room(), Ordering::SeqCst);
+}
+
+/// A part of the answers is out, and nobody has to find them again.
+pub fn is_further() {
+    let _ = SHARED.get().map(|one| one.rounds.fetch_add(1, Ordering::SeqCst));
+}
 
 /// How many bytes of real memory this process has.
-fn room() -> usize {
+pub fn room() -> usize {
     let text = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
     text.split(' ').nth(1).and_then(|one| one.parse::<usize>().ok()).unwrap_or(0) * 4096
 }
@@ -61,26 +76,31 @@ fn room() -> usize {
 /// Everything here counts what it does and ends in time. If something forgets to, this ends the process, as if it had broken down.
 fn watch() {
     let is_test = cfg!(debug_assertions) && std::env::var_os("HOLDS_BREAK").is_some();
-    // Longer than anything takes, also on a slow machine
+    // Longer than anything takes. Only its own time counts: with many others on this machine, it may not have got any
     let ticks_of_time = if is_test { 10 } else { 100 };
+    let most_time = ticks_of_time * 5 * 4;
     // With a big project, there has to be something left for the proofs
     let (most, least) = if is_test { (300 << 20, 150 << 20) } else { (1900 << 20, 1000 << 20) };
-    let mut before = [(0, 0); PLACES];
+    let mut before = [(0, 0, 0); PLACES];
     for tick in 1u64.. {
         std::thread::sleep(std::time::Duration::from_millis(50));
         let Some(shared) = SHARED.get() else { return };
-        if AT_FIRST.get().is_some_and(|at_first| room() > most.max(at_first + least)) && shared.busy.iter().any(|one| one.load(Ordering::SeqCst) != 0) {
+        if room() > most.max(AT_FIRST.load(Ordering::SeqCst) + least) && shared.busy.iter().any(|one| one.load(Ordering::SeqCst) != 0) {
             shared.is_full.store(1, Ordering::SeqCst);
             std::process::abort();
         }
         if tick % ticks_of_time != 0 {
             continue;
         }
-        for (at, (turn, ticks)) in before.iter_mut().enumerate() {
+        let used: Vec<_> = (0..PLACES).map(|at| if shared.busy[at].load(Ordering::SeqCst) == 0 { (0, false) } else { time_of(THREADS[at].load(Ordering::SeqCst)) }).collect();
+        // They may wait for each other, but not all of them
+        let is_still = std::iter::zip(&before, &used).all(|(old, new)| !new.1 && new.0 <= old.1);
+        for (at, (turn, time, sum)) in before.iter_mut().enumerate() {
             let now = TURNS[at].load(Ordering::SeqCst);
-            *ticks = if shared.busy[at].load(Ordering::SeqCst) != 0 && now == *turn { *ticks + 1 } else { 0 };
-            *turn = now;
-            if *ticks > 3 {
+            let more = if is_still { ticks_of_time * 5 } else { used[at].0.saturating_sub(*time) };
+            *sum = if shared.busy[at].load(Ordering::SeqCst) != 0 && now == *turn { *sum + more } else { 0 };
+            (*turn, *time) = (now, used[at].0);
+            if *sum >= most_time {
                 // It's this one, and none of the others
                 shared.busy.iter().enumerate().filter(|one| one.0 != at).for_each(|one| one.1.store(0, Ordering::SeqCst));
                 std::process::abort();
@@ -89,13 +109,34 @@ fn watch() {
     }
 }
 
+/// How much time this thread has had, in hundredths of a second, and whether it wants more.
+fn time_of(thread: u64) -> (u64, bool) {
+    let text = std::fs::read_to_string(format!("/proc/self/task/{thread}/stat")).unwrap_or_default();
+    // Its name comes before that, and can have anything in it
+    let all: Vec<&str> = text.rsplit(')').next().unwrap_or_default().split_whitespace().collect();
+    let number = |at: usize| all.get(at).and_then(|one| one.parse::<u64>().ok()).unwrap_or(0);
+    (number(11) + number(12), all.first() == Some(&"R"))
+}
+
+/// It's still with the same thing, but it has got further.
+pub fn goes_on() {
+    TURNS[PLACE.with(|one| *one)].fetch_add(1, Ordering::Relaxed);
+}
+
+fn place() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let at = NEXT.fetch_add(1, Ordering::Relaxed) % PLACES;
+    // `PROCESS/task/THREAD`
+    let link = std::fs::read_link("/proc/thread-self").unwrap_or_default();
+    THREADS[at].store(link.file_name().and_then(|one| one.to_str()?.parse().ok()).unwrap_or(0), Ordering::SeqCst);
+    at
+}
+thread_local!(static PLACE: usize = place());
+
 /// Says that this thread is busy with this, as long as `work` takes.
 pub fn busy<R>(with: u64, work: impl FnOnce() -> R) -> R {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    thread_local!(static PLACE: usize = NEXT.fetch_add(1, Ordering::Relaxed) % PLACES);
     let at = PLACE.with(|one| *one);
     let place = SHARED.get().map(|one| &one.busy[at]);
-    AT_FIRST.get_or_init(room);
     // While it works on one function, it may have to look at another one first
     let before = place.map(|one| one.swap(with, Ordering::SeqCst));
     TURNS[at].fetch_add(1, Ordering::SeqCst);
@@ -114,6 +155,9 @@ pub fn break_down(here: &str) {
         Some(":abort") => std::process::abort(),
         Some(":forever") => loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
+        },
+        Some(":busy") => loop {
+            std::hint::black_box(0);
         },
         Some(":memory") => {
             let mut all = vec![];
@@ -135,10 +179,10 @@ pub fn break_down(here: &str) {
 }
 
 pub fn waiting(is_so: bool) {
-    if let Some(shared) = SHARED.get() {
-        shared.rounds.fetch_add(is_so as u64, Ordering::SeqCst);
-        shared.is_waiting.store(is_so as u64, Ordering::SeqCst);
+    if is_so {
+        is_further();
     }
+    let _ = SHARED.get().map(|one| one.is_waiting.store(is_so as u64, Ordering::SeqCst));
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -169,6 +213,7 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
     let mut before = Before::default();
     // Since somebody last got an answer: how often it broke down, over no function, and over several at once
     let (mut times, mut without_reason, mut together) = (0, 0, 0);
+    let mut since = std::time::Instant::now();
     loop {
         shared.busy.iter().chain([&shared.is_waiting, &shared.rounds, &shared.is_full]).for_each(|one| one.store(0, Ordering::SeqCst));
         // Nothing else runs in this process, so the new one can go on with everything as it is
@@ -201,7 +246,8 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
         before.is_quiet = shared.is_waiting.load(Ordering::SeqCst) != 0;
         if shared.rounds.load(Ordering::SeqCst) != 0 {
             (times, without_reason, together) = (0, 0, 0);
-            (before.is_slow, before.is_hopeless) = (false, false);
+            (before.is_slow, before.is_late, before.is_hopeless) = (false, false, false);
+            since = std::time::Instant::now();
         }
         if before.is_hopeless {
             return crate::core::answer::BROKEN;
@@ -220,6 +266,7 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
             }
         }
         before.is_slow = together > 2;
-        before.is_hopeless = without_reason > 1 || times > MOST_TIMES;
+        before.is_hopeless = without_reason > 1 || times > MOST_TIMES || before.is_late;
+        before.is_late = times > 3 && since.elapsed() > MOST_TIME;
     }
 }
