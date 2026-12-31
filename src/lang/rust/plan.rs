@@ -70,6 +70,8 @@ pub struct Plan {
     pub debug_macros: Vec<String>,
     /// Why cargo hasn't come to its end.
     pub trouble: Option<String>,
+    /// The stems of those that are only here for the others to use, see `Plan::on_top_of`.
+    pub known: FxHashSet<String>,
 }
 
 const SCRIPT: &str = r#"#!/bin/sh
@@ -98,7 +100,8 @@ fi
 # it. Nothing comes out, so it asks for all of them every time
 case "$emit" in *link*) into="$HOLDS_PLAN" ;; *) into="$HOLDS_PLAN/now" ;; esac
 { printf '%s\0%s\0' "$rustc" "$PWD"; for a in "$@"; do printf '%s\0' "$a"; done; } > "$into/$crate$mark.call"
-env -0 > "$into/$crate$mark.env"
+# A shell forgets the variables that it has no name for, such as `CARGO_BIN_EXE_with-dash`
+cat "/proc/$$/environ" > "$into/$crate$mark.env"
 [ "$into" = "$HOLDS_PLAN" ] || exit 0
 exec "$rustc" "$@"
 "#;
@@ -211,6 +214,19 @@ impl Plan {
         self.trouble.is_none() && !self.always && changed.iter().all(is_source) && self.marks.iter().all(|(what, old)| mark(what) == *old)
     }
 
+    /// The same crates as in the other plan get compiled just as they are there: with what its build scripts have said and written. Then everything that has
+    /// a name in there means the same here. `None`: some of them aren't the same, because a test wants another feature.
+    pub fn on_top_of(&self, other: &Plan) -> Option<Plan> {
+        let mut new = Plan { known: other.calls.iter().map(|one| one.stem.clone()).collect(), ..self.clone() };
+        for one in &other.calls {
+            let here = new.calls.iter_mut().find(|here| here.stem == one.stem && here.source == one.source)?;
+            *here = Call { is_used: here.is_used, ..one.clone() };
+        }
+        // Whatever else is made from one of these files would be another one of the same name
+        let is_twice = |one: &Call| !new.known.contains(&one.stem) && other.calls.iter().any(|known| known.source == one.source);
+        (!new.calls.iter().any(is_twice)).then_some(new)
+    }
+
     pub fn of(root: &Path, kept: &Kept, has_extra: bool, changed: &[PathBuf]) -> Result<Plan, String> {
         if root.is_file() {
             return of_file(root);
@@ -245,7 +261,7 @@ impl Plan {
         (calls.len() == stems.len()).then_some(())?;
         Some(Plan {
             base: root.into(), rustc: path("rustc")?, sysroot: path("sysroot")?, libdir: path("libdir")?, foreign: foreign(root, kept, &calls), calls, marks,
-            always: is("always")?, has_extra: is("has_extra")?, only_debug_unwinds: is("only_debug_unwinds")?, debug_macros: texts("debug_macros")?, trouble: None,
+            always: is("always")?, has_extra: is("has_extra")?, only_debug_unwinds: is("only_debug_unwinds")?, debug_macros: texts("debug_macros")?, trouble: None, known: FxHashSet::default(),
         })
     }
 }
@@ -458,6 +474,12 @@ fn call(path: &Path, stem: String) -> Option<Call> {
     };
     let mut env: Vec<(String, String)> = read(&path.with_extension("env"))?.iter().filter_map(|one| one.split_once('=')).filter(|one| is_new(one.0, one.1)).map(|one| (one.0.into(), one.1.into())).collect();
     let mut package = env.iter().find(|one| one.0 == "CARGO_MANIFEST_DIR").map_or(folder.clone(), |one| one.1.clone().into());
+    // For a check, a newer cargo only says `placeholder:NAME` where the project's program would be. Nobody builds it, but whoever compiles the tests gets a path
+    if let Some(target) = env.iter().find(|one| one.0 == "CARGO_TARGET_TMPDIR").and_then(|one| Some(Path::new(&one.1).parent()?.join("debug"))) {
+        for (_, value) in env.iter_mut().filter(|one| one.0.starts_with("CARGO_BIN_EXE_")) {
+            *value = value.strip_prefix("placeholder:").map_or(value.clone(), |name| target.join(name).display().to_string());
+        }
+    }
     // `without_unused` stood in for the real one
     if let Ok(real) = std::fs::read_to_string(package.join("instead-of")) {
         folder = if folder == package { real.clone().into() } else { folder };

@@ -9,14 +9,15 @@ use super::needs::Found;
 use super::program::{Fun, Program, Target};
 use super::rules::{Book, Places, Test, names_of};
 use super::words::Needs;
-use crate::lang::{Listed, Look};
+use crate::lang::{Listed, Look, Passing};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const MOST_BYTES: u64 = 32 << 20;
 
@@ -31,6 +32,8 @@ pub struct Saved {
     file: Option<PathBuf>,
     proofs: Mutex<FxHashMap<u64, Box<str>>>,
     new: Mutex<Vec<u64>>,
+    /// When something was written the last time.
+    last: Mutex<Option<Instant>>,
     /// By the address of a unit. It can't be used for another one as long as it's in here.
     units: FxHashMap<usize, (Arc<Unit>, Arc<Marks>)>,
 }
@@ -65,8 +68,42 @@ fn of_unit(unit: &Unit) -> Marks {
     Marks { functions: functions.collect(), globals: globals.collect() }
 }
 
-/// What language parts keep for a project goes after so many days without a change in there.
+/// What language parts keep for a project goes after so many days without a change in there, or if all of them together take more than this.
 const MOST_DAYS: u64 = 14;
+const MOST_KEPT: u64 = 5 << 30;
+/// Somebody may just be working with what's newer than this.
+const HOUR: u64 = 3600;
+
+/// How many seconds ago something in there has changed, and how many bytes there are.
+fn age_and_size(path: &Path) -> (u64, u64) {
+    let Ok(about) = std::fs::symlink_metadata(path) else { return (u64::MAX, 0) };
+    // A clock may have gone backwards
+    let age = about.modified().map_or(0, |one| one.elapsed().map_or(0, |one| one.as_secs()));
+    let inside = std::fs::read_dir(path).into_iter().flatten().flatten().filter(|_| about.is_dir()).map(|one| age_and_size(&one.path()));
+    inside.fold((age, about.len()), |all, one| (all.0.min(one.0), all.1.saturating_add(one.1)))
+}
+
+/// The projects that have been idle for the longest time go first.
+fn tidy(folder: &Path, most: u64) {
+    let mut all: Vec<((u64, u64), PathBuf)> = vec![];
+    for one in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|one| one.file_type().is_ok_and(|one| one.is_dir())) {
+        let name = one.file_name().to_string_lossy().into_owned();
+        if name.split_once('-').is_some_and(|(language, mark)| !language.is_empty() && mark.len() == 16 && mark.bytes().all(|one| one.is_ascii_hexdigit())) {
+            all.push((age_and_size(&one.path()), one.path()));
+        }
+    }
+    all.sort();
+    let mut sum = 0u64;
+    for ((age, size), path) in all {
+        sum = sum.saturating_add(size);
+        if age > MOST_DAYS * 24 * HOUR || sum > most && age > HOUR {
+            sum -= size;
+            // At once, or somebody could find half of it
+            let away = Passing::new(folder);
+            let _ = std::fs::rename(path, away.0.join("old"));
+        }
+    }
+}
 
 impl Saved {
     /// With what earlier calls have left in this folder.
@@ -83,16 +120,14 @@ impl Saved {
                 let (key, proof) = one.strip_suffix('\n')?.split_once(' ')?;
                 Some((u64::from_str_radix(key, 16).ok()?, proof.into()))
             })),
-            // The first call of this program: what others before it have left is of no use any more, and neither is a project that nobody has worked on for a long time
-            Err(_) => for one in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-                let name = one.file_name().to_string_lossy().into_owned();
-                let is_project = name.split_once('-').is_some_and(|(language, mark)| !language.is_empty() && mark.len() == 16 && mark.bytes().all(|one| one.is_ascii_hexdigit()));
-                if name.starts_with("proofs-") {
-                    let _ = std::fs::remove_file(one.path());
-                } else if is_project && one.metadata().is_ok_and(|one| one.is_dir() && one.modified().is_ok_and(|one| one.elapsed().is_ok_and(|one| one.as_secs() > MOST_DAYS * 86400))) {
-                    let _ = std::fs::remove_dir_all(one.path());
-                }
+            // The first call of this program: what others before it have left is of no use any more
+            Err(_) => for one in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|one| one.file_name().to_string_lossy().starts_with("proofs-")) {
+                let _ = std::fs::remove_file(one.path());
             },
+        }
+        let mark = folder.join("tidied");
+        if folder.is_dir() && age_and_size(&mark).0 > HOUR && std::fs::write(mark, "").is_ok() {
+            tidy(&folder, MOST_KEPT);
         }
         Saved { file: Some(file), proofs: Mutex::new(proofs), ..Saved::default() }
     }
@@ -181,16 +216,22 @@ impl Saved {
         let text = json!([answers, calls.collect::<Vec<_>>(), proof.breaks.as_ref().map(verdict_json)]).to_string();
         self.proofs.lock().unwrap().insert(key, text.into());
         self.new.lock().unwrap().push(key);
+        // If this process breaks down, the next one goes on from here
+        let mut last = self.last.lock().unwrap();
+        if last.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(1) {
+            *last = Some(Instant::now());
+            self.write();
+        }
     }
 
     /// For the next call. But if the solver is missing, that's to be repaired, and then there's more to find out.
-    pub fn write(&mut self) {
-        let mut new = std::mem::take(self.new.get_mut().unwrap());
+    pub fn write(&self) {
+        let mut new = std::mem::take(&mut *self.new.lock().unwrap());
         if super::z3::is_missing() {
             new.clear();
         }
         let Some(file) = self.file.as_ref().filter(|_| !new.is_empty()) else { return };
-        let proofs = self.proofs.get_mut().unwrap();
+        let proofs = self.proofs.lock().unwrap();
         let text: String = new.iter().filter_map(|key| Some(format!("{key:016x} {}\n", proofs.get(key)?))).collect();
         // If that doesn't work, the next call only takes longer
         let _ = file.parent().map(std::fs::create_dir_all);
@@ -209,4 +250,30 @@ fn of_listed(one: &Listed) -> u64 {
 /// Which function of the project is it, whatever else has changed?
 pub fn name_of(one: &Listed) -> u64 {
     mark((&one.file, &one.name)).max(1)
+}
+
+#[test]
+fn the_oldest_goes_if_there_is_too_much() {
+    let top = Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let make = |name: &str, hours: u64| {
+        std::fs::create_dir_all(top.0.join(name).join("in")).unwrap();
+        std::fs::write(top.0.join(name).join("in/file"), [0; 100_000]).unwrap();
+        for one in ["in/file", "in", ""] {
+            std::fs::File::open(top.0.join(name).join(one)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(hours * HOUR)).unwrap();
+        }
+    };
+    // Two of them have room enough. What's new stays in any case, and so does what isn't a project
+    for (at, hours) in [0, 0, 0, 2, 3].into_iter().enumerate() {
+        make(&format!("c-000000000000000{at}"), hours);
+    }
+    make("other", 2000);
+    let left = || (0..5).filter(|at| top.0.join(format!("c-000000000000000{at}/in/file")).exists()).collect::<Vec<_>>();
+    tidy(&top.0, 450_000);
+    assert_eq!(left(), [0, 1, 2, 3]);
+    tidy(&top.0, 250_000);
+    assert_eq!(left(), [0, 1, 2]);
+    make("c-0000000000000004", 24 * MOST_DAYS + 1);
+    tidy(&top.0, u64::MAX);
+    assert_eq!(left(), [0, 1, 2]);
+    assert!(top.0.join("other/in/file").exists());
 }

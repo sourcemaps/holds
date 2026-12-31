@@ -12,6 +12,8 @@ pub struct Rusts<'a> {
     /// What the files of the project are called. For somebody else's crate, there are none.
     pub names: &'a FxHashMap<PathBuf, Text>,
     pub copy: Option<&'a Copy>,
+    /// The files of the project's other crates, and their copies.
+    pub others: &'a FxHashMap<PathBuf, Text>,
 }
 
 /// Nobody can see what's in there, and it can be a function.
@@ -23,7 +25,7 @@ const TOO_HIGH: &str = "is a number of 128 bits that's never 0, and that isn't r
 impl Dialect for Rusts<'_> {
     fn ours(&self, file: &str) -> Option<Text> {
         let path = direct(Path::new(file));
-        self.names.get(&self.copy.map_or(path.clone(), |one| one.real(&path))).cloned()
+        self.names.get(&self.copy.map_or(path.clone(), |one| one.real(&path))).or_else(|| self.others.get(&path)).cloned()
     }
 
     fn address(&self, name: &str) -> Address {
@@ -52,15 +54,16 @@ impl Dialect for Rusts<'_> {
     fn special(&self, of: &Composite, types: &mut Types) -> Option<Type> {
         let name = of.name;
         let hidden = |why: &str, has_code| Some(Type::Unknown { size: of.size, why: why.into(), has_code });
+        // `Rc<dyn Any>`, `&RefCell<dyn Debug>`, or a struct with one at its end: wherever it lies, it can be a stranger's
+        if name.starts_with("dyn ") || name.starts_with("(dyn ") {
+            return hidden("is a `dyn`, and that can be anything", true);
+        }
         let base = types.metadata.get(of.id).id("baseType");
         if types.metadata.get(of.id).raw("tag") == Some("DW_TAG_pointer_type") {
-            // `&Cell<u8>`: whoever has it may change what's in there
-            if name.starts_with('&') && !name.starts_with("&mut ") && has_inside(types, base, "UnsafeCell<", 0) {
-                let access = if may_change_at_any_time(types, base, 0) { Access::Shared } else { Access::Many };
-                let to = types.of(base);
-                return Some(Type::Address { to, may_be_null: false, access });
-            }
-            return None;
+            // `&Cell<u8>`: whoever has it may change what's in there. For `Box<Cell<u8>>` and `&mut Cell<u8>` that's only one, but there can be a `&` around it
+            let access = access_to(types, base).filter(|_| name.starts_with('&') || name.starts_with("alloc::boxed::Box<"))?;
+            let to = types.of(base);
+            return Some(Type::Address { to, may_be_null: false, access });
         }
         let owner = ["&mut ", "&", "alloc::boxed::Box<", "*const ", "*mut "].into_iter().find(|one| name.starts_with(one));
         if let Some(owner) = owner.filter(|_| of.scope.is_empty() || name.starts_with("alloc::boxed::")) {
@@ -83,7 +86,7 @@ impl Dialect for Rusts<'_> {
         let params = types.params(of.id);
         let param = |at: usize| params.get(at).and_then(|one| one.1);
         // Numbers of the library of which some never come up: the compiler relies on that
-        if of.scope == "core::num::niche_types" {
+        if of.scope == "core::num::niche_types" || path == "core::time::Nanoseconds" {
             let Type::Num { bits, signed, shown, .. } = types.fields(of.id).first().map(|one| types.all[one.ty as usize].clone())? else { return None };
             if bits > 127 && !signed {
                 return hidden(TOO_HIGH, false);
@@ -107,8 +110,9 @@ impl Dialect for Rusts<'_> {
                 let item = types.params(list).first()?.1;
                 let place = |what: &str| member(types, list, what, 0).map(|one| one.0);
                 let (address_at, count_at, room_at) = (place("pointer")?, place("len")?, place("cap"));
+                let access = access_to(types, item).unwrap_or(Access::Alone);
                 let item = types.of(item);
-                return Some(Type::List { size: of.size, address_at, count_at, room_at, item, is_text, access: Access::Alone });
+                return Some(Type::List { size: of.size, address_at, count_at, room_at, item, is_text, access });
             }
             "core::num::nonzero::NonZero" => {
                 let number = types.of(param(0));
@@ -118,16 +122,19 @@ impl Dialect for Rusts<'_> {
                 }
             }
             // Whoever has one of these counts itself, so neither number is ever 0
-            "alloc::rc::Rc" | "alloc::sync::Arc" if of.size == 8 => {
+            "alloc::rc::Rc" | "alloc::sync::Arc" | "alloc::rcs::rc::Rc" | "alloc::rcs::arc::Arc" if of.size == 8 => {
                 let inner = types.metadata.get(member(types, of.id, "pointer", 0)?.1).id("baseType");
                 let inner = types.metadata.get(inner?).id("baseType")?;
                 let (scope, size) = (types.metadata.get(inner).text("name").to_string(), types.size(Some(inner)));
                 let mut fields = types.fields(inner);
+                // What lies in an `Arc` stays as it is as long as somebody has it. Others only change the counts, and each look at one of these is atomic: then
+                // everything counts as new anyway
+                let stays = name.starts_with("Rc") || member(types, inner, "data", 0).is_some_and(|one| !may_change_at_any_time(types, types.metadata.get(one.1).id("baseType"), 0));
                 let count = Type::Num { bits: 64, signed: false, only: Some([(1, i64::MAX as i128)].into()), shown: Shown::Number };
                 let count = types.add(count);
                 fields.iter_mut().filter(|one| matches!(&*one.name, "strong" | "weak")).for_each(|one| one.ty = count);
                 let to = types.add(Type::Struct { name: scope.into(), size, fields });
-                return Some(Type::Address { to, may_be_null: false, access: if name.starts_with("Rc") { Access::Many } else { Access::Shared } });
+                return Some(Type::Address { to, may_be_null: false, access: if stays { Access::Many } else { Access::Shared } });
             }
             // Only one thread ever has these, so nothing in there changes by itself: whoever gets to it through an address has it as `Many`
             "core::cell::Cell" => {
@@ -186,7 +193,7 @@ fn may_change_at_any_time(types: &Types, id: Option<u32>, depth: u32) -> bool {
     let Some(id) = id else { return false };
     let one = types.metadata.get(id);
     let name = one.text("name");
-    if depth > 12 || name.starts_with("UnsafeCell<") {
+    if depth > 100 || name.starts_with("UnsafeCell<") {
         return true;
     }
     if one.raw("tag") == Some("DW_TAG_pointer_type") {
@@ -196,6 +203,11 @@ fn may_change_at_any_time(types: &Types, id: Option<u32>, depth: u32) -> bool {
         return types.params(id).first().is_none_or(|one| may_change_at_any_time(types, one.1, depth + 1));
     }
     may_change_at_any_time(types, one.id("baseType"), depth + 1) || types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| may_change_at_any_time(types, Some(one), depth + 1))
+}
+
+/// Who can change such a value where many have its address? Nothing if there's no cell in it.
+fn access_to(types: &Types, id: Option<u32>) -> Option<Access> {
+    has_inside(types, id, "UnsafeCell<", 0).then(|| if may_change_at_any_time(types, id, 0) { Access::Shared } else { Access::Many })
 }
 
 /// Is there something with this name in the value itself, not behind an address?

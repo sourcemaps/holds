@@ -26,8 +26,10 @@ pub struct Answer {
     /// Does it really get to something that its line doesn't allow? Only asked if it calls such a thing.
     pub breaks: Option<Verdict>,
     pub types: Vec<Question>,
-    /// What the answers in `types` take for granted, because nobody checks it: `p points to something valid wherever it's followed`.
-    pub assumes: Option<String>,
+    /// What its answers take for granted, because nobody checks it: `p points to something valid wherever it's followed`.
+    pub points: Option<String>,
+    /// The same for something that the project shows to others: `nobody outside changes what's in table`. Also what's below this function relies on that.
+    pub assumes: Vec<String>,
     /// Something about it takes longer, and it isn't said before that's known, too.
     pub is_missing: bool,
 }
@@ -75,7 +77,10 @@ impl Answer {
             (one, other) => *one = one.take().or(other),
         }
         self.is_missing |= other.is_missing;
-        self.assumes = self.assumes.take().or(other.assumes);
+        self.points = self.points.take().or(other.points);
+        self.assumes.extend(other.assumes);
+        self.assumes.sort();
+        self.assumes.dedup();
         other.types.into_iter().for_each(|one| self.add(one));
     }
 
@@ -129,9 +134,12 @@ impl Answer {
         if !self.types.is_empty() {
             let each: Vec<String> = self.types.iter().map(|one| format!("{{{}}}", one.json())).collect();
             said += &format!(r#", "types": [{}]"#, each.join(", "));
-            if let Some(assumes) = &self.assumes {
-                said += &format!(r#", "assumes": {}"#, text(assumes));
-            }
+        }
+        // A function without any line promises nothing about what it's handed
+        let points = self.points.iter().filter(|_| !self.types.is_empty() || self.allowed.is_some());
+        let assumes: Vec<&str> = points.chain(&self.assumes).map(|one| &**one).collect();
+        if !assumes.is_empty() {
+            said += &format!(r#", "assumes": {}"#, text(&assumes.join(", and ")));
         }
         said + "}"
     }

@@ -36,6 +36,10 @@ pub struct Unit {
     pub begins: Vec<SymId>,
     /// Globals that others can change, but no function in them ever gets exchanged for another one, such as the one that a `LazyLock` of Rust calls.
     pub steady: Vec<SymId>,
+    /// Globals that others could change, but the language part takes them for constant, and what that takes for granted: `nobody outside changes what's
+    /// in table`. Each answer that has one of them somewhere below it says so (`Answer::assumes`). It can also be a function that takes this for granted.
+    /// If a start calls that one, the reader itself names whoever looks at what the start sets, as it knows who can come in between.
+    pub assumed: Vec<(SymId, Text)>,
     /// Its globals are `Access::Many`: what a function has read or written there stays the same until something is written through an address that
     /// may lead there, or until something runs that nobody can see. As for every `Many`, a harmless `Unknown` has to stand in front of whatever
     /// waits for others. `false`: they're `Access::Shared`, and every look gives something new.
@@ -45,7 +49,7 @@ pub struct Unit {
     /// `false`: the language makes sure that nobody ever looks at that.
     pub shows_unset: bool,
     /// In this language nobody checks an address, as in C. A `Type::Address` only counts where a function gets it itself: it's taken for one that leads to
-    /// such a thing, and the answer says so (`Answer::assumes`). It may be one of many, so nobody knows what lies beside it. And an address or a function
+    /// such a thing, and the answer says so (`Answer::points`). It may be one of many, so nobody knows what lies beside it. And an address or a function
     /// (`Type::Code`) that comes from outside can be null as well. That only matters to whoever asks: following it or calling it says that it's there.
     pub raw_addresses: bool,
     /// Variables without a body here, such as C's `extern int x`. If no unit has one, nobody knows what's in it, and others can change it at any time.
@@ -538,6 +542,10 @@ impl Function {
         let steps = || self.blocks.iter().flat_map(|one| &one.steps);
         let params = || self.params.iter().chain(self.blocks.iter().flat_map(|one| &one.params));
         let of = |reg| params().find(|one| one.0 == reg).map(|one| one.1.clone()).or_else(|| steps().filter_map(|one| one.what.written()).find(|one| one.0 == reg).map(|one| one.1));
-        self.blocks.iter().find_map(|one| if let End::Give(Some(val)) = &one.end { val.kind(of) } else { None })
+        self.blocks.iter().find_map(|one| match &one.end {
+            End::Give(Some(val)) => val.kind(of).filter(|one| *one != Kind::Nothing),
+            End::Give(None) => Some(Kind::Nothing),
+            _ => None,
+        })
     }
 }

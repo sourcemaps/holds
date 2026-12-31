@@ -166,7 +166,7 @@ impl Bodies for StdBodies {
     }
 
     fn find(&self, name: &str) -> Option<Arc<Unit>> {
-        let read = |text: &str| Arc::new(crate::llvm::read(text, &Rusts { base: Path::new(""), names: &FxHashMap::default(), copy: None }));
+        let read = |text: &str| Arc::new(crate::llvm::read(text, &Rusts { base: Path::new(""), names: &FxHashMap::default(), others: &FxHashMap::default(), copy: None }));
         if super::library::does(name) == Some(Does::Nothing) {
             // Until 1.86, everything that gets memory looks at this byte. The compiler only makes it when it links a program
             return Some(read(&format!("@{name} = global i8 0\n")));

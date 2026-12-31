@@ -37,8 +37,10 @@ fn main() {
         _ if has("--version") || has("-V") => say(env!("CARGO_PKG_VERSION")),
         Some((Some("help"), _)) => say(shown::HELP),
         Some((Some("version"), _)) => say(env!("CARGO_PKG_VERSION")),
-        Some((Some("check"), [])) => alone::guarded(|| check(&[".".into()], look)),
-        Some((Some("check"), files)) => alone::guarded(|| check(files, look)),
+        Some((Some("check"), files)) => {
+            let (here, done) = ([PathBuf::from(".")], nameless(&kept()));
+            alone::guarded(|| check(if files.is_empty() { &here } else { files }, look, done.as_ref()))
+        }
         Some((Some("get-prover"), [])) => prover::fetch(),
         Some((Some("serve"), [project])) => {
             let told = nameless(&kept());
@@ -137,15 +139,20 @@ fn commented(folder: &Path, languages: &[Box<dyn Language>], found: &mut Vec<(us
     }
 }
 
-/// `look` is for people: whether they want to see everything, and in colors.
-fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
+/// `look` is for people: whether they want to see everything, and in colors. `done`: what's known about the first projects, if a process before this
+/// one broke down over a later one. For each of them, there are all of its answers, and then a line with how bad it is.
+fn check(files: &[PathBuf], look: Option<(bool, bool)>, mut done: Option<&File>) -> i32 {
     let mut shown = look.map(|(is_all, is_colored)| Shown::new(is_all, is_colored));
     let languages = lang::all();
     let mut projects: BTreeMap<(usize, PathBuf), Asked> = BTreeMap::new();
     let mut number = FINE;
     let mut saved = Saved::open(kept());
-    // It all goes out at once: if this breaks down over a later project, the next process begins with the first one again
+    // It all goes out at once, in one order
     let mut lines = String::new();
+    let mut show = |line: &str| match &mut shown {
+        Some(shown) => shown.add(line),
+        None => lines += &format!("{line}\n"),
+    };
     for file in files {
         let file = whole(file);
         if file.is_dir() {
@@ -186,8 +193,26 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
         projects.entry((at, real.clone())).or_default().files.push(moved(&file, &root, &real));
     }
     let is_one = projects.len() < 2;
-    for ((language, root), Asked { files, folders }) in projects {
+    let mut old = String::new();
+    let _ = done.as_mut().map(|one| one.rewind().and_then(|()| one.read_to_string(&mut old)));
+    // It may have broken down in the middle of writing
+    let (mut count, mut known, mut size) = (0, vec![], 0);
+    for line in old.split_inclusive('\n') {
+        known.push(line.trim_end());
+        if let Ok(one) = line.trim_end().parse() {
+            known.pop();
+            known.drain(..).for_each(&mut show);
+            (number, count) = (worse(number, one), count + 1);
+            size = line.as_ptr() as usize + line.len() - old.as_ptr() as usize;
+        }
+    }
+    let _ = done.as_mut().map(|one| one.set_len(size as u64).and_then(|()| one.seek(std::io::SeekFrom::Start(size as u64))));
+    let many = projects.len();
+    for (at, ((language, root), Asked { files, folders })) in projects.into_iter().enumerate().skip(count) {
         let mut clock = Clock::new();
+        if !is_one && std::io::stderr().is_terminal() {
+            eprint!("\r\x1b[K{} of {many}: {}", at + 1, root.display());
+        }
         // Nothing named means the whole project
         let named = if folders.is_empty() || root.is_file() { &files[..] } else { &[] };
         let mut project = open(&*languages[language], &root);
@@ -209,6 +234,7 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
             files.iter().enumerate().filter(|one| !seen.contains(&one.0)).map(|one| one.1.clone()).collect()
         };
         let mut left = unread(&look, &said.lines);
+        drop(look);
         // The whole project may be without what only its tests need. That gets read if somebody asks for it by name
         if named.is_empty() && !left.is_empty() && !alone::before().is_hopeless {
             let look = project.look(&left, &[]);
@@ -225,15 +251,17 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
             said.lines.push((file, trouble_json(&trouble)));
             said.number = BROKEN;
         }
-        for (_, line) in said.lines {
-            // With several projects, a file's name alone doesn't say which one it is
-            let line = if is_one { line } else { format!(r#"{{"project": {}, {}"#, serde_json::Value::from(base.display().to_string()), &line[1..]) };
-            match &mut shown {
-                Some(shown) => shown.add(&line),
-                None => lines += &(line + "\n"),
-            }
-        }
+        // With several projects, a file's name alone doesn't say which one it is
+        let named = |line: String| if is_one { line } else { format!(r#"{{"project": {}, {}"#, serde_json::Value::from(base.display().to_string()), &line[1..]) };
+        let new: Vec<String> = said.lines.into_iter().map(|one| named(one.1)).collect();
+        new.iter().for_each(|one| show(one));
         number = worse(number, said.number);
+        if done.as_mut().is_some_and(|one| one.write_all((new.iter().map(|one| format!("{one}\n")).collect::<String>() + &format!("{}\n", said.number)).as_bytes()).is_ok()) {
+            alone::is_further();
+        }
+    }
+    if !is_one && std::io::stderr().is_terminal() {
+        eprint!("\r\x1b[K");
     }
     let _ = std::io::stdout().write_all(shown.map_or(lines, |mut one| one.text(number)).as_bytes());
     number

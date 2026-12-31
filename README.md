@@ -63,13 +63,34 @@ Every version is built on GitHub from the code that you see here. `gh attestatio
 | `// holds: gives 1..=12` | which values it returns |
 | `month: u8 /* holds: 1..=12 */` | which values may come in; every call is checked |
 
-Words for `uses`: `arguments`, `clock`, `computer`, `environment`, `exit`, `files`, `folder`, `keyboard`, `network`, `prints`, `process`, `programs`, `random`, `terminal`, `threads`, `user`, `waits`.
+Words for `uses`:
+
+| Word | What it covers |
+|---|---|
+| `files` | reading, writing, looking for or watching files and folders |
+| `folder` | asking for the current folder, changing it, or making a full path from it |
+| `network` | talking to other computers, looking up their names |
+| `clock` | the time, the date and this machine's time zone |
+| `random` | chance, also in made-up names such as those of temporary files, or in the order of a `HashMap` |
+| `waits` | stopping for a time, or until another thread or program has done something: `sleep`, `join`, `recv`, a time limit. Not a lock that's only there to protect data |
+| `threads` | starting threads |
+| `programs` | starting other programs. Waiting for them is `waits` |
+| `prints` | writing to the output |
+| `keyboard`, `terminal` | reading what's typed, asking for or changing the terminal |
+| `arguments`, `environment` | what the program was started with |
+| `user`, `computer` | who runs it, and on what machine |
+| `process` | changing something for the whole program, such as what happens on a signal |
+| `exit` | ending the program |
+
+Each word also covers how the library does it: opening `"notes.txt"` is `files`, and not `folder` as well. Getting memory never counts.
 
 ## Answers
 
 - **ok**: it found no way to break it, and it looked at all of them.
 - **WRONG**: there's an input that breaks it, or a use that you didn't allow.
 - **open**: it can't tell, and says why. That's no mistake in your code.
+
+If an "ok" rests on something that nobody checks, it says so: `holds check --all` shows what.
 
 ```
 holds check                  check the whole project, and show what's wrong or open
@@ -88,7 +109,7 @@ It ends with 0 if everything holds, 1 if something is wrong, 2 if something is o
 ## What it can't do yet
 
 - **Generic functions:** it checks them for the types that your project uses them with. In a library that nobody calls, they stay open.
-- **Tests and other systems:** functions that only tests have, or that `#[cfg(..)]` leaves out here, stay open.
+- **Other systems:** what `#[cfg(..)]` leaves out here stays open. Files in `tests/`, `examples/` and `benches/` are checked, but not what's only there for `#[cfg(test)]`.
 - **Shared data:** what's behind a lock, a raw pointer or an `.await` is often open.
 - **Loops and big sums:** if a proof takes too long, the answer is open, never a guess.
 - **C code that you link:** it can't look inside.

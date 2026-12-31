@@ -36,8 +36,8 @@ pub struct Raw {
 
 /// So that a number behind `!dbg` can be told apart from a place.
 const NUMBER: u32 = u32::MAX;
-/// With `-ffast-math`, nobody can say what comes out.
 const TOO_WIDE: &str = "something that's too wide to work with";
+/// With `-ffast-math`, nobody can say what comes out.
 const ANY_WAY: &str = "decimals that may be rounded in any way";
 
 fn number(text: Option<&str>) -> Option<u32> {
@@ -123,7 +123,18 @@ fn inputs(about: u32, params: &[Param], types: &mut Types) -> (Result<Vec<Input>
     let mut found = vec![];
     let mut at = params.iter().take_while(|one| one.is_answer).count();
     for (number, id) in all.enumerate() {
-        let (ty, size) = (types.of(id), types.size(id));
+        let (mut ty, mut size) = (types.of(id), types.size(id));
+        // In `int f(x) short x; { .. }`, callers hand over an `int`, and a `double` for a `float`
+        if let Some(wide) = params.get(at).map(|one| one.ty.kind()).filter(|one| one.size() > size) {
+            let wide = match (&types.all[ty as usize], wide) {
+                (Type::Num { signed, shown, .. }, Kind::Num(bits)) => Some((Type::Num { bits, signed: *signed, only: None, shown: *shown }, bits)),
+                (Type::Float { .. }, Kind::Float(bits)) => Some((Type::Float { bits }, bits)),
+                _ => None,
+            };
+            if let Some((wide, bits)) = wide {
+                (ty, size) = (types.add(wide), bits as u64 / 8);
+            }
+        }
         let of_llvm = params.get(at).map_or("", |one| {
             let name = one.name.as_str();
             name.strip_suffix(".0").or_else(|| name.strip_suffix(".coerce0")).or_else(|| name.strip_suffix(".coerce")).unwrap_or(name)
@@ -1217,7 +1228,11 @@ impl<'a> Reader<'_, 'a> {
                 // Out of two that are no numbers comes any that's no number, as with every sum
                 self.step(What::FloatMath { to: reg, op: FloatMath::Add, bits: from, a: Val::Reg(one), b: Val::Float(1 << (from - 1), from) });
             } else if let (true, Val::Num(kinds, _)) = (is("is.fpclass"), arg(1)) {
-                if !self.is_of_kind(reg, arg(0), from, kinds as u32) {
+                // With such an option, the compiler may take it for granted that there's none
+                let is_left_out = |of: u128, mark: &str| kinds & of != 0 && memchr::memmem::find(self.module.text, mark.as_bytes()).is_some();
+                if is_left_out(3, r#""no-nans-fp-math"="true""#) || is_left_out(1 << 2 | 1 << 9, r#""no-infs-fp-math"="true""#) {
+                    self.unreadable(to, ty, ANY_WAY);
+                } else if !self.is_of_kind(reg, arg(0), from, kinds as u32) {
                     self.unreadable(to, ty, "a question about the kind of a decimal");
                 }
             } else if is("copysign") {

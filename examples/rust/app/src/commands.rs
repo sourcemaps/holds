@@ -78,7 +78,7 @@ pub fn render_stats(records: &[Record]) -> String {
     counts.into_iter().map(|(p, n)| format!("p{p}: {n}")).collect::<Vec<_>>().join(", ")
 }
 
-// holds: uses programs
+// holds: uses programs, waits
 pub fn run_external(program: &str, args: &[String]) -> Result<i32, String> {
     let status = Command::new(program).args(args).status().map_err(|e| e.to_string())?;
     Ok(status.code().unwrap_or(1))

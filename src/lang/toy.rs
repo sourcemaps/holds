@@ -46,7 +46,7 @@ impl Project for ToyProject {
 
 /// What the language's own library does. Whatever isn't in here is open.
 fn library() -> FxHashMap<Text, Outside> {
-    let one = |name: &str, needs: &str, calls_handed, does| (name.into(), Outside { needs: Needs::word(needs).unwrap_or_default(), open: None, calls_handed, does });
+    let one = |name: &str, needs: &str, calls_handed, does| (name.into(), Outside { needs: Needs::word(needs).unwrap_or_default(), calls_handed, does, ..Outside::default() });
     [one("clock", "clock", false, Does::Answers), one("print", "prints", false, Does::Nothing), one("crash", "", false, Does::Crashes), one("each", "", true, Does::Anything), one("tries", "", true, Does::Answers), one("shows", "", true, Does::Nothing)].into_iter().collect()
 }
 
@@ -473,8 +473,9 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::{Big, Compare, Does, End, Function, Global, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Turn, Type, Unit, Val, What, Who};
     use crate::core::answer::Answer;
-    use crate::core::check::answers;
+    use crate::core::check::{answers, answers_with};
     use crate::core::form::Is;
+    use crate::core::saved::Saved;
     use crate::lang::Source;
     use std::sync::Arc;
 
@@ -1358,13 +1359,39 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             assert_eq!(reads(false, 4, who), "Mistake(\"whatever it gets\")");
             assert_eq!(reads(true, 0, who), if who == "itself" { "Mistake(\"a = null\")" } else { "Ok" });
         }
-        assert!(reads(true, 4, "nobody").starts_with("Unsure(\"looks beside"));
-        assert!(reads(true, -4, "nobody").starts_with("Unsure(\"looks beside"));
-        assert!(reads(true, 2, "nobody").starts_with("Unsure(\"looks beside"));
+        // What lies beside it is there, too, and can be anything
+        assert_eq!([4, -4, 2].map(|far| reads(true, far, "nobody")), ["Ok"; 3]);
         let mut look = super::look("main.toy", "fn f(a: box, n: number, b: box) -> 0..0 = 0");
-        assert_eq!(answers(&look)[0].assumes, None);
+        assert_eq!(answers(&look)[0].points, None);
         Arc::get_mut(&mut look.units[0]).unwrap().raw_addresses = true;
-        assert_eq!(answers(&look)[0].assumes.as_deref(), Some("a and b point to something valid wherever they're followed"));
+        assert_eq!(answers(&look)[0].points.as_deref(), Some("a and b point to something valid wherever they're followed"));
+    }
+
+    /// What the language part takes for granted about a global goes along to everybody who has it somewhere below.
+    #[test]
+    fn assumptions_go_along() {
+        let mut look = super::look("main.toy", "keep n = 3\nfn reads() -> 3..3 = n\nfn through() -> 4..4 = reads() + 1\nfn other() -> 3..3 = 3\nfn alone() uses nothing = n");
+        let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+        unit.globals[0].is_constant = true;
+        unit.globals[0].parts = vec![(0, Val::Num(3, 64), Kind::Num(64))];
+        unit.assumed.push((unit.globals[0].symbol, "nobody changes n".into()));
+        let mut saved = Saved::default();
+        for _ in 0..2 {
+            let all: Vec<String> = answers_with(&look, &mut saved, None).iter().flat_map(Answer::lines).collect();
+            let assumes = |at: usize| all[at].contains("\"assumes\": \"nobody changes n\"");
+            assert_eq!([0, 1, 2, 3].map(assumes), [true, true, false, true], "{all:#?}");
+            assert!(all[1].contains("\"ok\"") && all[3].contains("\"kept\""), "{all:#?}");
+        }
+        drop(saved);
+        // A function can take it for granted as well. If a start calls it, only the reader knows what follows from that
+        for (is_start, right) in [(false, [true, true, false, false]), (true, [true, false, false, false])] {
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            let reads = unit.functions[1].symbol;
+            unit.assumed = vec![(reads, "nobody changes n".into())];
+            unit.begins = if is_start { vec![reads] } else { vec![] };
+            let all = answers(&look);
+            assert_eq!([1, 2, 3, 4].map(|at: usize| !all[at].assumes.is_empty()), right);
+        }
     }
 
     #[test]

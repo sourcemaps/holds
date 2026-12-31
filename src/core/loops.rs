@@ -273,7 +273,7 @@ impl Machine<'_> {
 
     fn as_a_whole(&mut self, path: &mut Path, first: BlockId, inside: &FxHashSet<BlockId>, todo: &mut Vec<Path>, outer: Until, arrived: &mut Vec<Path>) -> Res<()> {
         let depth = path.frames.len();
-        let round = Until::Round { depth, first, inside };
+        let round = Until::Round { depth, first, inside, given: outer.given() };
         let mut changes: Vec<Change> = vec![];
         let mut guesses: Vec<Guess> = vec![];
         let mut numbers: Vec<Guess> = vec![];

@@ -4,7 +4,7 @@
 use super::check::{BROKE_DOWN, Clock};
 use super::circles::Circles;
 use super::facts::Found;
-use super::form::{BlockId, Field, HIDDEN_CODE, Kind, Part, SymId, Text, Type, TypeId, Unit, What, Who, behind, parts_of};
+use super::form::{BlockId, Field, HIDDEN_CODE, Kind, Part, Reg, SymId, Text, Type, TypeId, Unit, What, Who, behind, parts_of};
 use super::loops;
 use super::memory::{Atom, Memory, NEVER_SET, Source, Value, Way, shown};
 use super::program::{Fun, Names, Program, Target, function};
@@ -290,7 +290,7 @@ impl<'a> Prover<'a> {
         if alone::before().greedy.contains(&mark) {
             return self.gave_none(at, work::TOO_MUCH);
         }
-        if alone::before().guilty.contains(&mark) {
+        if alone::before().guilty.contains(&mark) || alone::before().is_late {
             return self.broken(at);
         }
         let prove = || {
@@ -1138,6 +1138,12 @@ impl Machine<'_> {
     /// What this function gives according to its own lines, for which it isn't looked into. None: they aren't known to be right.
     pub fn lines_say(&mut self, path: &mut Path, fun: Fun, args: &[Value]) -> Res<Option<Vec<Rule>>> {
         if self.checks.trusted.get(&fun) != Some(&true) {
+            return Ok(None);
+        }
+        // The proof of its lines took for granted that addresses are good wherever it follows them. Whoever hands on what it got itself relies on that, too
+        let unit = self.unit(fun.0);
+        let is_good = |(arg, (_, kind)): (&Value, &(Reg, Kind))| pieces_of(std::slice::from_ref(arg)).iter().all(|one| self.is_as_handed(&path.memory, one.val, *kind == Kind::Address));
+        if unit.raw_addresses && !std::iter::zip(args, &function(&unit, fun).params).all(is_good) {
             return Ok(None);
         }
         let rules = self.checks.book.rules[&fun].clone();

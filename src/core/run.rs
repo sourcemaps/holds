@@ -89,10 +89,10 @@ pub struct Machine<'a> {
     pub leaves: FxHashMap<(Source, u32), Term>,
     /// Numbers that nobody knows: the how manieth it is on its path, how wide, and whether it was ever set.
     pub loose: FxHashMap<(u32, u8, Option<(u128, u128)>), Term>,
+    /// Of those, the ones that nobody knows anything about, not even their type, and as what somebody has looked at them first.
+    pub untyped: FxHashMap<Term, Option<Kind>>,
     /// What each function gives back, as far as somebody has called it.
     gives: FxHashMap<Fun, Option<Kind>>,
-    /// Of those, the ones that nobody knows anything about, not even their type.
-    pub untyped: FxHashSet<Term>,
     /// What somebody needs who looks into these: C's `environ` has the environment in it.
     pub needing: FxHashMap<Obj, Needs>,
     /// The variables that say how long something is.
@@ -205,10 +205,21 @@ impl Path {
 #[derive(Clone, Copy)]
 pub enum Until<'r> {
     End,
-    /// Once around this loop: how many functions deep it is, its first block, and all of its blocks.
-    Round { depth: usize, first: BlockId, inside: &'r FxHashSet<BlockId> },
+    /// Once around this loop: how many functions deep it is, its first block, and all of its blocks. Somebody further out may still wait for `given`.
+    Round { depth: usize, first: BlockId, inside: &'r FxHashSet<BlockId>, given: Option<usize> },
     /// Until the function that's so many functions deep has given its answer.
     Given(usize),
+}
+
+impl Until<'_> {
+    /// How deep the function is whose answer somebody waits for, also from inside of a loop.
+    pub fn given(self) -> Option<usize> {
+        match self {
+            Until::End => None,
+            Until::Round { given, .. } => given,
+            Until::Given(depth) => Some(depth),
+        }
+    }
 }
 
 /// Where it leads to call a function on the side.
@@ -266,7 +277,7 @@ impl<'a> Machine<'a> {
             instead_of: FxHashMap::default(),
             leaves: FxHashMap::default(),
             loose: FxHashMap::default(),
-            untyped: FxHashSet::default(),
+            untyped: FxHashMap::default(),
             needing: FxHashMap::default(),
             gives: FxHashMap::default(),
             lengths: vec![],
@@ -528,7 +539,7 @@ impl<'a> Machine<'a> {
             };
             match done {
                 Ok(Next::Goes) => {
-                    if let Until::Given(depth) = until && path.frames.len() < depth {
+                    if until.given().is_some_and(|depth| path.frames.len() < depth) {
                         return arrived.push(path);
                     }
                     if path.frames.last().is_none_or(|one| one.step > 0) {
@@ -912,7 +923,10 @@ impl<'a> Machine<'a> {
                 if !is_harmless {
                     return Err(Stop::GiveUp(why.clone()));
                 }
-                self.others_change(&mut path.memory, None)?;
+                // In an example, the others may as well do nothing. That's a real run, too
+                if self.example.is_none() || to.is_some() {
+                    self.others_change(&mut path.memory, None)?;
+                }
                 let value = self.any_value(&mut path.memory, kind);
                 if let Some(to) = to {
                     self.set(path, *to, value);
@@ -1281,13 +1295,13 @@ impl<'a> Machine<'a> {
     }
 
     fn give(&mut self, path: &mut Path, value: Value, until: Until) -> Res<Next> {
-        if path.frames.len() == 1 && !matches!(until, Until::Given(1)) {
+        if path.frames.len() == 1 && until.given() != Some(1) {
             self.gave(path, &value)?;
             return Ok(Next::Ends);
         }
         let frame = path.frames.pop().unwrap();
         frame.rooms.iter().for_each(|one| path.memory.free(*one));
-        if matches!(until, Until::Given(depth) if depth == path.frames.len() + 1) {
+        if until.given() == Some(path.frames.len() + 1) {
             path.given = Some(value);
         } else if let Some(to) = frame.to {
             self.set(path, to, value);
@@ -1298,7 +1312,7 @@ impl<'a> Machine<'a> {
     /// The function crashes, and so does whoever called it, up to somebody who has something to do then.
     fn crash(&mut self, path: &mut Path, until: Until) -> Res<Next> {
         loop {
-            if path.frames.len() == 1 || matches!(until, Until::Given(depth) if path.frames.len() == depth) {
+            if path.frames.len() == 1 || until.given() == Some(path.frames.len()) {
                 self.checks.crashes = true;
                 self.ended(path, None);
                 return Ok(Next::Ends);
@@ -1340,12 +1354,15 @@ impl<'a> Machine<'a> {
                 self.called(path, fun, code, &args)?;
             }
             if is_ours && self.plan.by_lines.contains(&fun) {
+                self.fits_call(fun, kind, kinds)?;
                 let rules = self.lines_say(path, fun, &args)?;
                 if rules.is_none() {
                     self.is_doubtful(path, fun);
                 }
+                let step = path.frames.last().unwrap().step;
                 let next = self.unseen(path, Some(fun), to, kind, &args, if_crash)?;
-                if let Some(Value::One(Atom::Num(number))) = to.map(|to| path.frames.last().unwrap().registers[to as usize].clone()) {
+                let has_crashed = path.frames.last().unwrap().step != step + 1;
+                if !has_crashed && let Some(Value::One(Atom::Num(number))) = to.map(|to| path.frames.last().unwrap().registers[to as usize].clone()) {
                     for rule in rules.unwrap_or_default() {
                         let Test::Ranges(ranges, signed) = &rule.test else { continue };
                         let fits = self.fits(number, ranges, *signed);
@@ -1391,9 +1408,7 @@ impl<'a> Machine<'a> {
         }
         self.checks.has_unseen |= !is_known && target == Target::Outside;
         let Target::Fun(fun) = target else { return self.unseen(path, None, to, kind, &args, if_crash) };
-        if !self.fits_call(fun, to.map(|_| kind), kinds) {
-            return Err(Stop::Undefined("calls something in another way than it's written".into()));
-        }
+        self.fits_call(fun, kind, kinds)?;
         if self.plan.skipped.contains(&fun) {
             self.is_doubtful(path, fun);
             return self.unseen(path, Some(fun), to, kind, &args, if_crash);
@@ -1411,12 +1426,18 @@ impl<'a> Machine<'a> {
     }
 
     /// Whoever takes a function for one of another type looks for its inputs or its answer where they aren't.
-    fn fits_call(&mut self, fun: Fun, answer: Option<&Kind>, args: &[(Val, Kind)]) -> bool {
+    fn fits_call(&mut self, fun: Fun, answer: &Kind, args: &[(Val, Kind)]) -> Res<()> {
         let unit = self.unit(fun.0);
         let function = function(&unit, fun);
         let gives = self.gives.entry(fun).or_insert_with(|| function.gives());
-        let fits = std::iter::zip(&function.params, args).all(|((_, one), (_, other))| one.is_like(other));
-        fits && std::iter::zip(gives, answer).all(|(one, other)| one.is_like(other))
+        let fits = function.params.len() == args.len() && std::iter::zip(&function.params, args).all(|((_, one), (_, other))| one.is_like(other));
+        match gives {
+            Some(gives) if !fits || !gives.is_like(answer) || *gives == Kind::Nothing && *answer != Kind::Nothing => Err(Stop::Undefined("calls something in another way than it's written".into())),
+            // Nearly every machine gets along with that
+            Some(gives) if unit.raw_addresses && *gives != Kind::Nothing && *answer == Kind::Nothing => give_up("calls something as if it gave nothing"),
+            None if !fits => Err(Stop::Undefined("calls something in another way than it's written".into())),
+            _ => Ok(()),
+        }
     }
 
     /// If that needs something that's forbidden, there may be nothing more to find out on this path.
@@ -1541,8 +1562,16 @@ impl<'a> Machine<'a> {
         let Some(sizes) = self.places(memory, size, 32).filter(|all| all.iter().all(|one| *one <= 64)) else {
             for one in [a, b] {
                 if let Some((obj, at)) = self.place(memory, one, size, false)? {
-                    let end = self.object(memory, obj)?.size;
-                    self.has_room(memory, at, size, end)?;
+                    let object = self.object(memory, obj)?.clone();
+                    self.has_room(memory, at, size, object.size)?;
+                    let (set, zero) = (self.set_to(&object), self.terms.number(0, 64));
+                    let left = self.terms.make(Op::Sub, 64, &[set, at]);
+                    let (is_in, is_set, is_nothing) = (self.terms.at_most(at, set, false), self.terms.at_most(size, left, false), self.terms.equal(size, zero));
+                    let is_set = self.terms.and(is_in, is_set);
+                    let is_set = self.terms.or(is_set, is_nothing);
+                    if self.shows_unset && !self.is_sure(memory, is_set) {
+                        return give_up("compares something that was never set");
+                    }
                 }
             }
             return Ok(Atom::Num(self.anything(memory, bits)));
@@ -1665,7 +1694,10 @@ impl<'a> Machine<'a> {
 }
 
 pub fn is_over(path: &Path, until: Until) -> bool {
-    let Until::Round { depth, first, inside } = until else { return false };
+    if until.given().is_some_and(|depth| path.frames.len() < depth) {
+        return true;
+    }
+    let Until::Round { depth, first, inside, .. } = until else { return false };
     let block = path.frames.last().unwrap().block;
     path.frames.len() < depth || path.frames.len() == depth && (block == first || !inside.contains(&block))
 }

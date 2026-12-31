@@ -3,11 +3,11 @@
 use super::super::{Fits, Limit, Listed, Look, Loose, On, Source, Trouble};
 use super::build;
 use super::library;
-use super::plan::Call;
+use super::plan::{Call, Plan, rust_files};
 use super::read::{self, Function, Item, Read, bare};
-use super::rounds::{Asked, By, Crate, NO_KIND, OF_TRAIT, Rounds};
-use super::units::{Places, is_check, is_later, limit_later};
-use crate::core::form::{Is, Text, Type, Unit};
+use super::rounds::{Asked, By, Crate, Debug, NO_KIND, OF_TRAIT, Rounds, Where};
+use super::units::{Heads, Places, is_check, is_default, is_later, limit_later};
+use crate::core::form::{Is, Math, Step, SymId, Text, Type, Unit, What, Who};
 use crate::core::program::names_in;
 use crate::core::rules::names_of;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,11 +17,13 @@ use std::sync::Arc;
 
 /// Puts everything about these crates into `look`. `debug`: the pieces of the debug build.
 /// `left_out`: files that none of them has in it.
-pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], debug: &[Arc<Unit>], left_out: &[(Arc<Read>, Text)]) {
+pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], (debug, debug_heads, _): &Debug, left_out: &[(Arc<Read>, Text)]) {
     let debug_places = Places::new(debug);
     // What's in a library as well can get other kinds from whoever uses that
     let in_libraries: FxHashSet<PathBuf> = crates.iter().filter(|one| !is_bin(&one.call.args)).flat_map(|one| one.files.iter().cloned()).collect();
-    crates.iter_mut().for_each(|one| functions(look, rounds, one, debug, &debug_places, left_out, &in_libraries));
+    // The crate that calls something generic of another one has its body
+    let elsewhere: Vec<Elsewhere> = if crates.len() > 1 { crates.iter().map(|one| (one.units.clone(), one.heads.clone(), Places::of_others(&one.units, &one.reads))).collect() } else { vec![] };
+    crates.iter_mut().for_each(|one| functions(look, rounds, one, (debug, debug_heads, &debug_places), &elsewhere, left_out, &in_libraries));
     let crates = &*crates;
     // Several crates can have the same file, and it's still the same text
     let mut words: FxHashMap<&PathBuf, FxHashMap<(&str, u32), usize>> = FxHashMap::default();
@@ -94,7 +96,10 @@ fn why_not(rounds: &Rounds<'_>, one: &Crate<'_>) -> Option<Text> {
     Some(format!("its crate doesn't compile{place}: {}", said.what).into())
 }
 
-fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &[Arc<Unit>], debug_places: &Places, left_out: &[(Arc<Read>, Text)], in_libraries: &FxHashSet<PathBuf>) {
+/// What another crate has compiled.
+type Elsewhere = (Vec<Arc<Unit>>, Vec<Arc<Heads>>, Places);
+
+fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, (debug, debug_heads, debug_places): (&[Arc<Unit>], &[Arc<Heads>], &Places), others: &[Elsewhere], left_out: &[(Arc<Read>, Text)], in_libraries: &FxHashSet<PathBuf>) {
     let (why_not, is_bin) = (why_not(rounds, one), is_bin(&one.call.args));
     let elsewhere = if is_bin { used_elsewhere(one, left_out) } else { FxHashSet::default() };
     let bin = (is_bin && !rounds.limited.is_empty() && one.reads.iter().flat_map(|r| &r.functions).any(|f| f.has_body && f.is_generic && !f.in_trait))
@@ -116,41 +121,66 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
             let first = found.iter().map(|at| one.units[at.0].functions[at.1].place.line).filter(|line| *line >= of.top).min().map_or(of.first, |line| line.min(of.first));
             let bodies: Vec<Text> = found.iter().map(|at| name(&one.units, *at)).collect();
             let of_debug: Vec<Text> = debug_places.of(debug, &read.file, of).into_iter().map(|at| name(debug, at)).collect();
-            taken.extend(bodies.iter().chain(&of_debug).cloned());
+            let mut of_others: Vec<Text> = others.iter().flat_map(|(units, _, places)| places.of(units, &read.file, of).into_iter().map(|at| name(units, at))).filter(|one| !bodies.contains(one)).collect();
+            of_others.sort();
+            of_others.dedup();
+            taken.extend(bodies.iter().chain(&of_debug).chain(&of_others).cloned());
+            let in_others = others.iter().flat_map(|(units, heads, places)| places.of(units, &read.file, of).into_iter().map(move |at| (&units[..], &heads[..], at)));
+            let in_debug = debug_places.of(debug, &read.file, of).into_iter().map(|at| (debug, debug_heads, at));
+            let all_heads: Vec<_> = found.iter().map(|at| (&one.units[..], &one.heads[..], *at)).chain(in_debug).chain(in_others).filter(|(units, _, at)| !is_later(&name(units, *at))).map(|(units, heads, at)| (&units[at.0].functions[at.1], heads[at.0].get(&at.1))).collect();
+            // A macro can make a generic one from what looks like any other here
+            let is_generic = of.is_generic || !of.in_trait && all_heads.iter().any(|one| one.1.is_some_and(|one| one.has_kinds));
+            let asked = asked.remove(&(file, at)).unwrap_or_default();
+            let spots: Vec<Where> = asked.iter().map(|asked| one.input_of(asked, &all_heads)).collect();
+            drop(all_heads);
             let (mut limits, mut later) = (vec![], vec![]);
-            for asked in asked.remove(&(file, at)).unwrap_or_default() {
+            for (asked, spot) in std::iter::zip(asked, spots) {
+                let (on, is_there) = match (asked.line.on, spot) {
+                    (On::Input(at), Where::Gone) => {
+                        let why = read.why_gone(&of.inputs[at]);
+                        // Several crates can have the same file
+                        if !look.loose.iter().any(|one| (&one.file, one.line, &one.what, &one.why) == (&read.file, asked.line.line, &asked.line.what, &why)) {
+                            look.loose.push(Loose { file: read.file.clone(), line: asked.line.line, name: Some(of.name.clone()), what: asked.line.what.clone(), why });
+                        }
+                        continue;
+                    }
+                    (On::Input(_), Where::Here(at)) => (On::Input(at), true),
+                    (on, _) => (on, on == On::Answer),
+                };
                 let fits = match &asked.by {
+                    By::Ranges(_) | By::Check(_) if !is_there => Fits::Unknown("a macro or a `cfg` may have changed the inputs, and nobody can tell which one this is about".into()),
                     By::Refused => continue,
                     By::Nothing(why) => Fits::Unknown(why.clone()),
                     By::Ranges(all) => Fits::Ranges(all.clone()),
                     By::Check(number) => checks.get(number).map_or(Fits::Unknown("the compiler has made nothing from it".into()), |one| Fits::Asks(one.clone())),
                 };
                 let limit = |on, fits| Limit { line: asked.line.line, on, what: asked.line.what.clone(), fits };
-                let is_known = |at: &(usize, usize)| matches!(&asked.by, By::Ranges(all) if limit_later(Arc::make_mut(&mut one.units[at.0]), at.1, &asked.line.value, all));
+                let is_known = |at: &(usize, usize)| matches!(&asked.by, By::Ranges(all) if is_there && limit_later(Arc::make_mut(&mut one.units[at.0]), at.1, &asked.line.value, all));
                 if matches!(asked.line.on, On::Input(_)) && !std::iter::zip(&found, &bodies).filter(|one| is_later(one.1)).map(|one| one.0).all(is_known) {
                     later.push(limit(On::Input(0), Fits::Ranges(vec![]))); // what it gets first is no number
                 }
-                limits.push(limit(asked.line.on, fits));
+                limits.push(limit(on, fits));
             }
             // Nobody asks about what lies outside of the project, or about what a build script writes. So these only count if they say something, or if they
             // rely on what somebody says
             if !is_near && limits.is_empty() && of.uses.is_none() && !read.mentions_in(of, &rounds.limited) {
                 continue;
             }
+            let bodies: Vec<Text> = bodies.into_iter().chain(of_others).collect();
             let listed = Listed { gives_nothing: !of.gives && !of.is_async, file: read.file.clone(), name: of.name.clone(), first, last: of.last, uses: of.uses, limits, ..Listed::default() };
             let why = read.why_left_out(of.at(), &*one.is_set).or(why_not.clone());
             // Its values are those of the release build. If that doesn't have it, nobody knows them
             let only_debug = bodies.is_empty() && !of_debug.is_empty();
             let unknown = |one: Limit| Limit { fits: Fits::Unknown(why.clone().unwrap_or("only a debug build has it".into())), ..one };
             let of_values = if only_debug { listed.limits.iter().cloned().map(unknown).collect() } else { listed.limits.iter().filter(|one| matches!(one.on, On::Input(_))).cloned().collect() };
-            let can_close = is_bin && !of.is_const && !in_libraries.contains(path) && !of.name.split("::").any(|one| elsewhere.contains(bare(one))) && bin.as_ref().is_none_or(|b| b.can_close(one, path, read, of, &bodies, &of_debug, &rounds.limited));
+            let can_close = is_bin && is_generic == of.is_generic && !of.is_const && !in_libraries.contains(path) && !of.name.split("::").any(|one| elsewhere.contains(bare(one))) && bin.as_ref().is_none_or(|b| b.can_close(one, path, read, of, &bodies, &of_debug, &rounds.limited));
             let in_debug = Listed { limits: of_values, only_needs: true, ..listed.clone() };
             // The release build says more, so its reasons come first
             if !only_debug {
-                push(&mut look.functions, &one.reads, of, listed, bodies, &later, why, can_close);
+                push(&mut look.functions, &one.reads, (of, is_generic), listed, bodies, &later, why, can_close);
             }
             if !of_debug.is_empty() {
-                push(&mut look.functions, &one.reads, of, in_debug, of_debug, &[], None, can_close);
+                push(&mut look.functions, &one.reads, (of, is_generic), in_debug, of_debug, &[], None, can_close);
             }
         }
         let body_of = |at: usize| {
@@ -171,8 +201,8 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
             look.functions.push(Listed { file: read.file.clone(), name: value.name.clone(), first: value.first, last: value.last, bodies, hidden, is_value: true, ..Listed::default() });
         }
     }
-    for (places, units, only_needs) in [(&one.places, &one.units[..], false), (debug_places, debug, true)] {
-        made_by_macros(look, rounds, one, places, units, &taken, only_needs);
+    for (places, units, heads, only_needs) in [(&one.places, &one.units[..], &one.heads[..], false), (debug_places, debug, debug_heads, true)] {
+        made_by_macros(look, rounds, one, (places, units, heads), &taken, only_needs);
     }
 }
 
@@ -207,6 +237,120 @@ fn used_elsewhere(one: &Crate<'_>, left_out: &[(Arc<Read>, Text)]) -> FxHashSet<
         found.extend(read.names_in(part).map(String::from));
     }
     found
+}
+
+/// Each piece has a `vtable.0` of its own.
+fn name_among(number: usize, unit: &Unit, one: SymId) -> Text {
+    let symbol = &unit.symbols[one as usize];
+    if symbol.is_private && matches!(symbol.is, Is::Global(_)) { format!("{number}:{}", symbol.name).into() } else { symbol.name.clone() }
+}
+
+/// Where each name stands in these pieces.
+pub struct Index {
+    units: Vec<Arc<Unit>>,
+    functions: FxHashMap<Text, (usize, usize)>,
+    globals: FxHashMap<Text, (usize, usize)>,
+    named_by: FxHashMap<Text, Vec<Text>>,
+}
+
+impl Index {
+    pub fn new(units: Vec<Arc<Unit>>) -> Self {
+        let (mut functions, mut globals) = (FxHashMap::default(), FxHashMap::default());
+        for (number, unit) in units.iter().enumerate() {
+            unit.functions.iter().enumerate().for_each(|one| _ = functions.entry(unit.name(one.1.symbol).clone()).or_insert((number, one.0)));
+            unit.globals.iter().enumerate().for_each(|one| _ = globals.entry(name_among(number, unit, one.1.symbol)).or_insert((number, one.0)));
+        }
+        let mut index = Index { units, functions, globals, named_by: FxHashMap::default() };
+        let all: Vec<Text> = index.functions.keys().chain(index.globals.keys()).cloned().collect();
+        for one in all {
+            index.names_in(&one).into_iter().for_each(|name| index.named_by.entry(name).or_default().push(one.clone()));
+        }
+        index
+    }
+
+    pub fn has(&self, function: &Text) -> bool {
+        self.functions.contains_key(function)
+    }
+
+    /// What this function or global names.
+    pub fn names_in(&self, one: &Text) -> Vec<Text> {
+        let mut found = vec![];
+        if let Some(at) = self.functions.get(one) {
+            let unit = &self.units[at.0];
+            names_of(&unit.functions[at.1], &mut |name| found.push(name_among(at.0, unit, name)));
+        } else if let Some(at) = self.globals.get(one) {
+            let unit = &self.units[at.0];
+            unit.globals[at.1].parts.iter().for_each(|one| names_in(&one.1, &mut |name| found.push(name_among(at.0, unit, name))));
+        }
+        found
+    }
+
+    pub fn naming(&self, one: &Text) -> &[Text] {
+        self.named_by.get(one).map_or(&[], |all| all)
+    }
+
+    /// Every name that somebody mentions.
+    pub fn named(&self) -> impl Iterator<Item = &Text> {
+        self.named_by.keys()
+    }
+
+    /// The functions that call something of which only the running program knows what it is.
+    pub fn calling_unknown(&self) -> impl Iterator<Item = &Text> {
+        let calls = |at: &(usize, usize)| self.units[at.0].functions[at.1].blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Call { who: Who::Value(_), .. }));
+        self.functions.iter().filter(move |one| calls(one.1)).map(|one| one.0)
+    }
+
+    /// Functions outside of Rust's own library that calculate something. In a debug build that's a panic if the result is too big.
+    pub fn calculating(&self) -> impl Iterator<Item = &Text> {
+        let counts = |step: &Step| matches!(step.what, What::Math { op: Math::Add | Math::Sub | Math::Mul | Math::Shl | Math::ShrU | Math::ShrS, bits: 2.., .. });
+        self.functions.iter().filter(move |(_, at)| {
+            let (unit, one) = (&self.units[at.0], &self.units[at.0].functions[at.1]);
+            one.blocks.iter().flat_map(|one| &one.steps).any(counts) && !library::is_std_file(&unit.files[one.place.file as usize])
+        }).map(|one| one.0)
+    }
+
+    /// Everything that names one of these, or something else that gets to one of them. `counts`: whether what the first one names, the second one, says anything about it.
+    pub fn leading_to<'t>(&'t self, ends: impl Iterator<Item = &'t Text>, counts: impl Fn(&Text, &Text) -> bool) -> FxHashSet<&'t Text> {
+        let (mut todo, mut found): (Vec<&Text>, _) = (ends.collect(), FxHashSet::default());
+        while let Some(one) = todo.pop() {
+            todo.extend(self.naming(one).iter().filter(|by| counts(by, one) && found.insert(*by)));
+        }
+        found
+    }
+}
+
+/// Only tests bring `unsafe` along, and nothing in the files that are `safe`. Which of these functions may get to it? Those whose file has it, those that
+/// lead to one of these, and those that use a macro that may write it.
+pub fn gets_to_unsafe(index: &Index, all: &[Listed], plan: &Plan, kept: &Path, safe: &FxHashSet<Text>) -> Vec<bool> {
+    let path = |file: &Text| plan.base.join(&**file);
+    let files: FxHashSet<&Text> = index.units.iter().flat_map(|unit| unit.functions.iter().map(|one| &unit.files[one.place.file as usize])).chain(all.iter().map(|one| &one.file)).collect();
+    let bad: FxHashSet<&Text> = files.into_iter().filter(|one| !safe.contains(*one) && !library::is_std_file(one) && !build::says_nothing_unsafe(&path(one))).collect();
+    let in_bad = |unit: &Arc<Unit>| unit.functions.iter().filter(|one| bad.contains(&unit.files[one.place.file as usize])).map(|one| unit.name(one.symbol).clone()).collect::<Vec<_>>();
+    let ends: Vec<Text> = index.units.iter().flat_map(in_bad).collect();
+    let leading = index.leading_to(ends.iter(), |_, _| true);
+    let crates: Vec<&Call> = plan.calls.iter().filter(|one| !plan.known.contains(&one.stem) && (one.is_macro() || !one.is_linked && !build::is_safe(kept, one))).collect();
+    // One macro may use another one
+    let mut macros: FxHashSet<String> = FxHashSet::default();
+    let is_in = |macros: &FxHashSet<String>, text: &str| macros.iter().any(|one| text.contains(&format!("{one}!")) || text.contains(&format!("{one} as ")));
+    let mut texts: Vec<(PathBuf, String)> = crates.iter().flat_map(|one| rust_files(&one.package)).filter_map(|one| Some((one.clone(), std::fs::read_to_string(&one).ok()?))).collect();
+    while let Some(at) = texts.iter().position(|(file, text)| text.contains("macro_rules!") && (is_in(&macros, text) || !build::says_nothing_unsafe(file))) {
+        let (_, text) = texts.swap_remove(at);
+        macros.extend(text.split("macro_rules!").skip(1).filter_map(|one| one.split(|one: char| one.is_whitespace() || one == '{' || one == '(').find(|one| !one.is_empty())).map(String::from));
+    }
+    // In which lines these stand. Outside of all functions, it can be another macro that uses them, and nobody knows where
+    let mut lines: FxHashMap<&Text, (Vec<u32>, bool)> = FxHashMap::default();
+    for one in all.iter().filter(|one| !safe.contains(&one.file) && !macros.is_empty()) {
+        lines.entry(&one.file).or_insert_with(|| {
+            let text = std::fs::read_to_string(path(&one.file)).unwrap_or_default();
+            let own: Vec<u32> = (1..).zip(text.lines()).filter(|one| is_in(&macros, one.1)).map(|one| one.0).collect();
+            let is_outside = own.iter().any(|line| !all.iter().any(|other| other.file == one.file && (other.first..=other.last).contains(line)));
+            (own, is_outside)
+        });
+    }
+    let uses_macro = |one: &Listed| lines.get(&one.file).is_some_and(|(lines, is_outside)| *is_outside || lines.iter().any(|line| (one.first..=one.last).contains(line)));
+    // Nobody knows what a macro writes that's a program itself
+    let has_program = crates.iter().any(|one| one.is_macro());
+    all.iter().map(|one| has_program || bad.contains(&one.file) || uses_macro(one) || one.bodies.iter().any(|one| leading.contains(one))).collect()
 }
 
 /// What a binary crate needs to tell whether a generic function can safely drop `NO_KIND`
@@ -303,7 +447,7 @@ impl BinIndex {
 const NOT_MADE: &str = "is async, and the compiler hasn't made its body yet";
 
 /// `why`: why there may be no body. `later`: what the body of an `async` function can't know about its inputs, because it gets them in another way.
-fn push(all: &mut Vec<Listed>, reads: &[Arc<Read>], one: &Function, listed: Listed, bodies: Vec<Text>, later: &[Limit], why: Option<Text>, can_close: bool) {
+fn push(all: &mut Vec<Listed>, reads: &[Arc<Read>], (one, is_generic): (&Function, bool), listed: Listed, bodies: Vec<Text>, later: &[Limit], why: Option<Text>, can_close: bool) {
     let mut add = |listed: Listed| {
         let (bodies, now): (Vec<Text>, Vec<Text>) = listed.bodies.iter().cloned().partition(|one| is_later(one));
         if !bodies.is_empty() {
@@ -343,7 +487,7 @@ fn push(all: &mut Vec<Listed>, reads: &[Arc<Read>], one: &Function, listed: List
         return;
     }
     let has_body = !one.is_async || bodies.iter().any(|one| is_later(one));
-    let hidden = if one.is_generic && !(can_close && !bodies.is_empty()) {
+    let hidden = if is_generic && !(can_close && !bodies.is_empty()) {
         Some(NO_KIND.into())
     } else if bodies.is_empty() {
         Some(why.unwrap_or("the compiler has made nothing from it".into()))
@@ -353,10 +497,9 @@ fn push(all: &mut Vec<Listed>, reads: &[Arc<Read>], one: &Function, listed: List
     add(Listed { bodies, hidden, ..listed });
 }
 
-/// `Shape::area` if this is what a trait has for all types that have nothing of their own. For the compiler, that's `Y` with the type, the trait and the name.
+/// `Shape::area` if this is what a trait has for all types that have nothing of their own.
 fn default_of(symbol: &str) -> Option<String> {
-    let path = symbol.strip_prefix("_R")?;
-    if !path.strip_prefix('I').unwrap_or(path).starts_with("NvY") {
+    if ["_RNC", "_RINC"].iter().any(|one| symbol.starts_with(one)) || !is_default(symbol) {
         return None;
     }
     let shown = library::shown(symbol);
@@ -365,7 +508,7 @@ fn default_of(symbol: &str) -> Option<String> {
 }
 
 /// Functions that only the compiler has seen. They stand where the macro is used.
-fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places: &Places, units: &[Arc<Unit>], taken: &FxHashSet<Text>, only_needs: bool) {
+fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, (places, units, heads): (&Places, &[Arc<Unit>], &[Arc<Heads>]), taken: &FxHashSet<Text>, only_needs: bool) {
     let mut found: BTreeMap<(Text, u32, String), (u32, Vec<Text>, Option<Text>)> = BTreeMap::new();
     let mut values: BTreeMap<(Text, u32, String), Option<Text>> = BTreeMap::new();
     let mut inside: Vec<((Text, u32, String), u32)> = vec![];
@@ -377,10 +520,13 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places:
             later.entry(path.into()).or_default().push(symbol.clone());
         }
     }
-    // `<Shelf<u8>>::first` may come from an `impl<T>`. Only the text of the macro can tell
-    let mut macros: FxHashMap<&str, Vec<(&Read, &Item)>> = FxHashMap::default();
-    one.reads.iter().flat_map(|read| read.macros.iter().map(move |one| (&**read, one))).for_each(|one| macros.entry(&one.1.name).or_default().push(one));
-    let hidden = |shown: &str, read: &Read, line: u32| (shown.trim_start_matches('<').contains('<') && !read.writes_no_kinds(line, &macros)).then(|| NO_KIND.into());
+    let is_test = one.call.args.iter().any(|one| one == "--test");
+    let known: FxHashSet<String> = taken.iter().map(|one| library::path_of(one)).collect();
+    // What a type has from its trait gets that type as its kind, and that's no reason: each type has its own answer
+    let hidden = |at: &(usize, usize), symbol: &str, shown: &str| {
+        let has_kinds = heads[at.0].get(&at.1).is_none_or(|one| one.has_kinds);
+        (has_kinds && !(is_default(symbol) && shown.matches('<').count() == 1)).then(|| NO_KIND.into())
+    };
     for ((file, line), at) in places.all() {
         let (unit, fun) = (&units[at.0], &units[at.0].functions[at.1]);
         let symbol = unit.name(fun.symbol);
@@ -392,14 +538,18 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places:
         let of_local = LOCAL_BEGINS.iter().find_map(|one| owner(one)).filter(|name| read.values.iter().any(|one| one.name == *name));
         let is_closure = path.rsplit("::").next().is_some_and(|one| one.starts_with("{closure"));
         if let Some(name) = of_local.or_else(|| owner("::{closure").filter(|_| is_closure)) {
-            if !rounds.limited.is_empty() && !name.starts_with(&rounds.letters) {
-                values.insert((file.clone(), *line, name.into()), hidden(&shown, read, *line));
+            // An attribute further up has written it into a function that stands here
+            let is_known = path.find("::{closure").is_some_and(|at| known.contains(&path[..at]));
+            if !rounds.limited.is_empty() && !name.starts_with(&rounds.letters) && !is_known {
+                values.insert((file.clone(), *line, name.into()), hidden(at, symbol, &shown));
                 inside.push(((file.clone(), *line, name.into()), last));
             }
             continue;
         }
         let is_std = |text: &str| ["core::", "std::", "alloc::"].iter().any(|one| text.starts_with(one));
-        if path.contains("::{shim") || is_std(&path) && !shown.contains(" as ") || is_check(&path, &rounds.letters) || read.is_derived(*line, &shown) && shown.split(" as ").nth(1).is_some_and(is_std) {
+        // What the compiler puts around tests
+        let is_harness = path.split_once("::").is_some_and(|one| one.1 == "main") && is_test && !read.functions.iter().any(|one| one.name == "main");
+        if is_harness || path.contains("::{shim") || is_std(&path) && !shown.contains(" as ") || is_check(&path, &rounds.letters) || read.is_derived(*line, &shown) && shown.split(" as ").nth(1).is_some_and(is_std) {
             continue;
         }
         let mut names = path.rsplit("::");
@@ -408,7 +558,7 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places:
         let one = found.entry((file.clone(), *line, name)).or_default();
         one.0 = one.0.max(last).max(*line);
         one.1.push(symbol.clone());
-        one.2 = one.2.take().or(hidden(&shown, read, *line));
+        one.2 = one.2.take().or(hidden(at, symbol, &shown));
         if fun.answer.is_some_and(|one| matches!(&unit.types[one as usize], Type::Choice { name, .. } if name.starts_with("{async_fn_env"))) {
             let bodies = later.get(&path).cloned().unwrap_or_default();
             one.2 = one.2.take().or_else(|| bodies.is_empty().then(|| NOT_MADE.into()));

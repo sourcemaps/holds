@@ -21,7 +21,7 @@ pub const BROKE_DOWN: &str = "this program broke down here, and that's its own f
 /// Terms can be very deep.
 const STACK: usize = 256 << 20;
 
-/// With `HOLDS_TIMES=1`, it says how long each part takes.
+/// With `HOLDS_TIMES=1`, it says how long each part takes, and how much memory there is after it.
 pub struct Clock(Option<std::time::Instant>);
 
 impl Clock {
@@ -36,14 +36,14 @@ impl Clock {
     /// Only if it took at least so many milliseconds.
     pub fn say_from(&mut self, least: u128, what: &str) {
         if let Some(from) = self.0.as_mut().filter(|one| one.elapsed().as_millis() >= least) {
-            eprintln!("{:7.1} ms  {what}", from.elapsed().as_secs_f64() * 1000.0);
+            eprintln!("{:7.1} ms {:5} MB  {what}", from.elapsed().as_secs_f64() * 1000.0, alone::room() >> 20);
             *from = std::time::Instant::now();
         }
     }
 }
 
 /// Where nobody checks an address, a function relies on whoever calls it. People should see that.
-fn assumes(unit: &Unit, fun: Fun) -> Option<String> {
+fn points(unit: &Unit, fun: Fun) -> Option<String> {
     let is_followed = |one: &&Input| unit.raw_addresses && matches!(unit.types[one.ty as usize], Type::Address { .. });
     let names: Vec<&str> = function(unit, fun).inputs.as_ref().ok()?.iter().filter(is_followed).map(|one| &*one.name).collect();
     let (last, others) = names.split_last()?;
@@ -61,6 +61,7 @@ pub fn answers(look: &Look) -> Vec<Answer> {
 /// `early` gets what's known already if something else takes longer.
 pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut(Vec<Answer>)>) -> Vec<Answer> {
     let mut clock = Clock::new();
+    alone::begins();
     let listed = &look.functions;
     let mut program = Program::new(look);
     clock.say("all names");
@@ -80,12 +81,15 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
     for (at, one) in listed.iter().enumerate() {
         let mut answer = Answer { file: one.file.to_string(), function: one.name.clone(), first: one.first, last: one.last, is_value: one.is_value, allowed: one.uses.map(|one| one.1), ..Answer::default() };
         for fun in &book.bodies[at] {
-            answer.assumes = answer.assumes.take().or_else(|| assumes(&program.unit(fun.0), *fun));
-            let whole = found.as_ref().and_then(|found| found.whole.get(fun)).cloned().unwrap_or(needs::Whole { open: Some(BROKE_DOWN.into()), ..needs::Whole::default() });
+            answer.points = answer.points.take().or_else(|| points(&program.unit(fun.0), *fun));
+            let whole = found.as_ref().and_then(|found| found.whole.get(fun)).cloned().unwrap_or_else(|| needs::Whole { open: Some(BROKE_DOWN.into()), assumes: needs::all_assumed(&program.units()), ..needs::Whole::default() });
+            answer.assumes.extend(whole.assumes.iter().map(|one| one.to_string()));
             answer.needs |= whole.needs;
             answer.open = answer.open.take().or(whole.open.map(|one| one.to_string()));
         }
         answer.open = answer.open.take().or(book.not_all[at].as_ref().map(|one| one.to_string()));
+        answer.assumes.sort();
+        answer.assumes.dedup();
         all.push(answer);
     }
     let forbidden: Vec<Needs> = all.iter().map(|one| one.not_allowed(one.needs)).collect();
@@ -134,6 +138,8 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
         let at = *at;
         for (limit, one) in listed[at].limits.iter().enumerate() {
             let verdict = match (one.on, &one.fits) {
+                // Another body answers for that. Here it's only there for those who rely on it
+                (On::Answer, fits) if listed[at].only_needs && !matches!(fits, Fits::Unknown(_)) => None,
                 (On::Answer, _) => proof.answers.iter().find(|one| one.0 == limit).map(|one| one.1.clone()),
                 // What goes in is asked where it's called. Only if nobody can read the line, there's something to say here
                 (On::Input(_), Fits::Unknown(why)) => Some(Verdict::Unsure(why.clone())),
@@ -150,10 +156,11 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
         for (line, called, mut verdict) in proof.calls.iter().cloned() {
             if listed[at].only_needs {
                 // Another body of this function answers for the call. But that one may hand over something else
-                if verdict == Verdict::Ok {
-                    continue;
+                match verdict {
+                    Verdict::Ok => continue,
+                    Verdict::Mistake(_) => verdict = Verdict::Unsure("another build calls it here with something that may not fit".into()),
+                    Verdict::Unsure(_) => {}
                 }
-                verdict = Verdict::Unsure("another build calls it here with something that may not fit".into());
             }
             all[at].add(Question { line, what: format!("calls {}", listed[called].last_name()), verdict });
         }
@@ -161,9 +168,6 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
     only_elsewhere(look, program, book, &mut all);
     census(look, program, book, &mut all);
     of_nobody(look, program, book, &mut all);
-    for one in &mut all {
-        one.types.sort_by_key(|one| one.line);
-    }
     // The same function several times: made for other types or for another file, or by another build
     let mut known: FxHashMap<(String, String, u32), usize> = FxHashMap::default();
     let mut same: Vec<Vec<(Option<&Text>, Answer)>> = vec![];
@@ -186,6 +190,7 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
         first
     };
     let mut result: Vec<Answer> = same.into_iter().map(one_of).collect();
+    result.iter_mut().for_each(|one| one.types.sort_by_key(|one| one.line));
     // Two in one file with the same name, such as in two modules: whoever reads the answers would take one for the other
     let mut count: FxHashMap<(String, String), usize> = FxHashMap::default();
     result.iter().for_each(|one| *count.entry((one.file.clone(), one.function.clone())).or_default() += 1);

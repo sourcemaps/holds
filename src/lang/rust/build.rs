@@ -415,7 +415,7 @@ pub fn says_debug(file: &Path) -> bool {
 }
 
 /// Nothing in this file can make anything undefined. A function under another one's name can do that without `unsafe`, in older editions.
-fn says_nothing_unsafe(file: &Path) -> bool {
+pub fn says_nothing_unsafe(file: &Path) -> bool {
     let words = ["unsafe", "no_mangle", "export_name", "link_section"];
     let Ok(bytes) = std::fs::read(file) else { return false };
     if !words.iter().any(|one| memchr::memmem::find(&bytes, one.as_bytes()).is_some()) {

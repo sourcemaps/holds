@@ -11,7 +11,7 @@ use parse::{average_score, parse_csv_all, parse_request};
 use std::path::{Path, PathBuf};
 use store::{MemoryStore, Store, paginate_page, seed_files, seed_memory};
 
-// holds: uses arguments, clock, environment, files, prints, programs, random
+// holds: uses arguments, clock, environment, files, prints, programs, random, waits
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let action = match parse_args(&args) {
