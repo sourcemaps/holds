@@ -45,7 +45,7 @@ npm install -g holds                   # Node 18 or newer
 cargo install --locked cargo-holds && cargo holds get-prover
 ```
 
-The last one builds it from the source. The prover is too big for crates.io, so `get-prover` downloads it once, and checks that it's the right file.
+The last one builds it from the source, and needs Rust 1.97 or newer for that. The prover is too big for crates.io, so `get-prover` downloads it once, and checks that it's the right file.
 
 You need:
 - Linux on x64, from about 2020 on (glibc 2.30 or newer; Alpine doesn't work yet)
