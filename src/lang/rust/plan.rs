@@ -319,12 +319,14 @@ fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How) -> Result<Ran
         Some(own) => drop(std::fs::copy(own, &lock)),
         None => drop(std::fs::remove_file(&lock)),
     }
-    if version_of("cargo", root)? >= (1, 95) {
-        command.arg("--config").arg(format!("resolver.lockfile-path={}", json!(lock)));
+    let (version, place) = (version_of("cargo", root)?, format!("resolver.lockfile-path={}", json!(lock)));
+    if version >= (1, 97) {
+        command.args(["--config", &place]);
     } else {
-        // It could do that before, but only said so with this. No compiler gets to see it: the script takes it away, and -1 means the opposite
-        command.env("RUSTC_BOOTSTRAP", "1").args(["-Zunstable-options", "--lockfile-path"]).arg(&lock);
-        command.args(["--config", "env.RUSTC_BOOTSTRAP.value=\"-1\"", "--config", "env.RUSTC_BOOTSTRAP.force=true"]);
+        // It could do that before, but only said so with this. No compiler gets to see it: the script takes it away, and -1 means the opposite.
+        // 1.95 and 1.96 don't have the word for it any more, and without the `-Z` they only warn, and write into the project
+        command.env("RUSTC_BOOTSTRAP", "1").args(["--config", "env.RUSTC_BOOTSTRAP.value=\"-1\"", "--config", "env.RUSTC_BOOTSTRAP.force=true"]);
+        if version >= (1, 95) { command.args(["-Zlockfile-path", "--config", &place]) } else { command.args(["-Zunstable-options", "--lockfile-path"]).arg(&lock) };
     }
     command.envs([("RUSTC_WRAPPER", &script), ("HOLDS_PLAN", &calls), ("CARGO_BUILD_BUILD_DIR", &target)]).env("RUSTC_WORKSPACE_WRAPPER", "");
     let out = command.env("CARGO_TERM_COLOR", "never").env_remove("RUST_MIN_STACK").stdin(kept.held()).output().map_err(|why| missing("cargo", why))?;

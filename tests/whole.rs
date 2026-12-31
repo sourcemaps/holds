@@ -1762,6 +1762,8 @@ fn a_whole_project() {
     };
     let holds = |args: &[&str], at: &str| run(&mut folder.holds(), args, at);
     let (said, number) = holds(&["check", "--text"], "");
+    // Cargo would write one, and nothing may change in the project. How to tell it differs from version to version
+    assert!(!folder.0.join("Cargo.lock").exists());
     let all = "src/lib.rs\n  WRONG  line 2: wrong calls days: that doesn't fit, for example with x = 0\n\ntests/loud.rs\n  WRONG  line 2: shout breaks its promise: it prints\n\n";
     assert!(said.starts_with(all) && number == 1, "{said}{number}");
     assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "--text"], ""), (said.clone(), 1));
