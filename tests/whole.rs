@@ -262,11 +262,14 @@ fn is_rust(version: &str) -> bool {
 /// Whoever names a function with limits answers for every call that comes of it, however it gets there. See the files for what their names mean.
 #[test]
 fn a_function_is_followed_wherever_it_goes() {
-    // 1.85 leaves a closure out that nobody calls, and the body of an `async` function that nobody waits for. For 1.85 and 1.86, a call in a chain of
-    // methods stands in the line where the chain begins
+    // 1.85 leaves a closure out that nobody calls, and the body of an `async` function that nobody waits for
     let is_gone = |one: &str| ["doesn't show what happens with it", "hasn't made its body yet"].iter().any(|why| one.contains(why)) && (is_rust("1.85") || is_rust("1.86"))
         // Since the core keeps apart what others may change, 1.85's way to call a `Box<dyn Fn>` is one step too far for it
-        || one.contains("\"c_boxed\"") && one.contains("a place that others may change") && is_rust("1.85");
+        || ["\"c_boxed\"", "\"k_counts_kept\""].iter().any(|name| one.contains(name)) && one.contains("a place that others may change") && is_rust("1.85")
+        // Until 1.88, a call in a chain of methods stands in the line where the chain begins
+        || ["\"r_map\"", "\"r_option\"", "\"r_filtered\"", "\"r_method\""].iter().any(|name| one.contains(name)) && one.contains("doesn't show what happens with it") && (is_rust("1.87") || is_rust("1.88"))
+        // Until 1.89, no constant may lead to a `static` with a lock in it (`made_new.rs`), so that crate doesn't compile there
+        || one.contains("\"y_") && one.contains("its crate doesn't compile in line 61") && ["1.85", "1.86", "1.87", "1.88", "1.89"].into_iter().any(is_rust);
     // Each file, and how many answers in there have such a name. One that's missing would be silent
     for (name, count) in [("owned", 28), ("caught", 47), ("strangers", 22), ("cells", 22), ("boxed", 5), ("lines", 11), ("arcs", 27), ("own", 25), ("ways", 37), ("roundabout", 43), ("given_back", 13), ("inputs", 18), ("needs", 61), ("told", 31), ("globals", 21), ("unwritten", 22), ("names", 42), ("generic", 28), ("everyday", 29), ("left_out", 18), ("later", 56), ("inner", 9), ("hidden", 14), ("numbers", 29), ("bools", 31), ("rooms", 16), ("given_away", 23), ("parts", 12), ("stored", 31), ("beside", 4), ("always", 7), ("spread", 12), ("constants", 13), ("made", 6), ("wrapped", 24), ("dropped", 8), ("kinds", 12), ("twice", 6), ("lazy", 6), ("again", 21), ("renamed", 7), ("exported", 3), ("moved", 44), ("got_out", 11), ("made_new", 7), ("shared", 22)] {
         let folder = Folder::new(&format!("handed-{name}"));
@@ -1762,6 +1765,8 @@ fn a_whole_project() {
     };
     let holds = |args: &[&str], at: &str| run(&mut folder.holds(), args, at);
     let (said, number) = holds(&["check", "--text"], "");
+    // Cargo would write one, and nothing may change in the project. How to tell it differs from version to version
+    assert!(!folder.0.join("Cargo.lock").exists());
     let all = "src/lib.rs\n  WRONG  line 2: wrong calls days: that doesn't fit, for example with x = 0\n\ntests/loud.rs\n  WRONG  line 2: shout breaks its promise: it prints\n\n";
     assert!(said.starts_with(all) && number == 1, "{said}{number}");
     assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "--text"], ""), (said.clone(), 1));
