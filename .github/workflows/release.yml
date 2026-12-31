@@ -1,4 +1,4 @@
-# A tag such as v0.0.2 builds and tests that version from this code, puts it here as a download, and hands it to npm. npm trusts this file by its name, so there's no key anywhere, and it keeps the version back until a maintainer approves it with a second factor.
+# A tag such as v0.0.2 builds and tests that version from this code, puts it here as a download, and hands it to npm. npm trusts this file by its name, so there's no key anywhere, and it keeps the version back until a maintainer approves it with a second factor. PyPI and crates.io can't do that, so those two wait here for a maintainer's approval (environment `packages`).
 name: release
 on:
   push:
@@ -36,6 +36,9 @@ jobs:
       - run: ./get-z3.sh && cargo fetch --locked
       - run: ./test.sh
       - run: npm/pack.sh . HEAD
+      - run: python3 pypi/wheel.py npm/package/linux-x64 pypi
+      - name: The crate builds from what's in it
+        run: cargo publish --dry-run --locked
       - name: It works where nothing of this is around
         run: |
           mkdir -p try/src && cp npm/holds-*.tgz try/holds.tgz
@@ -43,6 +46,16 @@ jobs:
           printf '// holds: uses nothing\npub fn greet() { println!("hello") }\n' > try/src/lib.rs
           docker run --rm -v "$PWD/try:/try" -v "$HOME/.rustup/toolchains/$RUST_TOOLCHAIN-x86_64-unknown-linux-gnu:/rust:ro" -w /try node:20-bookworm-slim sh -c '
             npm install -g --silent /try/holds.tgz && export PATH="$PATH:/rust/bin" && holds --version && { holds check --text src/lib.rs; test $? = 1; }'
+      - name: The package for Python works as well
+        run: |
+          cp pypi/*.whl try/
+          docker run --rm -v "$PWD/try:/try" -v "$HOME/.rustup/toolchains/$RUST_TOOLCHAIN-x86_64-unknown-linux-gnu:/rust:ro" -w /try python:3.12-slim-bookworm sh -c '
+            pip install --quiet --root-user-action=ignore /try/*.whl && export PATH="$PATH:/rust/bin" && { cargo holds --text; test $? = 1; } && { holds check 2>&1 >/dev/null | grep "can.t be loaded"; test $? = 1; }'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel
+          path: pypi/*.whl
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: finished
@@ -88,3 +101,43 @@ jobs:
       - run: npm install -g npm@12.2.3
       # Only staged: it goes public when a maintainer approves it on npmjs.com
       - run: npm stage publish "$PWD"/holds-*.tgz
+  pypi:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: packages
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+  crates:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: packages
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RUST_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is this version there already? The first one had to be uploaded by hand
+        id: known
+        run: if curl -fsSL https://index.crates.io/ca/rg/cargo-holds | grep -qF "\"vers\":\"${GITHUB_REF_NAME#v}\""; then echo "is_there=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.known.outputs.is_there != 'yes'
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - if: steps.known.outputs.is_there != 'yes'
+        id: key
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # Built and tried above, so nothing of it runs while the key is here
+      - if: steps.known.outputs.is_there != 'yes'
+        run: cargo publish --locked --no-verify
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.key.outputs.token }}

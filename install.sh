@@ -23,6 +23,8 @@ main() {
     if [ -e "$bin/holds" ] && [ ! -L "$bin/holds" ]; then stop "$bin/holds is there already and isn't from here"; fi
     rm -rf "${home:?}/$version"; mv "$new/holds" "$home/$version"
     ln -sfn "$home/$version/holds" "$bin/holds"
+    # For `cargo holds`. An older version doesn't have it, and what somebody else has put there stays
+    if [ -f "$home/$version/cargo-holds" ] && { [ -L "$bin/cargo-holds" ] || [ ! -e "$bin/cargo-holds" ]; }; then ln -sfn "$home/$version/cargo-holds" "$bin/cargo-holds"; fi
     say "version $version is in $home/$version, and the command is $bin/holds"
     case ":$PATH:" in *":$bin:"*) ;; *) say "$bin isn't in your PATH yet. Add this to your shell's settings: export PATH=\"$bin:\$PATH\"" ;; esac
 }

@@ -310,7 +310,13 @@ fn a_project_with_everything_in_it() {
     assert_eq!(count, 40, "{together:#?}");
     for name in names {
         let alone = check(&[name]);
-        assert!(!alone.is_empty() && alone.iter().all(|one| together.contains(one)), "{name}: {alone:#?}");
+        // Together they come from several projects, so each line names its own. The rest is the same
+        let is_same = |one: &str, other: &str| {
+            let (project, rest) = other.strip_prefix(r#"{"project": ""#).and_then(|one| one.split_once(r#"", "#)).unwrap();
+            let file: serde_json::Value = serde_json::from_str(other).unwrap();
+            rest == &one[1..] && Path::new(project).join(file["file"].as_str().unwrap()).is_file()
+        };
+        assert!(!alone.is_empty() && alone.iter().all(|one| together.iter().any(|other| is_same(one, other))), "{name}: {alone:#?}");
     }
     assert_eq!(files(&all), before);
 }
@@ -729,4 +735,46 @@ fn serving_goes_on_after_breaking_down() {
         assert_eq!(served.changed(&folder.file()), [""; 0]);
         served.end();
     }
+}
+
+/// Without a file, it's everything below this folder: also tests, other projects, and what nobody builds. `cargo holds` says the same.
+#[test]
+fn a_whole_project() {
+    let folder = Folder::new("all");
+    let write = |file: &str, text: &str| {
+        let file = folder.0.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let promise = "// holds: uses nothing\npub fn shout() { println!(\"!\") }\n";
+    write("tests/loud.rs", promise);
+    write("made/CACHEDIR.TAG", "");
+    write("made/no.rs", promise);
+    write(".hidden/no.rs", promise);
+    let run = |command: &mut Command, args: &[&str], at: &str| {
+        let done = command.args(args).current_dir(folder.0.join(at)).env("HOLDS_CACHE", kept()).env_remove("HOLDS_BREAK").output().unwrap();
+        (String::from_utf8(done.stdout).unwrap(), done.status.code().unwrap())
+    };
+    let holds = |args: &[&str], at: &str| run(&mut folder.holds(), args, at);
+    let (said, number) = holds(&["check", "--text"], "");
+    let all = "src/lib.rs\n  WRONG  line 2: wrong calls days: that doesn't fit, for example with x = 0\n\ntests/loud.rs\n  WRONG  line 2: shout breaks its promise: it prints\n\n";
+    assert!(said.starts_with(all) && number == 1, "{said}{number}");
+    assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "--text"], ""), (said.clone(), 1));
+    assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "check", "--text", "."], ""), (said, 1));
+    // Only what's below, and the lines of one project don't name it
+    let (said, number) = holds(&["check"], "tests");
+    assert!(!said.contains("\"project\"") && said.starts_with(r#"{"file": "tests/loud.rs", "function": "shout""#) && number == 1, "{said}{number}");
+    write("none/a.txt", "holds: nothing that anybody here reads");
+    let (said, number) = holds(&["check", "--text"], "none");
+    assert!(said.contains("No `holds:` comments") && number == 0, "{said}{number}");
+    write("src/lost.rs", promise);
+    let (said, number) = holds(&["check", "--text"], "src");
+    assert!(said.contains("src/lost.rs\n  WRONG  this file wasn't read") && said.contains("wrong calls days") && number == 3, "{said}{number}");
+    std::fs::remove_file(folder.0.join("src/lost.rs")).unwrap();
+    // Another project in there keeps its name
+    write("apart/Cargo.toml", "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n");
+    write("apart/src/lib.rs", promise);
+    let (said, number) = holds(&["check", "--text"], "");
+    assert!(said.contains("\napart/src/lib.rs\n  WRONG  line 2: shout") || said.starts_with("apart/src/lib.rs\n  WRONG  line 2: shout"), "{said}");
+    assert!(said.contains("wrong calls days") && number == 1, "{said}{number}");
 }

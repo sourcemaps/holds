@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 
 pub const HELP: &str = concat!("holds ", env!("CARGO_PKG_VERSION"), ": checks the `holds:` comments in your code. Experimental, for Rust on Linux.
 
-  holds check FILE...          check files, and show what's wrong or open
-  holds check --all FILE...    also show what's fine, and what each function uses
-  holds check --json FILE...   one JSON object per line, for editors and agents
+  holds check                  check the whole project that you're in, and show what's wrong or open
+  holds check FILE...          only these files, or everything below a folder
+  holds check --all            also show what's fine, and what each function uses
+  holds check --json           one JSON object per line, for editors and agents
   holds serve PROJECT          stay in memory and answer on standard input and output
+  holds get-prover             fetch the prover Z3, if this was installed without it
 
 In a terminal you get text, and other programs get JSON lines, unless you say --text or --json.
 
@@ -43,7 +45,12 @@ impl Shown {
     pub fn add(&mut self, line: &str) {
         let Ok(one) = serde_json::from_str::<Value>(line) else { return self.say("", 0, Mark::Wrong, format!("nobody can read this answer: {line}")) };
         let text = |one: &Value, key: &str| one[key].as_str().map(str::to_string);
-        let (file, first) = (text(&one, "file").unwrap_or_default(), one["first"].as_u64().unwrap_or(0));
+        let (mut file, first) = (text(&one, "file").unwrap_or_default(), one["first"].as_u64().unwrap_or(0));
+        if let Some(project) = text(&one, "project") {
+            let here = std::env::current_dir().unwrap_or_default();
+            let project = std::path::Path::new(&project);
+            file = project.strip_prefix(here).unwrap_or(project).join(file).display().to_string();
+        }
         let verdict = |one: &Value| match one["verdict"].as_str() {
             Some("ok") => Mark::Fine,
             Some("unsure") => Mark::Open,
