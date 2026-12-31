@@ -7,12 +7,12 @@
 
 use super::ask::{Checks, MOST_TRIES};
 use super::check::in_parallel;
-use super::form::{End, Global, Is, Jump, Kind, Reg, SymId, Symbol, Unit, Val, What, Who};
+use super::form::{End, Global, Is, Jump, Kind, Reg, SymId, Symbol, Text, Unit, Val, What, Who};
 use super::memory::{Atom, GLOBAL, Memory, Obj, Object, Rest};
 use super::needs::{vals_at_end, vals_of, written};
 use super::program::{Fun, Glob, Program, Start, Target, function, global, names_in};
 use super::rules::{Book, mentions};
-use super::run::{Again, Machine, Path, Plan};
+use super::run::{Again, Machine, Outcome, Path, Plan};
 use super::work;
 use crate::lang::Does;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -181,12 +181,24 @@ fn run_one(program: &Program, first: Fun, own: &[Glob], open: &FxHashSet<Glob>) 
         for (&one, &obj) in std::iter::zip(own, &objects) {
             memory.change(obj)?.pieces = machine.pieces_of(one);
         }
-        let ends = machine.aside(&Path::new(memory), first, vec![]);
+        let mut why = String::new();
+        let ends = match machine.aside(&Path::new(memory), first, vec![]) {
+            Ok(all) if all.len() <= MOST_WAYS => all.into_iter().filter_map(|one| match one {
+                Outcome::Gives(path) => Some(Some(path)),
+                Outcome::Crashes => None, // then nothing comes after it
+                Outcome::Anything(doubt) => {
+                    why = doubt.to_string();
+                    Some(None)
+                }
+            }).collect::<Option<Vec<Path>>>(),
+            Ok(_) => None,
+            Err(stop) => {
+                why = format!("{stop:?}, {:?}", machine.again);
+                None
+            }
+        };
         if machine.explains {
-            let why = match &ends {
-                Err(why) => format!("{why:?}, {:?}", machine.again),
-                Ok(ends) => format!("it has {} ways to its end, {:?}", ends.len(), ends.first().and_then(|one| one.memory.doubt.clone())),
-            };
+            let why = ends.as_ref().map_or(why, |ends| format!("it has {} ways to its end", ends.len()));
             eprintln!("  the start `{}`: {why}", program.unit(first.0).name(function(&program.unit(first.0), first).symbol));
         }
         let is_new = match machine.again.take() {
@@ -195,7 +207,7 @@ fn run_one(program: &Program, first: Fun, own: &[Glob], open: &FxHashSet<Glob>) 
             Some(Again::ByLines(_)) => false,
             None => {
                 // Whatever ran out of work has no ends
-                let mut ends = ends.ok().filter(|all| all.len() <= MOST_WAYS && all.iter().all(|one| one.memory.doubt.is_none()))?;
+                let mut ends = ends?;
                 for path in &mut ends {
                     for (_, obj) in std::iter::zip(own, &objects).filter(|one| open.contains(one.0)) {
                         let pieces = path.memory.peek(*obj)?.pieces.clone();
@@ -272,6 +284,12 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
             symbol: at as SymId, size: machine.terms.value(object.size)? as u64, align: object.align, parts: vec![], is_constant: true, may_get_code: false, place: Default::default(),
         });
     }
+    // What was only fetched for this has to be fetched again by its name
+    let for_all = |name: &Text, one: Target| match one {
+        _ if program.has(one) => Some(one),
+        Target::Outside => Some(one),
+        _ => machine.is_fetched_as(name, one).then_some(Target::Outside),
+    };
     for (at, obj) in all.iter().enumerate() {
         let mut parts = vec![];
         for piece in &memory.peek(*obj)?.pieces {
@@ -288,14 +306,16 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
                         Some(at) => at as SymId,
                         None => {
                             let one = *others.get(&to)?;
-                            link(program.unit(one.0).name(global(&program.unit(one.0), one).symbol).clone(), Target::Glob(one))
+                            let name = machine.unit(one.0).name(global(&machine.unit(one.0), one).symbol).clone();
+                            let target = for_all(&name, Target::Glob(one))?;
+                            link(name, target)
                         }
                     };
                     (Val::Sym(name, far), Kind::Address)
                 }
                 Atom::Code(one) => {
                     let code = &machine.codes[one as usize];
-                    (Val::Sym(link(code.name.clone(), code.target), 0), Kind::Address)
+                    (Val::Sym(link(code.name.clone(), for_all(&code.name, code.target)?), 0), Kind::Address)
                 }
                 _ => return None,
             };

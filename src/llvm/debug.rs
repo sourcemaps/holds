@@ -266,8 +266,13 @@ impl<'a, 'd> Types<'a, 'd> {
         if tag == "DW_TAG_array_type" {
             let item = self.of(one.id("baseType"));
             let ranges: Vec<u32> = elements.into_iter().flatten().collect();
-            let [range] = &ranges[..] else { return Type::Unknown { size, why: "is a list of lists".into(), has_code: true } };
-            return match self.count(*range) {
+            let Some((first, others)) = ranges.split_first() else { return Type::Unknown { size, why: "is a list without a length".into(), has_code: true } };
+            // `int all[3][4]` is a list of three, and each of them is one of four
+            let item = others.iter().rev().fold(item, |item, one| match self.count(*one) {
+                Some(count) => self.add(Type::Array { item, count }),
+                None => self.unknown(0, "is a list without a length"),
+            });
+            return match self.count(*first) {
                 Some(count) => Type::Array { item, count },
                 None => Type::Unknown { size, why: "is a list without a length".into(), has_code: self.hides_code(item) },
             };
@@ -318,14 +323,19 @@ impl<'a, 'd> Types<'a, 'd> {
     pub fn fields(&mut self, id: u32) -> Vec<Field> {
         let elements = self.metadata.list(self.metadata.get(id).id("elements"));
         let mut fields = vec![];
+        let mut shared = 0;
         for id in elements.into_iter().flatten() {
             let one = self.metadata.get(id);
             if one.raw("tag") == Some("DW_TAG_member") && one.raw("flags").is_none_or(|flags| !flags.contains("Static")) {
                 let ty = self.of(one.id("baseType"));
                 if one.raw("flags").is_some_and(|flags| flags.contains("BitField")) {
-                    let why = "has fields that are smaller than a byte";
-                    let ty = self.unknown(self.size(one.id("baseType")), why);
-                    fields.push(Field { name: one.text("name").into(), at: one.number("offset") / 8, ty });
+                    // Several can share a byte. The field itself is nothing here, but it says how all of it is laid out
+                    let (from, to) = (one.number("offset") / 8, (one.number("offset") + one.number("size")).div_ceil(8));
+                    let byte = self.unknown(1, "has fields that are smaller than a byte");
+                    fields.extend((from.max(shared)..to).map(|at| Field { name: "".into(), at, ty: byte }));
+                    shared = shared.max(to);
+                    let ty = self.add(Type::Array { item: ty, count: 0 });
+                    fields.push(Field { name: one.text("name").into(), at: from, ty });
                     continue;
                 }
                 // the fields of a tuple are called `__0`, and people write `0`

@@ -4,7 +4,7 @@ use super::facts::{Facts, Found};
 use super::form::{Access, Case, Field, Global, Kind, Shown, Text, Type, TypeId, Unit, Val};
 use super::program::{Glob, Target, global};
 use super::run::{Code, Machine, Res, Stop, give_up, is_plain};
-use super::terms::{Likely, Op, Range, Term, mask};
+use super::terms::{Likely, Op, Range, Term, Terms, mask};
 use super::work;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -105,6 +105,8 @@ pub struct Object {
     pub was_written: bool,
     /// The last thing written to a place that's only known as a term.
     recent: Option<(Term, u64, Vec<Piece>)>,
+    /// Where its address came in, if nobody has checked that (`Unit::raw_addresses`), and whether the function itself has asked if it's null.
+    came: Option<(Source, bool)>,
 }
 
 /// Where an object comes from. That says which ones can be the same.
@@ -133,13 +135,16 @@ pub struct Base {
 
 #[derive(Clone, Default)]
 pub struct Memory {
-    objects: Rc<Vec<Option<Rc<Object>>>>,
+    /// What's gone only leaves what its address is a multiple of.
+    objects: Rc<Vec<Result<Rc<Object>, u64>>>,
     pub facts: Rc<Facts>,
     opened: Rc<FxHashMap<Source, Rc<[Piece]>>>,
     /// Which case something from outside is.
     pub picked: Rc<FxHashMap<Source, u32>>,
     /// How many things have come from outside so far. It gives them their names.
     pub unknowns: u32,
+    /// So many had their names already when this path split. The step before that happens again, and gives them once more.
+    pub named: u32,
     /// How often others may have changed what they hold. After that, whoever looks into it for the first time doesn't find what was there at the beginning.
     pub turns: u32,
     /// Why nothing is proven on this path, although it goes on.
@@ -152,9 +157,24 @@ pub enum Choice {
     Pick(Source, u32),
 }
 
+impl Memory {
+    /// Back to here, before a step that has split the path and will happen again.
+    pub fn again(self, after: &Memory) -> Memory {
+        Memory { named: after.unknowns, ..self }
+    }
+
+    /// For the tests, so it costs no work.
+    fn mentions(&self, terms: &Terms, var: Term) -> bool {
+        let numbers = self.objects.iter().flatten().flat_map(|one| one.pieces.iter().filter_map(|one| if let Atom::Num(bits) | Atom::Ptr(_, bits) = one.val { Some(bits) } else { None }).chain([one.size]));
+        let all: Vec<Term> = numbers.chain(self.facts.all().iter().copied()).collect();
+        let (Op::Var(var), (all, _)) = (terms.node(var).op, work::apart(u64::MAX, || work::quickly(u64::MAX, || terms.vars_of(&all)))) else { return false };
+        all.is_some_and(|all| all.contains(&var))
+    }
+}
+
 impl Object {
     pub fn new(size: Term, align: u64, rest: Rest) -> Self {
-        Object { size, align, pieces: vec![], rest, access: Access::Alone, origin: Origin::Here, seed: None, looks: 0, was_written: false, recent: None }
+        Object { size, align, pieces: vec![], rest, access: Access::Alone, origin: Origin::Here, seed: None, looks: 0, was_written: false, recent: None, came: None }
     }
 
     /// Room that somebody has asked for.
@@ -189,7 +209,8 @@ impl Object {
 
     /// Has only what's in it changed, and by this path itself?
     pub fn is_like(&self, old: &Object) -> bool {
-        (self.access, self.seed, &self.rest, self.size) == (old.access, old.seed, &old.rest, old.size)
+        let has_same = old.recent.is_none() || self.recent == old.recent;
+        has_same && (self.access, self.seed, &self.rest, self.size) == (old.access, old.seed, &old.rest, old.size)
     }
 
     /// Where it was last written, if nobody knows which place that is.
@@ -204,13 +225,14 @@ impl Object {
 
 impl Memory {
     pub fn add(&mut self, object: Object) -> Obj {
-        Rc::make_mut(&mut self.objects).push(Some(Rc::new(object)));
+        Rc::make_mut(&mut self.objects).push(Ok(Rc::new(object)));
         self.objects.len() as Obj - 1
     }
 
     pub fn free(&mut self, obj: Obj) {
         if obj < GLOBAL {
-            Rc::make_mut(&mut self.objects)[obj as usize] = None;
+            let one = &mut Rc::make_mut(&mut self.objects)[obj as usize];
+            *one = Err(one.as_ref().map_or_else(|gone| *gone, |one| one.align));
         }
     }
 
@@ -220,11 +242,11 @@ impl Memory {
 
     /// Only for objects that this path made itself.
     pub fn change(&mut self, obj: Obj) -> Option<&mut Object> {
-        if obj >= GLOBAL { None } else { Rc::make_mut(&mut self.objects)[obj as usize].as_mut().map(Rc::make_mut) }
+        if obj >= GLOBAL { None } else { Rc::make_mut(&mut self.objects)[obj as usize].as_mut().ok().map(Rc::make_mut) }
     }
 
     pub fn peek(&self, obj: Obj) -> Option<&Rc<Object>> {
-        self.objects.get(obj as usize)?.as_ref()
+        self.objects.get(obj as usize)?.as_ref().ok()
     }
 
     pub fn is_open(&self, source: Source) -> bool {
@@ -295,8 +317,21 @@ impl Machine<'_> {
     }
 
     pub fn anything_in(&mut self, memory: &mut Memory, width: u8, range: Range) -> Term {
+        self.loose(memory, width, Some(range))
+    }
+
+    /// The next number that nobody knows. Paths that have split share the names from there on, so nothing that one of them has found out may get to another one:
+    /// it would be about something else there.
+    fn loose(&mut self, memory: &mut Memory, width: u8, range: Option<Range>) -> Term {
         memory.unknowns += 1;
-        *self.loose.entry((memory.unknowns, width, Some((range.low, range.high)))).or_insert_with(|| self.terms.var(width, range))
+        let key = (memory.unknowns, width, range.map(|one| (one.low, one.high)));
+        if let Some(&known) = self.loose.get(&key) {
+            debug_assert!(memory.unknowns <= memory.named || !memory.mentions(&self.terms, known), "something new is known already");
+            return known;
+        }
+        let new = if let Some(range) = range { self.terms.var(width, range) } else { self.terms.never_set(width) };
+        self.loose.insert(key, new);
+        new
     }
 
     /// Something in memory of which nobody knows what it is, not even its type.
@@ -307,8 +342,7 @@ impl Machine<'_> {
     }
 
     pub fn never_set(&mut self, memory: &mut Memory, width: u8) -> Term {
-        memory.unknowns += 1;
-        *self.loose.entry((memory.unknowns, width, None)).or_insert_with(|| self.terms.never_set(width))
+        self.loose(memory, width, None)
     }
 
     pub fn any_value(&mut self, memory: &mut Memory, kind: &Kind) -> Value {
@@ -376,11 +410,11 @@ impl Machine<'_> {
                 let width = Kind::Num(*bits).size() as u8 * 8;
                 let ranges = only.as_deref().unwrap_or(&[]);
                 if only.is_some() && ranges.is_empty() {
-                    return Err(Stop::Impossible);
+                    return Err(Stop::Over);
                 }
-                let range = match (ranges.first(), ranges.last()) {
-                    (Some(first), Some(last)) if *signed => Range::from_to_s(first.0, last.1, width),
-                    (Some(first), Some(last)) => Range::from_to(first.0 as u128, last.1 as u128, width),
+                let range = match (ranges.iter().map(|one| one.0).min(), ranges.iter().map(|one| one.1).max()) {
+                    (Some(low), Some(high)) if *signed => Range::from_to_s(low, high, width),
+                    (Some(low), Some(high)) => Range::from_to(low as u128, high as u128, width),
                     _ if *bits < width => Range::from_to(0, mask(*bits), width),
                     _ => Range::all(width),
                 };
@@ -394,6 +428,11 @@ impl Machine<'_> {
             Type::Float { bits } => {
                 let var = self.leaf(source, 0, *bits, Range::all(*bits));
                 whole(*bits as u64 / 8, Atom::Num(var))
+            }
+            // It only lies somewhere, and nobody relies on it
+            Type::Address { .. } if unit.raw_addresses && !matches!(self.about(source).way, Way::Input(_)) => {
+                let any = self.anything(memory, 64);
+                whole(8, Atom::Num(any))
             }
             Type::Address { to, may_be_null, access } => {
                 if *may_be_null && self.pick(memory, source, 2, 0)? == 0 {
@@ -409,6 +448,7 @@ impl Machine<'_> {
                 let size_term = self.terms.number(size as u128, 64);
                 let mut object = Object::new(size_term, align_of(unit, *to), Rest::Unset);
                 (object.access, object.origin, object.seed) = (*access, self.origin_of(source), Some(inner));
+                object.came = unit.raw_addresses.then_some((source, false));
                 if size > 0 {
                     object.pieces.push(Piece { at: 0, size, val: Atom::Later(inner) });
                 }
@@ -482,19 +522,40 @@ impl Machine<'_> {
         found
     }
 
-    /// A function that somebody handed over is asked about as a number. So it matters now whether it's null: 0, or nothing.
-    pub fn null_code(&mut self, memory: &mut Memory, one: Atom) -> Res<Option<Term>> {
-        let Atom::Handed(source) = one else { return Ok(None) };
-        let is_null = self.unit(self.about(source).unit).code_may_be_null && self.pick(memory, source, 2, 0)? == 0;
-        Ok(is_null.then(|| self.terms.number(0, 64)))
+    /// An address or a function that somebody handed over is asked about as a number. So it matters now whether it's null: 0, or nothing.
+    pub fn null(&mut self, memory: &mut Memory, one: Atom) -> Res<Option<Term>> {
+        let (source, at) = match one {
+            Atom::Handed(source) if self.unit(self.about(source).unit).raw_addresses => (source, self.terms.number(0, 64)),
+            Atom::Ptr(obj, at) if let Some((source, _)) = memory.peek(obj).and_then(|one| one.came) => (source, at),
+            _ => return Ok(None),
+        };
+        Ok((self.pick(memory, source, 2, 0)? == 0).then_some(at))
+    }
+
+    /// Whoever asks itself whether it's null has to do the right thing then.
+    pub fn asks(&mut self, memory: &mut Memory, a: Atom, b: Atom) {
+        for (one, other) in [(a, b), (b, a)] {
+            if let (Atom::Ptr(obj, _), Atom::Num(other)) = (one, other)
+                && self.terms.value(other) == Some(0)
+                && memory.peek(obj).is_some_and(|one| matches!(one.came, Some((_, false))))
+                && let Some(Object { came: Some((_, is_asked)), .. }) = memory.change(obj)
+            {
+                *is_asked = true;
+            }
+        }
     }
 
     /// Somebody calls it, so it isn't null, unless this path has just found out that it is.
     pub fn is_called(&mut self, memory: &mut Memory, source: Source) -> Res<()> {
-        if self.unit(self.about(source).unit).code_may_be_null && *Rc::make_mut(&mut memory.picked).entry(source).or_insert(1) == 0 {
+        if self.unit(self.about(source).unit).raw_addresses && self.is_null(memory, source) {
             return Err(Stop::Undefined("calls null".into()));
         }
         Ok(())
+    }
+
+    /// Has this path found out that it's null? If nobody has asked so far, it isn't.
+    fn is_null(&self, memory: &mut Memory, source: Source) -> bool {
+        *Rc::make_mut(&mut memory.picked).entry(source).or_insert(1) == 0
     }
 
     /// Which one of several is it, on this path?
@@ -517,7 +578,7 @@ impl Machine<'_> {
 
     fn open_choice(&mut self, memory: &mut Memory, source: Source, number: u32, unit: &Unit, (tag_at, tag_bits): (u64, u8), cases: &[Case]) -> Res<Vec<Piece>> {
         if cases.is_empty() {
-            return Err(Stop::Impossible);
+            return Err(Stop::Over);
         }
         let size_in = |one: &Case| one.fields.iter().map(|one| unit.size_of(one.ty)).sum::<u64>();
         let tags: Vec<Option<u128>> = cases.iter().map(|one| one.tag).collect();
@@ -588,6 +649,12 @@ impl Machine<'_> {
     pub fn know(&mut self, memory: &mut Memory, one: Term) -> Res<()> {
         work::spend(1 + memory.facts.size() / 16);
         if self.terms.value(one) == Some(1) || Rc::make_mut(&mut memory.facts).add(&mut self.terms, one) { Ok(()) } else { Err(Stop::Impossible) }
+    }
+
+    /// Can what's known about this path be true at all? Whoever finds out that something can't be has either found that out, or got something wrong.
+    pub fn is_possible(&mut self, memory: &Memory) -> bool {
+        let yes = self.terms.yes();
+        matches!(memory.facts.can_be(&mut self.terms, yes, false), Found::Yes(_))
     }
 
     /// Is it so? If it can be both, the path splits.
@@ -726,8 +793,8 @@ impl Machine<'_> {
             return Ok(&self.globals[(obj - GLOBAL) as usize]);
         }
         match memory.objects[obj as usize].as_deref() {
-            Some(object) => Ok(object),
-            None => Err(Stop::Undefined("uses memory that's already gone".into())),
+            Ok(object) => Ok(object),
+            Err(_) => Err(Stop::Undefined("uses memory that's already gone".into())),
         }
     }
 
@@ -795,7 +862,7 @@ impl Machine<'_> {
             self.naming = None;
             let Atom::Ptr(first, _) = self.global(one) else { return Atom::Junk };
             self.naming = naming;
-            if !global(&unit, one).is_constant || !self.checks.leads_to_limits(self.program, one) {
+            if !global(&unit, one).is_constant || !self.checks.leads_to_limits(self.names(Target::Glob(one)), one) {
                 self.by_global.insert((one, naming), first);
                 return Atom::Ptr(first, zero);
             }
@@ -854,9 +921,8 @@ impl Machine<'_> {
             Val::Sym(name, far) => {
                 let mut target = self.target(unit, *name);
                 if matches!(target, Target::Glob(one) if self.program.is_outer(one))
-                    && let Some(found) = self.program.fetched(&self.unit(unit).name(*name).clone())
+                    && let Some(found) = self.fetched(&self.unit(unit).name(*name).clone())
                 {
-                    self.units = self.program.units();
                     target = found;
                 }
                 let atom = match target {
@@ -905,7 +971,8 @@ impl Machine<'_> {
     /// The room that begins at this address, for whoever gives it back.
     pub fn given_back(&mut self, memory: &mut Memory, at: Atom) -> Res<Option<Obj>> {
         const WHY: &str = "gives back something that isn't the beginning of a room";
-        let Some((obj, start)) = self.place(memory, at, false)? else { return Ok(None) };
+        let nothing = self.terms.number(0, 64);
+        let Some((obj, start)) = self.place(memory, at, nothing, false)? else { return Ok(None) };
         let is_start = self.terms.is(start, 0);
         let origin = self.object(memory, obj)?.origin;
         match origin {
@@ -930,26 +997,42 @@ impl Machine<'_> {
             object.rest = if self.shows_unset { Rest::Unclear(self.set_to(&object)) } else { Rest::Unknown };
         }
         if !self.is_sure(memory, is_more) {
-            for one in std::mem::take(&mut object.pieces) {
-                let end = self.terms.number((one.at + one.size) as u128, 64);
-                let is_in = self.terms.at_most(end, size, false);
-                if self.is_sure(memory, is_in) {
-                    object.pieces.push(one);
-                } else if one.size / 8 > MOST_PIECES {
-                    return give_up("moves a lot of memory at once");
-                } else {
-                    for (at, size) in steps(one.at, one.at + one.size) {
-                        let val = if self.shows_unset { Atom::Num(self.never_set(memory, size as u8 * 8)) } else { self.any_bytes(memory, size) };
-                        object.pieces.push(Piece { at, size, val });
-                    }
-                }
-            }
+            self.cut_off(memory, &mut object, size)?;
             object.recent = None;
         }
         (object.size, object.origin) = (size, Origin::Asked);
         let new = memory.add(object);
         memory.free(old);
         Ok(new)
+    }
+
+    /// Only what lies before this place stays. What may lie behind it can be anything then, see also `Unit::shows_unset`.
+    fn cut_off(&mut self, memory: &mut Memory, object: &mut Object, end: Term) -> Res<()> {
+        let ends_at = |one: &Piece| one.at + one.size;
+        // If one of them may lie behind it, then the next ones as well
+        let sure = object.pieces.partition_point(|one| {
+            let last = self.terms.number(ends_at(one) as u128, 64);
+            let is_in = self.terms.at_most(last, end, false);
+            self.is_sure(memory, is_in)
+        });
+        let range = memory.facts.range(&mut self.terms, end);
+        for one in object.pieces.split_off(sure) {
+            let least = (range.low.min(ends_at(&one) as u128) as u64).max(one.at);
+            let mut parts = vec![];
+            self.cut(memory, one, one.at, least, &mut parts)?;
+            object.pieces.extend(parts.into_iter().map(|part| Piece { at: one.at + part.at, ..part }));
+            if range.low == range.high {
+                continue;
+            }
+            if one.size / 8 > MOST_PIECES {
+                return give_up("moves a lot of memory at once");
+            }
+            for (at, size) in steps(least, ends_at(&one)) {
+                let val = if self.shows_unset { Atom::Num(self.never_set(memory, size as u8 * 8)) } else { self.any_bytes(memory, size) };
+                object.pieces.push(Piece { at, size, val });
+            }
+        }
+        Ok(())
     }
 
     /// `at + size <= end`, without wrapping.
@@ -965,17 +1048,38 @@ impl Machine<'_> {
     fn found_outside(&mut self, at: Atom) -> Atom {
         let Atom::Code(code) = at else { return at };
         let Code { target: Target::Outside, name, .. } = &self.codes[code as usize] else { return at };
-        let Some(Target::Glob(one)) = self.program.fetched(&name.clone()) else { return at };
-        self.units = self.program.units();
+        let Some(Target::Glob(one)) = self.fetched(&name.clone()) else { return at };
         self.global(one)
     }
 
-    /// An address as an object and a place in it. None: nobody knows where that is, and it's only good for more numbers that nobody knows.
-    pub fn place(&mut self, memory: &mut Memory, at: Atom, null_crashes: bool) -> Res<Option<(Obj, Term)>> {
+    /// An address as an object and a place in it, for whoever wants to look at so many bytes. None: nobody knows where that is, and it's only good for more
+    /// numbers that nobody knows.
+    pub fn place(&mut self, memory: &mut Memory, at: Atom, size: Term, null_crashes: bool) -> Res<Option<(Obj, Term)>> {
         let one = match self.found_outside(at) {
             // Otherwise the path would split into all places that it may be, and any of them could look like a mistake
             Atom::Ptr(_, at) if !self.terms.is_set(at) => return give_up(NEVER_SET),
-            Atom::Ptr(obj, at) => return Ok(Some((obj, at))),
+            Atom::Ptr(obj, at) => {
+                let Some((end, (source, is_asked))) = memory.peek(obj).and_then(|one| Some((one.size, one.came?))) else { return Ok(Some((obj, at))) };
+                if self.is_null(memory, source) {
+                    // If only some other function has asked, this one relies on it
+                    return Err(if is_asked { Stop::Undefined("follows an address that leads nowhere".into()) } else { Stop::Over });
+                }
+                // It may be one of many, and then something lies beside it
+                let nothing = self.terms.number(0, 64);
+                let last = self.terms.make(Op::Sub, 64, &[end, size]);
+                let (has_room, fits) = (self.terms.at_most(size, end, false), self.terms.at_most(at, last, false));
+                let is_in = self.terms.and(has_room, fits);
+                if self.is_sure(memory, is_in) {
+                    return Ok(Some((obj, at)));
+                }
+                const WHY: &str = "looks beside what an address leads to, and nobody knows what lies there";
+                memory.doubt(WHY);
+                // An example goes on as if that were something else. But that can't be if it's also about the thing itself
+                let far = self.terms.make(Op::Sub, 64, &[nothing, size]);
+                let (is_behind, is_before_all) = (self.terms.at_most(end, at, false), self.terms.at_most(at, far, false));
+                let is_beside = self.terms.and(is_behind, is_before_all);
+                return if self.example.is_some() && self.terms.value(is_beside) != Some(1) { give_up(WHY) } else { Ok(None) };
+            }
             Atom::Num(one) => one,
             Atom::Junk => return Err(Stop::Undefined("follows an address that was never set".into())),
             _ => return give_up("reads the code of a function"),
@@ -1021,7 +1125,8 @@ impl Machine<'_> {
             return Ok(Value::One(Atom::Junk));
         }
         let doubt = memory.doubt.clone();
-        let Some((obj, at)) = self.place(memory, from, null_crashes)? else {
+        let bytes = self.terms.number(size as u128, 64);
+        let Some((obj, at)) = self.place(memory, from, bytes, null_crashes)? else {
             if null_crashes {
                 memory.doubt = doubt; // where a bad address ends in a crash, there's something good behind all others. Only nobody knows what
             }
@@ -1032,12 +1137,14 @@ impl Machine<'_> {
             && self.terms.width(byte) == 8
             && self.terms.is_set(byte)
         {
+            const WHY: &str = "takes something for a `bool` that's neither 0 nor 1";
             let one = self.terms.number(1, 8);
             let is_bool = self.terms.at_most(byte, one, false);
             if self.untyped.contains(&byte) && memory.facts.range(&mut self.terms, byte) == Range::all(8) {
-                self.know(memory, is_bool)?; // this look is all that says of which type it is, and nobody has found out anything else about it
+                // This look is all that says of which type it is, and nobody has found out anything else about it
+                self.know(memory, is_bool).or(Err(Stop::Undefined(WHY.into())))?;
             } else {
-                self.need(memory, is_bool, "takes something for a `bool` that's neither 0 nor 1")?;
+                self.need(memory, is_bool, WHY)?;
             }
         }
         Ok(Value::One(self.shaped(atom, kind)))
@@ -1437,7 +1544,8 @@ impl Machine<'_> {
             one => one,
         };
         let pieces = if one == Atom::Junk { vec![] } else { vec![Piece { at: 0, size, val: one }] };
-        let Some((obj, at)) = self.place(memory, to, null_crashes)? else {
+        let bytes = self.terms.number(size as u128, 64);
+        let Some((obj, at)) = self.place(memory, to, bytes, null_crashes)? else {
             self.let_go(memory, &pieces)?;
             return Ok(());
         };
@@ -1560,7 +1668,7 @@ impl Machine<'_> {
         if range.high == 0 {
             return Ok(());
         }
-        let (from, to) = (self.place(memory, from, false)?, self.place(memory, to, false)?);
+        let (from, to) = (self.place(memory, from, size, false)?, self.place(memory, to, size, false)?);
         let (Some((from, at)), Some((to, to_at))) = (from, to) else {
             // One of them isn't known. Whatever goes there or comes from there isn't known either
             if let Some((obj, _)) = from {
@@ -1612,9 +1720,17 @@ impl Machine<'_> {
         let is_whole = self.terms.value(at) == Some(0) && self.terms.value(to_at) == Some(0) && source.access != Access::Shared;
         let is_fresh = |one: &Object| !one.was_written && one.rest == Rest::Unset && one.pieces.is_empty();
         if is_whole && is_fresh(self.object(memory, to)?) && (!self.shows_unset || size == to_size) {
-            // A fresh room for the same things. Behind them there's nothing that anybody could rely on
+            // A fresh room for the same things
+            let mut new = Object::clone(&source);
+            let is_all = self.terms.at_most(source.size, size, false);
+            if !self.is_sure(memory, is_all) {
+                self.cut_off(memory, &mut new, size)?;
+                if size != to_size && new.rest != Rest::Unset {
+                    new.rest = Rest::Unknown;
+                }
+            }
             let object = memory.change(to).unwrap();
-            (object.pieces, object.rest, object.was_written) = (source.pieces, source.rest, source.was_written);
+            (object.pieces, object.rest, object.was_written) = (new.pieces, new.rest, new.was_written);
             object.was_written |= object.size != source.size && !object.pieces.is_empty();
             return Ok(());
         }
@@ -1640,15 +1756,19 @@ impl Machine<'_> {
     /// Whoever copies something over a part of itself gets nonsense. Over itself as a whole is fine.
     fn is_far_enough(&mut self, memory: &mut Memory, (to, to_at): (Obj, Term), (from, at): (Obj, Term), size: Term) -> Res<()> {
         const WHY: &str = "may copy something over a part of itself";
+        let (is_same, is_before) = (self.terms.equal(at, to_at), self.terms.less(at, to_at, false));
+        let (up, down) = (self.terms.make(Op::Sub, 64, &[to_at, at]), self.terms.make(Op::Sub, 64, &[at, to_at]));
+        let between = self.terms.make(Op::If, 64, &[is_before, up, down]);
+        let is_far = self.terms.at_most(size, between, false);
+        let is_fine = self.terms.or(is_same, is_far);
         if from == to {
-            let (is_same, is_before) = (self.terms.equal(at, to_at), self.terms.less(at, to_at, false));
-            let (up, down) = (self.terms.make(Op::Sub, 64, &[to_at, at]), self.terms.make(Op::Sub, 64, &[at, to_at]));
-            let between = self.terms.make(Op::If, 64, &[is_before, up, down]);
-            let is_far = self.terms.at_most(size, between, false);
-            let is_fine = self.terms.or(is_same, is_far);
             self.need(memory, is_fine, WHY)?;
         } else if !self.are_apart(memory, from, to)? {
-            memory.doubt(WHY);
+            // If something that came in is also something else, then as a whole
+            let has_come = [from, to].iter().any(|one| memory.peek(*one).is_some_and(|one| one.came.is_some()));
+            if !has_come || !self.is_sure(memory, is_fine) {
+                memory.doubt(WHY);
+            }
         }
         Ok(())
     }
@@ -1658,7 +1778,7 @@ impl Machine<'_> {
         if range.high == 0 {
             return Ok(());
         }
-        let Some((obj, at)) = self.place(memory, at, false)? else { return Ok(()) };
+        let Some((obj, at)) = self.place(memory, at, size, false)? else { return Ok(()) };
         let end = self.object(memory, obj)?.size;
         self.has_room(memory, at, size, end)?;
         if !self.is_open_for(memory, obj, &[])? {
@@ -1902,17 +2022,21 @@ impl Machine<'_> {
         obj < GLOBAL && memory.peek(obj).is_none()
     }
 
-    /// The address of an object, as a number. Nobody knows it, except that it isn't 0.
+    /// The address is a multiple of this, also if there's nothing any more.
+    pub fn align(&self, memory: &Memory, obj: Obj) -> u64 {
+        let align = if obj >= GLOBAL { self.globals[(obj - GLOBAL) as usize].align } else { memory.objects[obj as usize].as_ref().map_or_else(|gone| *gone, |one| one.align) };
+        align & align.wrapping_neg() // only as far as that's a power of two
+    }
+
+    /// The address of an object, as a number. Nobody knows it, except that it isn't 0. What's gone has left it behind.
     pub fn base(&mut self, memory: &mut Memory, obj: Obj) -> Res<Term> {
         let obj = self.same.get(&obj).copied().unwrap_or(obj);
-        // What's gone has left its address behind, but not what's known about it
-        let is_gone = self.is_gone(memory, obj);
-        let align = if is_gone { 1 } else { self.object(memory, obj)?.align.max(1) };
-        if let Some(known) = self.bases.iter().find(|one| one.obj == obj && (is_gone || one.align == align)) {
+        let align = self.align(memory, obj).max(1);
+        if let Some(known) = self.bases.iter().find(|one| (one.obj, one.align) == (obj, align)) {
             return Ok(known.base);
         }
         // a multiple of its alignment: the lower bits are 0
-        let least = if !is_gone && self.has_size(memory, obj)? { 4096 / align.min(4096) } else { 1 };
+        let least = if !self.is_gone(memory, obj) && self.has_size(memory, obj)? { 4096 / align.min(4096) } else { 1 };
         let count = self.terms.var(64, Range::from_to(least as u128, (1 << 47) / align as u128, 64));
         let Op::Var(var) = self.terms.node(count).op else { return give_up("has an odd address") };
         let by = self.terms.number(align as u128, 64);

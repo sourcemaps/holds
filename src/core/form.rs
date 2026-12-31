@@ -44,8 +44,10 @@ pub struct Unit {
     /// taken for one that's set, and a loop has to show how far it has set one. Only what somebody gets who has no body here counts as set afterwards.
     /// `false`: the language makes sure that nobody ever looks at that.
     pub shows_unset: bool,
-    /// A function that comes from outside (`Type::Code`) can be null as well, as in C. That only matters to whoever asks: a call says that it's there.
-    pub code_may_be_null: bool,
+    /// In this language nobody checks an address, as in C. A `Type::Address` only counts where a function gets it itself: it's taken for one that leads to
+    /// such a thing, and the answer says so (`Answer::assumes`). It may be one of many, so nobody knows what lies beside it. And an address or a function
+    /// (`Type::Code`) that comes from outside can be null as well. That only matters to whoever asks: following it or calling it says that it's there.
+    pub raw_addresses: bool,
     /// Variables without a body here, such as C's `extern int x`. If no unit has one, nobody knows what's in it, and others can change it at any time.
     /// A name that's neither in here nor has a body counts as a function.
     pub outer: Vec<Outer>,

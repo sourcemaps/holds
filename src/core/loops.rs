@@ -1,11 +1,12 @@
 //! Loops that go around too often to follow each time. Whatever changes in them becomes a number that can be anything, except for what stays true
 //! every time around: guesses like "it's at most the length" are only kept if one time around proves them again.
 
+use super::ask::Seen;
 use super::facts::Found;
-use super::form::{Access, BlockId, End, Function, Reg, What, Who};
+use super::form::{Access, Block, BlockId, End, Function, Reg, What, Who};
 use super::memory::{Atom, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way};
 use super::needs::vals_of;
-use super::program::{Fun, function, names_in};
+use super::program::{Fun, Target, function, names_in};
 use super::run::{Again, Machine, Next, Path, Res, Stop, Until, give_up};
 use super::terms::{Op, Range, Term, mask, signed};
 use super::work::{self, TOO_LONG};
@@ -39,8 +40,63 @@ enum Change {
     Unset(Obj, u64, u64),
     /// Nothing in there is known any more.
     All(Obj),
+    /// Some round may have given it back. Whoever still wants something from it afterwards does something undefined.
+    Gone(Obj),
     /// Others may have changed what they hold.
     Turns,
+}
+
+impl Change {
+    /// The object that it's about, and from where to where in there. No places: all of it.
+    fn room(&self) -> Option<(Obj, Option<(u64, u64)>)> {
+        Some(match *self {
+            Change::Number(obj, at, size) | Change::Unset(obj, at, size) => (obj, Some((at, at + size))),
+            Change::Moves(obj, at) | Change::Elsewhere(obj, at) => (obj, Some((at, at + 8))),
+            Change::All(obj) | Change::Gone(obj) => (obj, None),
+            Change::Register(_) | Change::RegisterMoves(_) | Change::Turns => return None,
+        })
+    }
+}
+
+fn bytes(from: u64, to: u64) -> Res<std::ops::Range<u64>> {
+    if to - from > 32 { give_up("changes a lot in a loop") } else { Ok(from..to) }
+}
+
+/// Something else changes, too. In whichever order that comes up, what wasn't known before still isn't: so each round begins with less than the one before,
+/// until there's nothing new.
+fn add(changes: &mut Vec<Change>, new: Change) -> Res<()> {
+    let is_near = |one: &Change| match (one.room(), new.room()) {
+        (Some((a, Some(one))), Some((b, Some(new)))) => a == b && one.0 < new.1 && new.0 < one.1,
+        (Some((a, _)), Some((b, _))) => a == b,
+        _ => false,
+    };
+    let near: Vec<Change> = changes.iter().copied().filter(is_near).collect();
+    if changes.contains(&new) || near.iter().any(|one| matches!(one, Change::Gone(_)) || matches!(one, Change::All(_)) && !matches!(new, Change::Gone(_))) {
+        return Ok(());
+    }
+    let mut now = vec![new];
+    if let Some((obj, Some((from, to)))) = new.room() && !near.is_empty() {
+        let places = || near.iter().filter_map(|one| one.room()?.1).chain([(from, to)]);
+        let (low, high) = (places().map(|one| one.0).min().unwrap_or(from), places().map(|one| one.1).max().unwrap_or(to));
+        let has = |is: fn(&Change) -> bool| near.iter().chain([&new]).any(is);
+        if has(|one| matches!(one, Change::Moves(..) | Change::Elsewhere(..))) {
+            if (low, high) != (from, to) || has(|one| matches!(one, Change::Number(..) | Change::Unset(..))) {
+                return give_up("changes an address in a loop");
+            }
+            now = vec![Change::Elsewhere(obj, from)];
+        } else if has(|one| matches!(one, Change::Unset(..))) {
+            now = vec![Change::Unset(obj, low, high - low)];
+        } else if near.len() == 1 && near[0].room() == Some((obj, Some((low, high)))) {
+            return Ok(()); // it's a part of that
+        } else if (low, high) != (from, to) {
+            now = bytes(low, high)?.map(|at| Change::Number(obj, at, 1)).collect();
+        }
+    }
+    if now[..] != near[..] {
+        changes.retain(|one| !near.contains(one));
+        changes.extend(now);
+    }
+    Ok(())
 }
 
 /// Something that may be true each time. The numbers say which change it's about.
@@ -58,6 +114,12 @@ enum Guess {
     SetTo(Obj, Term, Option<(usize, Term, u128)>),
 }
 
+/// Where it can go on behind this block, also after a crash.
+pub fn behind(block: &Block) -> Vec<BlockId> {
+    let calls = block.steps.iter().filter_map(|one| if let What::Call { if_crash: Some(jump), .. } = &one.what { Some(jump.to) } else { None });
+    targets(&block.end).into_iter().chain(calls).collect()
+}
+
 fn targets(end: &End) -> Vec<BlockId> {
     match end {
         End::Goto(jump) => vec![jump.to],
@@ -69,10 +131,7 @@ fn targets(end: &End) -> Vec<BlockId> {
 
 fn find(function: &Function) -> Loops {
     let blocks = &function.blocks;
-    let after = |at: usize| {
-        let calls = blocks[at].steps.iter().filter_map(|one| if let What::Call { if_crash: Some(jump), .. } = &one.what { Some(jump.to) } else { None });
-        targets(&blocks[at].end).into_iter().chain(calls).collect::<Vec<_>>()
-    };
+    let after = |at: usize| behind(&blocks[at]);
     // The order in which a walk is done with each block, and who leads where
     let mut order = vec![];
     let mut seen = vec![false; blocks.len()];
@@ -176,7 +235,7 @@ impl Machine<'_> {
             }
             todo.extend(next.into_iter().filter(|one| seen.insert(*one)));
         }
-        matters = matters || names.into_iter().any(|name| self.checks.counts(self.program, fun.0, name));
+        matters = matters || names.into_iter().any(|name| self.checks.counts(self.names(Target::Fun(fun)), fun.0, name, self.program.is_safe));
         self.mattering.insert((fun, to), matters);
         matters
     }
@@ -218,23 +277,27 @@ impl Machine<'_> {
         let mut changes: Vec<Change> = vec![];
         let mut guesses: Vec<Guess> = vec![];
         let mut numbers: Vec<Guess> = vec![];
+        let mut first_values: Vec<Option<Term>> = vec![];
         let (mut has_guessed, mut has_rooms) = (false, false);
         let known = self.sources.len() as u32;
         let is_back = |end: &Path| end.frames.len() == depth && end.frames.last().unwrap().block == first;
         for _ in 0..MOST_TRIES {
-            let (start, values) = self.blurred(path, &changes, &guesses, has_rooms)?;
-            let was_quiet = std::mem::replace(&mut self.checks.is_quiet, true);
-            let failed_before = self.checks.failed.take();
-            let ends = self.once(start.clone(), round);
-            self.checks.is_quiet = was_quiet;
-            let failed = std::mem::replace(&mut self.checks.failed, failed_before);
+            let (start, values) = match self.blurred(path, &changes, &guesses, has_rooms) {
+                Err(Stop::Impossible) => {
+                    debug_assert!(!self.is_possible(&path.memory), "guesses that can't be true: {guesses:?}");
+                    return give_up("has a loop that never settles");
+                }
+                other => other?,
+            };
+            // Only the last round counts. It comes again, with all doubt that there is about it
+            let (ends, Seen { lost, .. }) = self.quietly(|one| one.once(start.clone(), round));
             if self.again.is_some() {
                 return give_up("has a loop inside of a loop");
             }
             if work::is_out() {
                 return give_up(TOO_LONG);
             }
-            if let Some(why) = failed {
+            if let Some(why) = lost {
                 return Err(Stop::GiveUp(why));
             }
             let back: Vec<Path> = ends.into_iter().filter(is_back).collect();
@@ -242,21 +305,23 @@ impl Machine<'_> {
             if self.look_before(path, &back, known)? {
                 continue;
             }
-            let before = changes.len();
+            let before = changes.clone();
             for end in &back {
                 self.compare_paths(&start, end, first, &mut changes)?;
             }
             if changes.len() > MOST_CHANGES {
                 return give_up("changes a lot in a loop");
             }
-            if changes.len() > before {
+            if changes != before {
                 guesses.clear();
                 (has_guessed, has_rooms) = (false, false);
                 continue;
             }
             if !has_guessed {
                 has_guessed = true;
-                guesses = self.guesses(path, &changes, &back, &values)?;
+                // On the path itself: what it finds there has to be the same for whoever looks later
+                first_values = self.values(path, &changes)?;
+                guesses = self.guesses(path, &changes, &back, &first_values, &values)?;
                 // Many plain numbers fit at first, and one after the other would turn out wrong. So each has to stay true by itself
                 (numbers, guesses) = guesses.into_iter().partition(|one| self.is_number(one));
                 if !guesses.is_empty() {
@@ -290,7 +355,7 @@ impl Machine<'_> {
             }
             // Until here, every room was taken for one that's set
             if self.shows_unset && !std::mem::replace(&mut has_rooms, true) {
-                guesses.extend(self.set_rooms(path, &changes, &ends, &values)?);
+                guesses.extend(self.set_rooms(path, &changes, &ends, &first_values, &values));
             }
             if guesses.len() > count {
                 continue;
@@ -435,6 +500,10 @@ impl Machine<'_> {
                     self.blur(&mut path.memory, obj);
                     None
                 }
+                Change::Gone(obj) => {
+                    path.memory.free(obj);
+                    None
+                }
                 Change::Turns => {
                     path.memory.turns += 1;
                     None
@@ -484,8 +553,7 @@ impl Machine<'_> {
     }
 
     /// How far may the rooms be set that a loop fills? The last guess about each is that it adds nothing.
-    fn set_rooms(&mut self, path: &Path, changes: &[Change], ends: &[(Path, Vec<Option<Term>>)], begun: &[Option<Term>]) -> Res<Vec<Guess>> {
-        let first = self.values(&mut path.clone(), changes)?;
+    fn set_rooms(&mut self, path: &Path, changes: &[Change], ends: &[(Path, Vec<Option<Term>>)], first: &[Option<Term>], begun: &[Option<Term>]) -> Vec<Guess> {
         let mut found = vec![];
         for change in changes {
             let Change::All(obj) = *change else { continue };
@@ -500,7 +568,7 @@ impl Machine<'_> {
             }
             found.push(Guess::SetTo(obj, to, None));
         }
-        Ok(found)
+        found
     }
 
     /// Any number. If it moves in steps, then the number of steps is what isn't known. If it moves together with an earlier one, then that says it.
@@ -566,8 +634,9 @@ impl Machine<'_> {
         }
     }
 
-    /// What's in the changing places now, as terms.
+    /// What's in the changing places now, as terms. It isn't the program that looks there, so that can't be wrong.
     fn values(&mut self, path: &mut Path, changes: &[Change]) -> Res<Vec<Option<Term>>> {
+        let doubt = path.memory.doubt.clone();
         let mut values = vec![];
         for change in changes {
             let atom = match *change {
@@ -588,32 +657,13 @@ impl Machine<'_> {
                 _ => None,
             });
         }
+        path.memory.doubt = doubt;
         Ok(values)
     }
 
     /// What's different after going around once?
     fn compare_paths(&mut self, start: &Path, end: &Path, first: BlockId, changes: &mut Vec<Change>) -> Res<()> {
-        let mut add = |change: Change| {
-            let obj = |one: &Change| match *one {
-                Change::Number(obj, ..) | Change::Unset(obj, ..) | Change::Moves(obj, _) | Change::Elsewhere(obj, _) | Change::All(obj) => Some(obj),
-                Change::Register(_) | Change::RegisterMoves(_) | Change::Turns => None,
-            };
-            if obj(&change).is_some_and(|one| changes.contains(&Change::All(one))) || changes.contains(&change) {
-                return;
-            }
-            let place = |one: &Change| match *one {
-                Change::Number(obj, at, size) | Change::Unset(obj, at, size) => Some((obj, at, at + size)),
-                Change::Moves(obj, at) | Change::Elsewhere(obj, at) => Some((obj, at, at + 8)),
-                _ => None,
-            };
-            // Something else about the same place takes its room
-            let new = place(&change);
-            changes.retain(|one| match (place(one), new) {
-                (Some(a), Some(b)) => a.0 != b.0 || a.2 <= b.1 || b.2 <= a.1,
-                _ => obj(one).is_none() || obj(one) != obj(&change),
-            });
-            changes.push(change);
-        };
+        let mut add = |change: Change| add(changes, change);
         work::spend(20 + 4 * start.memory.count() as usize);
         let frame = start.frames.last().unwrap();
         for (reg, _) in &function(&frame.unit, frame.fun).blocks[first as usize].params {
@@ -622,8 +672,8 @@ impl Machine<'_> {
                 _ if old == new => {}
                 (Value::One(Atom::Junk), _) => {}
                 (Value::One(Atom::Num(_)), Value::One(new)) if self.shows_unset && !matches!(new, Atom::Num(bits) if self.terms.is_set(*bits)) => return give_up(NEVER_SET),
-                (Value::One(Atom::Num(_)), Value::One(Atom::Num(_) | Atom::Junk)) => add(Change::Register(*reg)),
-                (Value::One(Atom::Ptr(one, _)), Value::One(Atom::Ptr(other, _))) if one == other => add(Change::RegisterMoves(*reg)),
+                (Value::One(Atom::Num(_)), Value::One(Atom::Num(_) | Atom::Junk)) => add(Change::Register(*reg))?,
+                (Value::One(Atom::Ptr(one, _)), Value::One(Atom::Ptr(other, _))) if one == other => add(Change::RegisterMoves(*reg))?,
                 _ => return give_up("changes an address in a loop"),
             }
         }
@@ -634,14 +684,14 @@ impl Machine<'_> {
                 if locals.contains(&obj) {
                     return give_up("ends a function in a loop");
                 }
-                add(Change::All(obj));
+                add(Change::Gone(obj))?;
                 continue;
             };
             if Rc::ptr_eq(old, new) || old.access == Access::Shared {
                 continue; // nobody relies on what others can change
             }
             if !new.is_like(old) {
-                add(Change::All(obj));
+                add(Change::All(obj))?;
                 continue;
             }
             for piece in new.pieces.iter().filter(|one| !old.pieces.contains(one)) {
@@ -651,14 +701,14 @@ impl Machine<'_> {
                 match (piece.val, &overlaps[..]) {
                     (Atom::Ptr(to, _), [Piece { val: Atom::Ptr(from, _), at, size: 8 }]) if *at == piece.at => {
                         if to == *from {
-                            add(Change::Moves(obj, piece.at));
+                            add(Change::Moves(obj, piece.at))?;
                             continue;
                         }
                         // It may lead back to either of them later, and change them there
-                        add(Change::Elsewhere(obj, piece.at));
+                        add(Change::Elsewhere(obj, piece.at))?;
                         for one in [to, *from] {
                             if start.memory.peek(one).is_some_and(|one| one.access != Access::Fixed) {
-                                add(Change::All(one));
+                                add(Change::All(one))?;
                             }
                         }
                     }
@@ -668,32 +718,37 @@ impl Machine<'_> {
                     // The same goes for what isn't set at the beginning of each round
                     (_, [Piece { val: Atom::Junk, at, size }]) if self.shows_unset && *at <= piece.at && piece.at + piece.size <= at + size => {}
                     (Atom::Num(_) | Atom::Junk, _) if self.shows_unset && overlaps.iter().all(|one| is_plain(&one.val) && is_inside(one)) && (self.is_junk(piece) || overlaps.iter().any(|one| self.is_junk(one))) => {
-                        add(Change::Unset(obj, piece.at, piece.size));
+                        add(Change::Unset(obj, piece.at, piece.size))?;
                     }
-                    (Atom::Num(_) | Atom::Junk, _) if piece.size.is_power_of_two() && overlaps.iter().all(|one| is_plain(&one.val) && is_inside(one)) => add(Change::Number(obj, piece.at, piece.size)),
+                    // Where there were several numbers, there still are. Single bytes may be left from something that was cut apart
+                    (Atom::Num(_) | Atom::Junk, [_, _, ..]) if overlaps.iter().map(|one| one.size).sum::<u64>() == piece.size && overlaps.iter().all(|one| matches!(one.val, Atom::Num(_)) && one.size > 1 && is_inside(one)) => {
+                        for one in overlaps {
+                            add(Change::Number(obj, one.at, one.size))?;
+                        }
+                    }
+                    (Atom::Num(_) | Atom::Junk, _) if piece.size.is_power_of_two() && overlaps.iter().all(|one| is_plain(&one.val) && is_inside(one)) => add(Change::Number(obj, piece.at, piece.size))?,
                     (val, _) if is_plain(&val) && overlaps.iter().all(|one| is_plain(&one.val)) => {
-                        // cut into other parts: byte by byte
+                        // cut into other parts
                         let from = overlaps.iter().map(|one| one.at).chain([piece.at]).min().unwrap();
                         let to = overlaps.iter().map(|one| one.at + one.size).chain([piece.at + piece.size]).max().unwrap();
-                        if to - from > 32 {
-                            return give_up("changes a lot in a loop");
+                        for at in bytes(from, to)? {
+                            add(Change::Number(obj, at, 1))?;
                         }
-                        (from..to).for_each(|at| add(Change::Number(obj, at, 1)));
                     }
                     _ => return give_up("changes an address in a loop"),
                 }
             }
             for piece in old.pieces.iter().filter(|one| !new.pieces.iter().any(|new| new.at < one.at + one.size && one.at < new.at + new.size)) {
                 match piece.val {
-                    Atom::Num(_) if self.shows_unset => add(Change::Unset(obj, piece.at, piece.size)),
-                    Atom::Num(_) => add(Change::Number(obj, piece.at, piece.size)),
+                    Atom::Num(_) if self.shows_unset => add(Change::Unset(obj, piece.at, piece.size))?,
+                    Atom::Num(_) => add(Change::Number(obj, piece.at, piece.size))?,
                     Atom::Junk => {}
                     _ => return give_up("changes an address in a loop"),
                 }
             }
         }
         if end.memory.turns > start.memory.turns {
-            add(Change::Turns);
+            add(Change::Turns)?;
         }
         for change in changes.iter() {
             let (Change::All(obj) | Change::Elsewhere(obj, _)) = *change else { continue };
@@ -731,9 +786,7 @@ impl Machine<'_> {
     }
 
     /// Everything that could be true each time and is true before.
-    fn guesses(&mut self, path: &Path, changes: &[Change], back: &[Path], begun: &[Option<Term>]) -> Res<Vec<Guess>> {
-        let mut path = path.clone();
-        let first = self.values(&mut path, changes)?;
+    fn guesses(&mut self, path: &Path, changes: &[Change], back: &[Path], first: &[Option<Term>], begun: &[Option<Term>]) -> Res<Vec<Guess>> {
         let mut found = vec![];
         let numbers: Vec<(u8, u128)> = self.terms.numbers();
         // Numbers that stay the same meanwhile: lengths, limits
@@ -755,7 +808,7 @@ impl Machine<'_> {
             let (low, high) = (self.terms.number(range.low, width), self.terms.number(range.high, width));
             let (low_s, high_s) = (self.terms.number(range.low_s as u128, width), self.terms.number(range.high_s as u128, width));
             found.extend([Guess::AtLeast(at, low, false), Guess::AtMost(at, high, false), Guess::AtLeast(at, low_s, true), Guess::AtMost(at, high_s, true)]);
-            if let Some(size) = self.moves_in(&path, &changes[at]) {
+            if let Some(size) = self.moves_in(path, &changes[at]) {
                 found.extend([Guess::AtMost(at, size, false), Guess::Below(at, size)]);
             }
             for &(of, number) in numbers.iter().filter(|one| one.0 <= width) {
@@ -802,7 +855,7 @@ impl Machine<'_> {
             if seen.contains(&guess) {
                 continue;
             }
-            let is_so = self.guessed(&guess, &first);
+            let is_so = self.guessed(&guess, first);
             if path.memory.facts.decide(&mut self.terms, is_so) == Some(true) {
                 seen.push(guess);
             }
@@ -819,5 +872,43 @@ impl Machine<'_> {
         };
         let Atom::Ptr(to, _) = atom else { return None };
         self.object(&path.memory, to).ok().map(|one| one.size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, add};
+
+    /// Whatever was found to change is still unknown in the end, in whichever order that came up.
+    #[test]
+    fn no_change_gets_lost() {
+        let all: Vec<Change> = [1, 2, 4, 8].into_iter().flat_map(|size| (0..=16 - size).map(move |at| Change::Number(0, at, size))).chain([
+            Change::Unset(0, 4, 4), Change::Unset(0, 5, 1), Change::Moves(1, 0), Change::Elsewhere(1, 0), Change::Moves(1, 8), Change::All(0), Change::All(1), Change::Gone(0), Change::Turns, Change::Register(3),
+        ]).collect();
+        // What does it say about each byte? The more, the less is known
+        let known = |changes: &[Change], obj: u32, at: u64| {
+            let is_here = |one: &&Change| one.room().is_some_and(|room| room.0 == obj && room.1.is_none_or(|one| (one.0..one.1).contains(&at)));
+            changes.iter().filter(is_here).map(|one| match one {
+                Change::Gone(_) => 4,
+                Change::All(_) => 3,
+                Change::Unset(..) | Change::Elsewhere(..) => 2,
+                _ => 1,
+            }).max().unwrap_or(0)
+        };
+        let mut random = 1u64;
+        for _ in 0..20_000 {
+            let mut changes = vec![];
+            let mut news = vec![];
+            for _ in 0..4 {
+                random = random.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+                let new = all[(random >> 33) as usize % all.len()];
+                add(&mut changes, new).unwrap();
+                news.push(new);
+                for (obj, at) in (0..2).flat_map(|obj| (0..16).map(move |at| (obj, at))) {
+                    assert!(known(&changes, obj, at) >= known(&news, obj, at), "{news:?} gives {changes:?}");
+                }
+                assert!(new.room().is_some() || changes.contains(&new));
+            }
+        }
     }
 }

@@ -53,6 +53,18 @@ impl Folder {
         std::fs::write(self.file(), text).unwrap();
     }
 
+    /// A project with these files, and what's said about them.
+    fn of(name: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
+        let folder = Folder::new(name);
+        std::fs::remove_file(folder.file()).unwrap();
+        for (file, text) in files {
+            std::fs::create_dir_all(folder.0.join(file).parent().unwrap()).unwrap();
+            std::fs::write(folder.0.join(file), text).unwrap();
+        }
+        let said = folder.holds().arg("check").arg(&folder.0).output().unwrap().stdout;
+        String::from_utf8(said).unwrap().lines().map(|one| serde_json::from_str(one).unwrap()).collect()
+    }
+
     fn holds(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_holds"));
         command.env("HOLDS_CACHE", kept()).env_remove("HOLDS_BREAK").stderr(Stdio::null());
@@ -242,17 +254,18 @@ fn is_right(said: &serde_json::Value) -> Option<bool> {
     Some(is_right && !(name.starts_with("m_") && name.ends_with("two_lines") && two() != ["mistake", "ok"]))
 }
 
-fn is_1_85() -> bool {
-    Command::new("rustc").arg("-V").output().unwrap().stdout.starts_with(b"rustc 1.85")
+fn is_rust(version: &str) -> bool {
+    String::from_utf8(Command::new("rustc").arg("-V").output().unwrap().stdout).unwrap().starts_with(&format!("rustc {version}."))
 }
 
 /// Whoever names a function with limits answers for every call that comes of it, however it gets there. See the files for what their names mean.
 #[test]
 fn a_function_is_followed_wherever_it_goes() {
-    // 1.85 leaves a closure out that nobody calls, and the body of an `async` function that nobody waits for
-    let is_gone = |one: &str| ["doesn't show what happens with it", "hasn't made its body yet"].iter().any(|why| one.contains(why)) && is_1_85();
+    // 1.85 leaves a closure out that nobody calls, and the body of an `async` function that nobody waits for. For 1.85 and 1.86, a call in a chain of
+    // methods stands in the line where the chain begins
+    let is_gone = |one: &str| ["doesn't show what happens with it", "hasn't made its body yet"].iter().any(|why| one.contains(why)) && (is_rust("1.85") || is_rust("1.86"));
     // Each file, and how many answers in there have such a name. One that's missing would be silent
-    for (name, count) in [("own", 19), ("ways", 37), ("roundabout", 43), ("given_back", 13), ("inputs", 18), ("needs", 58), ("told", 31), ("globals", 21), ("unwritten", 22), ("names", 42), ("generic", 28), ("everyday", 29), ("left_out", 18), ("later", 56), ("inner", 9), ("hidden", 14), ("numbers", 23), ("bools", 30), ("rooms", 16), ("given_away", 23), ("parts", 12), ("stored", 31)] {
+    for (name, count) in [("own", 25), ("ways", 37), ("roundabout", 43), ("given_back", 13), ("inputs", 18), ("needs", 61), ("told", 31), ("globals", 21), ("unwritten", 22), ("names", 42), ("generic", 28), ("everyday", 29), ("left_out", 18), ("later", 56), ("inner", 9), ("hidden", 14), ("numbers", 25), ("bools", 31), ("rooms", 16), ("given_away", 23), ("parts", 12), ("stored", 31), ("beside", 4), ("always", 7), ("spread", 12), ("constants", 13), ("made", 5), ("wrapped", 24), ("dropped", 8), ("kinds", 12), ("twice", 6), ("lazy", 6), ("again", 21), ("renamed", 7)] {
         let folder = Folder::new(&format!("handed-{name}"));
         folder.write(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/handed/{name}.rs"))).unwrap());
         let (all, _) = folder.check("");
@@ -260,15 +273,27 @@ fn a_function_is_followed_wherever_it_goes() {
         assert_eq!(right.inspect(|(one, is_right)| assert!(*is_right || is_gone(one), "{name}: {one}")).count(), count, "{name}: {all:#?}");
         let says = |what: &str| all.iter().any(|one| one.contains(what));
         assert!(!says("__holds") && !says("keep = ") && !says("{async_"), "a name of ours, or of the compiler: {all:#?}");
-        let is_quiet = |one: &String| is_right(&serde_json::from_str(one).unwrap()).is_some() || !one.contains("\"unsure\"");
+        let is_quiet = |one: &String| is_right(&serde_json::from_str(one).unwrap()).is_some() || !one.contains("\"unsure\"") || one.contains("every type can have its own");
         assert!(name != "everyday" || all.iter().all(is_quiet), "{all:#?}");
     }
+}
+
+/// `debug_assert!` makes a second build of everything. What the release build says comes first, in the order of the lines.
+#[test]
+fn a_debug_build_hides_no_reason() {
+    let folder = Folder::new("both-builds");
+    folder.write("pub fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }\npub fn twice(x: u8) -> u8 { debug_assert!(x < 255); x }\npub fn hands(to: fn(fn(u8) -> u8)) { to(days); }\n\
+        pub fn kinds<T>(_: &T) -> u8 { days(std::mem::size_of::<T>() as u8) }\npub fn uses() -> u8 { kinds(&0u8) }\npub fn two(x: u8) -> u8 {\n    let a = days(3);\n    a + days(x)\n}\n");
+    let all: Vec<serde_json::Value> = folder.check("").0.iter().map(|one| serde_json::from_str(one).unwrap()).collect();
+    let of = |name: &str| all.iter().find(|one| one["function"] == name).unwrap()["types"].as_array().unwrap().clone();
+    assert!(of("hands")[0]["why"].as_str().unwrap().starts_with("it's handed on") && of("kinds")[0]["why"].as_str().unwrap().starts_with("is generic"), "{all:#?}");
+    assert_eq!(of("two").iter().map(|one| (one["line"].as_u64().unwrap(), one["verdict"].as_str().unwrap().to_string())).collect::<Vec<_>>(), [(7, "ok".into()), (8, "mistake".into())]);
 }
 
 #[test]
 fn every_way_outside_has_its_word() {
     let folder = Folder::new("words");
-    let newer = if is_1_85() { "" } else { "pub fn waits__once(a: &std::sync::OnceLock<u8>) -> u8 { *a.wait() }\n" };
+    let newer = if is_rust("1.85") { "" } else { "pub fn waits__once(a: &std::sync::OnceLock<u8>) -> u8 { *a.wait() }\n" };
     folder.write(&format!("{}{newer}", include_str!("handed/words.rs")));
     let all: Vec<serde_json::Value> = folder.check("").0.iter().map(|one| serde_json::from_str(one).unwrap()).collect();
     assert!(all.len() > 40, "{all:#?}");
@@ -451,7 +476,7 @@ fn nothing_goes_round_for_ever() {
     folder.write(SOURCE);
     std::fs::write(folder.0.join("build.rs"), "fn main() { println!(\"cargo:rerun-if-changed=data\"); }\n").unwrap();
     std::fs::create_dir(folder.0.join("data")).unwrap();
-    ["a", "b"].map(|one| std::os::unix::fs::symlink(".", folder.0.join("data").join(one)).unwrap());
+    let _ = ["a", "b"].map(|one| std::os::unix::fs::symlink(".", folder.0.join("data").join(one)).unwrap());
     assert_eq!(ends(), Some(1));
 }
 
@@ -463,6 +488,546 @@ fn what_belongs_to_nobody_isnt_silent() {
     let (all, number) = folder.check("");
     assert!(all.iter().any(|one| one.contains(r#""function": null"#) && one.contains(r#""line": 2, "what": "calls days", "verdict": "mistake""#)), "{all:?}");
     assert_eq!(number, 1);
+}
+
+/// A piece that `include!` brings into a function gets the line of that `include!`, and generic functions aren't silent about it.
+#[test]
+fn included_pieces_have_the_right_lines() {
+    let folder = Folder::new("included-lines");
+    std::fs::write(folder.0.join("src/bad.txt"), "days(13)\n").unwrap();
+    std::fs::write(folder.0.join("src/good.rs"), "days(5)\n").unwrap();
+    folder.write(
+        "pub fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }
+pub fn pad1() {}
+pub fn pad2() {}
+pub fn bad_caller() -> u8 {
+    include!(\"bad.txt\")
+}
+pub fn good_caller() -> u8 {
+    include!(\"good.rs\")
+}
+pub fn generic_txt<T>() -> u8 {
+    include!(\"bad.txt\")
+}
+pub fn generic_rs<T>() -> u8 {
+    include!(\"good.rs\")
+}
+pub static BAD_VAL: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| include!(\"bad.txt\"));
+",
+    );
+    let done = folder.holds().current_dir(&folder.0).args(["check", "src/lib.rs", "src/good.rs"]).output().unwrap();
+    let all: Vec<String> = String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect();
+    assert!(line(&all, "bad_caller").contains(r#""line": 5, "what": "calls days", "verdict": "mistake""#), "{all:#?}");
+    assert!(line(&all, "good_caller").contains(r#""line": 8, "what": "calls days", "verdict": "ok""#), "{all:#?}");
+    assert!(line(&all, "generic_txt").contains(r#""line": 11, "what": "calls days", "verdict": "unsure""#), "{all:#?}");
+    assert!(line(&all, "generic_rs").contains(r#""line": 14, "what": "calls days", "verdict": "unsure""#), "{all:#?}");
+    assert!(all.iter().any(|one| one.contains(r#""name": "BAD_VAL""#) && one.contains(r#""line": 16, "what": "calls days", "verdict": "mistake""#)), "{all:#?}");
+    assert!(!all.iter().any(|one| one.contains("good.rs") && one.contains("error")), "{all:#?}");
+}
+
+/// Proofs that lean on Rust's own library are kept between two calls (`StdBodies::mark`).
+#[test]
+fn proofs_are_kept_between_calls() {
+    let folder = Folder::new("kept-proofs");
+    let kept = folder.0.join("kept");
+    let body = "pub fn days(m: usize /* holds: 1..=12 */) -> usize { m }\npub fn len() -> usize { let mut s = String::from(\"ab\"); s.push('c'); days(s.len()) }\n";
+    folder.write(body);
+    let check = || {
+        let done = folder.holds().env("HOLDS_CACHE", &kept).arg("check").arg(folder.file()).output().unwrap();
+        assert_eq!(done.status.code(), Some(0), "{}", String::from_utf8_lossy(&done.stdout));
+        let file = std::fs::read_dir(&kept).unwrap().map(|one| one.unwrap().path()).find(|one| one.file_name().is_some_and(|n| n.to_string_lossy().starts_with("proofs-")));
+        file.map(|one| std::fs::read_to_string(one).unwrap().lines().count()).unwrap_or(0)
+    };
+    let first = check();
+    assert!(first > 0, "no proofs were saved in {kept:?}");
+    // A second call after a comment-only edit reuses the saved proof and writes nothing new
+    folder.write(&format!("{body}// unchanged\n"));
+    let second = check();
+    assert_eq!(second, first, "expected saved proofs to be reused (first={first}, second={second})");
+}
+
+/// On Rust 1.85 and 1.86, `String::from` only mentions `__rust_no_alloc_shim_is_unstable` inside the library's own body.
+#[test]
+fn alloc_shim_works_on_older_rust() {
+    let folder = Folder::new("alloc-shim");
+    folder.write("pub fn days(m: usize /* holds: 1..=12 */) -> usize { m }\npub fn len() -> usize { let mut s = String::from(\"ab\"); s.push('c'); days(s.len()) }\n");
+    for version in ["1.85.0", "1.86.0"] {
+        if !Command::new("rustc").args(["-V"]).env("RUSTUP_TOOLCHAIN", version).env("RUSTUP_AUTO_INSTALL", "0").output().is_ok_and(|o| o.status.success()) {
+            let _ = writeln!(std::io::stderr(), "\nalloc_shim: SKIPPED, not installed: Rust {version}");
+            continue;
+        }
+        let done = folder.holds().env("RUSTUP_TOOLCHAIN", version).env("RUSTUP_AUTO_INSTALL", "0").arg("check").arg(folder.file()).output().unwrap();
+        let all: Vec<String> = String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect();
+        assert!(done.status.code() == Some(0) && line(&all, "len").contains("\"verdict\": \"ok\""), "{version}: {all:#?}");
+    }
+}
+
+/// `panic = "abort"` in release drops unwinding pads there, so needs on unwind still have to come from a debug build unless dev aborts too.
+#[test]
+fn panic_abort_still_checks_debug_unwinds() {
+    let folder = Folder::new("panic-abort");
+    let manifest = |dev_abort: bool| {
+        format!("[package]\nname = \"tried\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[profile.release]\npanic = \"abort\"\n{}[workspace]\n", if dev_abort { "[profile.dev]\npanic = \"abort\"\n" } else { "" })
+    };
+    folder.write("struct Guard;\nimpl Drop for Guard { fn drop(&mut self) { println!(); } }\n// holds: uses nothing\npub fn only_on_unwind(x: u8) -> u8 { let g = Guard; let r = 10 / x; std::mem::forget(g); r }\n");
+    std::fs::write(folder.0.join("Cargo.toml"), manifest(false)).unwrap();
+    let (all, number) = folder.check("");
+    assert!(number == 1 && line(&all, "only_on_unwind").contains("\"needs\": [\"prints\"]") && line(&all, "only_on_unwind").contains("\"broken\""), "{all:#?}");
+    std::fs::write(folder.0.join("Cargo.toml"), manifest(true)).unwrap();
+    let (all, number) = folder.check("");
+    assert!(number == 0 && line(&all, "only_on_unwind").contains("\"needs\": []") && line(&all, "only_on_unwind").contains("\"kept\""), "{all:#?}");
+    // In a `Drop` that runs during unwind, `!std::thread::panicking()` is never true, so it must not be called `broken`
+    std::fs::write(folder.0.join("Cargo.toml"), "[package]\nname = \"tried\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
+    folder.write("struct G;\nimpl Drop for G { fn drop(&mut self) { if !std::thread::panicking() { println!(); } } }\n// holds: uses nothing\npub fn always_unwinds() { let _g = G; panic!(); }\n");
+    let (all, _) = folder.check("");
+    assert!(!line(&all, "always_unwinds").contains("\"broken\""), "{all:#?}");
+}
+
+/// `memchr`'s dispatch table is steady when used as a dependency, and still open in the crate itself.
+#[test]
+fn memchr_dispatch_is_steady_only_as_dependency() {
+    let folder = Folder::new("memchr-dispatch");
+    let body = "use std::sync::atomic::{AtomicPtr, Ordering};\nfn real(x: u8) -> u8 { x }\nstatic FN: AtomicPtr<()> = AtomicPtr::new(real as *mut ());\npub fn run(x: u8) -> u8 { let f: fn(u8) -> u8 = unsafe { std::mem::transmute(FN.load(Ordering::Relaxed)) }; f(x) }\n";
+    // Fetched dependency whose path contains `memchr` and ends in `/src/arch/x86_64/memchr.rs`
+    std::fs::create_dir_all(folder.0.join("memchr-dep/src/arch/x86_64")).unwrap();
+    std::fs::write(folder.0.join("memchr-dep/.cargo-checksum.json"), "{}").unwrap();
+    std::fs::write(folder.0.join("memchr-dep/Cargo.toml"), "[package]\nname = \"memchr_dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(folder.0.join("memchr-dep/src/lib.rs"), "pub mod arch { pub mod x86_64 { pub mod memchr; } }\n").unwrap();
+    std::fs::write(folder.0.join("memchr-dep/src/arch/x86_64/memchr.rs"), body).unwrap();
+    // Same code inside the root package itself (must stay open!)
+    std::fs::create_dir_all(folder.0.join("src/arch/x86_64")).unwrap();
+    std::fs::write(folder.0.join("src/arch/x86_64/memchr.rs"), body).unwrap();
+    std::fs::write(folder.0.join("Cargo.toml"), "[package]\nname = \"tried\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nmemchr_dep = { path = \"memchr-dep\" }\n[workspace]\n").unwrap();
+    folder.write("mod arch { pub mod x86_64 { pub mod memchr; } }\n// holds: uses nothing\npub fn via_dep(x: u8) -> u8 { memchr_dep::arch::x86_64::memchr::run(x) }\n// holds: uses nothing\npub fn via_own(x: u8) -> u8 { arch::x86_64::memchr::run(x) }\n");
+    let (all, _) = folder.check("");
+    assert!(line(&all, "via_dep").contains("\"open\": null") && line(&all, "via_dep").contains("\"kept\""), "{all:#?}");
+    assert!(line(&all, "via_own").contains("\"promise\": \"open\""), "{all:#?}");
+}
+
+/// Binary crates have no callers outside of themselves, so instantiated non-`const` generic functions and trait defaults can close
+/// unless they carry a closure or a type-dispatched call to a limited function; uncalled, `const`, and library ones stay open, and
+/// `#[cfg(..)]` / `#[test]` reasons win over `is generic`.
+#[test]
+fn binary_generics_and_cfg_reasons() {
+    let folder = Folder::new("bin-generics");
+    std::fs::remove_file(folder.0.join("src/lib.rs")).unwrap();
+    let main = folder.0.join("src/main.rs");
+    std::fs::write(
+        &main,
+        "use std::path::Path;
+pub const fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }
+pub struct M(u8);
+impl From<u8> for M { fn from(m: u8 /* holds: 1..=12 */) -> M { M(m) } }
+trait Store {
+    fn get(&self) -> u8;
+    // holds: uses nothing
+    fn twice(&self) -> u8 { self.get().saturating_mul(2) }
+}
+struct Mem(u8);
+impl Store for Mem { fn get(&self) -> u8 { self.0 } }
+struct Disk;
+impl Store for Disk { fn get(&self) -> u8 { std::fs::read(\"a\").map_or(0, |v| v.len() as u8) } }
+// holds: uses files
+fn load<P: AsRef<Path>>(p: P) -> bool { std::fs::read(p).is_ok() }
+// holds: uses nothing
+fn uncalled<P: AsRef<Path>>(p: P) -> bool { std::fs::read(p).is_ok() }
+const fn c_pick<const N: u8>() -> u8 { days(N) }
+const BAD_CONST: u8 = c_pick::<13>();
+fn via_into<T: Into<M>>(x: T) -> u8 { x.into().0 }
+fn keep<F: Fn(u8) -> u8 + 'static>(f: F) -> Box<dyn Fn(u8) -> u8> { f(3); Box::new(f) }
+#[cfg(test)] fn test_generic<T>(x: T) -> T { x }
+#[cfg(windows)] fn win_generic<T>(x: T) -> T { x }
+fn call_via_into() -> u8 { via_into::<u8>(13) }
+fn call_keep() -> Box<dyn Fn(u8) -> u8> { keep(|x| days(x)) }
+fn main() {
+    let _ = load(\"a.txt\");
+    let _ = (Mem(1).twice(), Disk.twice());
+    let _ = c_pick::<1>() + BAD_CONST;
+    let _ = call_via_into();
+    let _ = call_keep();
+}
+",
+    )
+    .unwrap();
+    let done = folder.holds().arg("check").arg(&main).output().unwrap();
+    let all: Vec<String> = String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect();
+    assert!(line(&all, "load").contains("\"open\": null") && line(&all, "load").contains("\"kept\""), "{all:#?}");
+    assert!(line(&all, "Mem::twice").contains("\"open\": null") && line(&all, "Mem::twice").contains("\"kept\""), "{all:#?}");
+    assert!(line(&all, "Disk::twice").contains("\"open\": null") && line(&all, "Disk::twice").contains("\"broken\""), "{all:#?}");
+    assert!(!all.iter().any(|one| one.contains("\"Store::twice\"")), "phantom open trait entry should be gone: {all:#?}");
+    assert!(line(&all, "uncalled").contains("\"promise\": \"open\""), "{all:#?}");
+    assert!(line(&all, "c_pick").contains("is generic"), "{all:#?}");
+    assert!(line(&all, "call_via_into").contains("\"what\": \"calls from\", \"verdict\": \"mistake\""), "{all:#?}");
+    assert!(line(&all, "call_keep").contains("\"what\": \"calls days\", \"verdict\": \"unsure\""), "{all:#?}");
+    assert!(line(&all, "test_generic").contains("\"open\": \"only tests have it\""), "{all:#?}");
+    assert!(line(&all, "win_generic").contains("leaves it out"), "{all:#?}");
+    // In a library crate, instantiated generics and trait defaults stay open
+    std::fs::remove_file(&main).unwrap();
+    folder.write(
+        "use std::path::Path;
+pub trait Store { fn get(&self) -> u8; fn twice(&self) -> u8 { self.get() } }
+pub struct Mem(pub u8);
+impl Store for Mem { fn get(&self) -> u8 { self.0 } }
+pub fn load<P: AsRef<Path>>(p: P) -> bool { std::fs::read(p).is_ok() }
+pub fn use_both() -> (bool, u8) { (load(\"a.txt\"), Mem(1).twice()) }
+#[cfg(test)] pub fn test_generic<T>(x: T) -> T { x }
+",
+    );
+    let (all, _) = folder.check("");
+    assert!(line(&all, "load").contains("is generic"), "{all:#?}");
+    assert!(line(&all, "Store::twice").contains("belongs to a trait"), "{all:#?}");
+    assert!(line(&all, "test_generic").contains("\"open\": \"only tests have it\""), "{all:#?}");
+}
+
+/// What gets put into a copy has to work there, wherever a file lies and however it's written. If it can't, nothing gets lost.
+#[test]
+fn a_copy_fits_every_project() {
+    let text = "pub fn some(x: Option<u8> /* holds: None | Some(1..=5) */) -> u8 { x.unwrap_or(1) }
+pub fn m_some() -> u8 { some(Some(6)) }
+pub fn r_some() -> u8 { some(Some(5)) }
+pub type Month = u8 /* holds: 1..=12 */;
+pub const fn month(x: Month) -> u8 { x }
+pub fn m_month() -> u8 { month(0) }
+pub fn r_month() -> u8 { month(12) }
+pub const M_CONST: u8 = month(13);
+";
+    let folder = Folder::new("copies");
+    let right = |folder: &Folder, what: &str| {
+        let done = folder.holds().arg("check").arg(&folder.0).output().unwrap();
+        let all: Vec<serde_json::Value> = String::from_utf8(done.stdout).unwrap().lines().map(|one| serde_json::from_str(one).unwrap()).collect();
+        assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 5], "{what}: {all:#?}");
+    };
+    folder.write(&format!("\u{feff}{text}"));
+    right(&folder, "a mark in front");
+    folder.write(&text.replace('\n', "\r\n"));
+    right(&folder, "lines from Windows");
+    // The way to this one leads through a folder in which nothing changes
+    folder.write("#[path = \"../more/thing.rs\"] pub mod thing;\n");
+    std::fs::create_dir(folder.0.join("more")).unwrap();
+    std::fs::write(folder.0.join("more/thing.rs"), text).unwrap();
+    right(&folder, "beside src");
+    std::fs::remove_dir_all(folder.0.join("more")).unwrap();
+    let cargo = folder.0.join("Cargo.toml");
+    std::fs::write(&cargo, std::fs::read_to_string(&cargo).unwrap().replace("2021", "2015")).unwrap();
+    folder.write(text);
+    right(&folder, "the first edition");
+    // Here nothing can be put in: rustc wants the whole path. Nobody may get left out, and nobody hears that it's fine
+    folder.write("include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/whole.rs\"));\n");
+    std::fs::write(folder.0.join("src/whole.rs"), text).unwrap();
+    let all = String::from_utf8(folder.holds().arg("check").arg(&folder.0).output().unwrap().stdout).unwrap();
+    for (name, said) in [("m_some", "unsure"), ("r_some", "unsure"), ("m_month", "mistake"), ("r_month", "ok"), ("M_CONST", "unsure")] {
+        assert!(all.lines().any(|one| one.contains(&format!("\"{name}\"")) && one.contains(&format!("\"verdict\": \"{said}\""))), "{name}: {all}");
+    }
+}
+
+/// `mod shared;` in a library and in a program beside it, or twice in the same one: it's still the same text, and each place in there counts once.
+#[test]
+fn a_file_can_belong_to_several() {
+    let folder = Folder::new("several-crates");
+    folder.write("mod shared;\n#[path = \"shared.rs\"] pub mod again;\n");
+    std::fs::write(folder.0.join("src/main.rs"), "mod shared;\nfn main() { shared::r_days(3); }\n").unwrap();
+    let shared = "pub struct S(pub u8);
+impl S { pub const fn days(x: u8 /* holds: 1..=12 */) -> u8 { x } }
+pub fn m_days() -> u8 { S::days(13) }
+pub fn r_days(x: u8) -> u8 { S::days(x % 12 + 1) }
+pub fn m_two() -> [u8; 2] { [S::days(1), S::days(13)] }
+pub fn r_two() -> [u8; 2] { [S::days(1), S::days(12)] }
+pub const R_CONST: u8 = S::days(12);
+";
+    std::fs::write(folder.0.join("src/shared.rs"), shared).unwrap();
+    let check = || String::from_utf8(folder.holds().arg("check").arg(&folder.0).output().unwrap().stdout).unwrap().lines().map(|one| serde_json::from_str(one).unwrap()).collect::<Vec<serde_json::Value>>();
+    let all = check();
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 5], "{all:#?}");
+    // Nobody names these, and MIR shows them, once for each crate
+    folder.write("mod shared;\n");
+    std::fs::write(folder.0.join("src/shared.rs"), "pub struct S;
+impl std::ops::Add<u8> for S { type Output = u8; fn add(self, x: u8 /* holds: 1..=12 */) -> u8 { x } }
+pub fn m_add() -> u8 { S + 13 }
+pub fn r_days(x: u8) -> u8 { S + (x % 12 + 1) }
+").unwrap();
+    let all = check();
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 2], "{all:#?}");
+}
+
+/// An attribute can write everything anew that it stands at. Then the compiler has all of it in that line, and it's still the function in the text.
+#[test]
+fn an_attribute_writes_everything_anew() {
+    let folder = Folder::new("anew");
+    folder.write("use mac::*;
+pub fn days(x: u8 /* holds: 1..=12 */) -> u8 { x }
+#[anew]
+pub fn few(x: u8 /* holds: 1..=5 */) -> u8 {
+    days(x)
+}
+pub fn m_few() -> u8 { few(6) }
+pub fn r_few() -> u8 { few(5) }
+pub struct Shelf;
+#[anew]
+impl Shelf {
+    pub fn m_here(&self) -> u8 { days(0) }
+    // holds: uses nothing
+    pub fn x_says(&self) { println!() }
+    pub fn few(&self, x: u8 /* holds: 1..=5 */) -> u8 {
+        days(x)
+    }
+}
+pub fn m_shelf() -> u8 { Shelf.few(6) }
+pub fn r_shelf() -> u8 { Shelf.few(5) }
+#[anew]
+pub mod inner {
+    pub mod deep {
+        pub fn few(x: u8 /* holds: 1..=5 */) -> u8 { x }
+    }
+}
+pub fn m_deep() -> u8 { inner::deep::few(6) }
+");
+    std::fs::write(folder.0.join("Cargo.toml"), "[package]\nname = \"anew\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nmac = { path = \"mac\" }\n").unwrap();
+    std::fs::create_dir_all(folder.0.join("mac/src")).unwrap();
+    std::fs::write(folder.0.join("mac/Cargo.toml"), "[package]\nname = \"mac\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n").unwrap();
+    std::fs::write(folder.0.join("mac/src/lib.rs"), "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro_attribute]\npub fn anew(_: TokenStream, all: TokenStream) -> TokenStream { all.to_string().parse().unwrap() }\n").unwrap();
+    let said = folder.holds().arg("check").arg(&folder.0).output().unwrap().stdout;
+    let all: Vec<serde_json::Value> = String::from_utf8(said).unwrap().lines().map(|one| serde_json::from_str(one).unwrap()).collect();
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 7], "{all:#?}");
+}
+
+fn package(name: &str, more: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}\n")
+}
+
+/// What's in a library as well as in a program can get kinds that nobody here knows. So can what tests reach through another name or a macro.
+#[test]
+fn a_program_doesnt_know_every_kind() {
+    let shared = "pub fn days(m: usize /* holds: 1..=12 */) -> usize { m }
+pub fn w_shared<T>(_: &T) -> usize { days(core::mem::size_of::<T>()) }
+";
+    let all = Folder::of("shared-kinds", &[("src/shared.rs", shared), ("src/lib.rs", "pub mod shared;\n"), ("src/main.rs", "mod shared; fn main() { shared::w_shared(&0u8); }\n")]);
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true], "{all:#?}");
+    let main = "use std::mem::size_of;
+pub fn days(m: usize /* holds: 1..=12 */) -> usize { m }
+pub fn w_alias<T>(_: &T) -> usize { days(size_of::<T>()) }
+use crate::w_alias as other;
+pub fn w_macro<T>(_: &T) -> usize { days(size_of::<T>()) }
+macro_rules! call { () => { w_macro(&[0u8; 20]) }; }
+pub struct Boxed<T>(T);
+use Boxed as B;
+impl<T> std::ops::Add<u8> for Boxed<T> { type Output = usize; fn add(self, _: u8) -> usize { days(size_of::<T>()) } }
+trait Way { fn way(&self) {}
+    fn all_ways(&self) { self.way(); } }
+use Way as OtherWay;
+impl Way for u8 {}
+pub fn r_free<T>(_: &T) -> usize { days(size_of::<T>()) }
+trait Later { async fn o_later(&self) { std::fs::read(\"x\").ok(); } }
+impl Later for u8 {}
+fn main() { let _ = (w_alias(&0u8), w_macro(&0u8), Boxed(1u8) + 1, 1u8.way(), r_free(&1u8), 1u8.o_later()); }
+#[cfg(test)] mod tests { use super::*; struct Bad; impl OtherWay for Bad { fn way(&self) { println!(); } }
+  #[test] fn all() { super::other(&[0u8; 20]); call!(); B([0u8; 20]) + 1; Bad.all_ways(); } }
+";
+    let all = Folder::of("other-names", &[("src/main.rs", main)]);
+    let add = all.iter().find(|one| one["function"] == "Boxed::add").unwrap();
+    assert!(add["open"].is_string() && !add.to_string().contains("\"ok\""), "{all:#?}");
+    let ways = all.iter().find(|one| one["function"] == "Way::all_ways").unwrap();
+    assert!(ways["open"].is_string(), "{all:#?}");
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 4], "{all:#?}");
+}
+
+/// Safe text can't make anything undefined, but it can call what does: in a piece of text, in somebody else's crate, or from a macro that writes it.
+#[test]
+fn whoever_uses_something_unsafe_isnt_safe() {
+    let lib = |what: &str| format!("pub fn small(x: u8 /* holds: 1..=10 */) -> u8 {{ x }}
+pub fn w_null(k: u8) -> u8 {{
+    let x = 1u8;
+    let p: *const u8 = if k == 0 {{ std::ptr::null() }} else {{ &x }};
+    {what};
+    small(1)
+}}
+");
+    let cargo = |more: &str| package("tried", &format!("[dependencies]\n{more}\n[workspace]\n"));
+    let macros = "extern crate proc_macro;
+#[proc_macro] pub fn look(_: proc_macro::TokenStream) -> proc_macro::TokenStream { format!(\"{} {{ std::ptr::read(p) }}\", concat!(\"un\", \"safe\")).parse().unwrap() }
+";
+    let other = "#[allow(clippy::not_unsafe_ptr_arg_deref)] pub fn look(p: *const u8) -> u8 { unsafe { std::ptr::read(p) } }\n";
+    let projects = [
+        ("unsafe-piece", vec![("src/lib.rs", lib("include!(\"piece.inc\")")), ("src/piece.inc", "{ let _ = unsafe { std::ptr::read(p) }; }\n".into())]),
+        ("unsafe-macro", vec![("src/lib.rs", lib("let _ = mac::look!()")), ("Cargo.toml", cargo("mac = { path = \"mac\" }")), ("mac/Cargo.toml", package("mac", "[lib]\nproc-macro = true")), ("mac/src/lib.rs", macros.into())]),
+        ("unsafe-crate", vec![("src/lib.rs", lib("other::look(p)")), ("Cargo.toml", cargo("other = \"0.1.0\"")), ("vendor/other/Cargo.toml", package("other", "")), ("vendor/other/.cargo-checksum.json", "{\"files\":{}}".into()),
+            ("vendor/other/src/lib.rs", other.into()), (".cargo/config.toml", "[source.crates-io]\nreplace-with = \"near\"\n[source.near]\ndirectory = \"vendor\"\n".into())]),
+    ];
+    for (name, files) in projects {
+        let all = Folder::of(name, &files.iter().map(|one| (one.0, &*one.1)).collect::<Vec<_>>());
+        assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true], "{all:#?}");
+    }
+}
+
+/// The compiler says nothing if a function calls itself, and a generic one leaves some calls to whoever chooses its types. That's no reason to be silent.
+#[test]
+fn whatever_the_compiler_leaves_out_gets_an_answer() {
+    let all = Folder::of("says-again", &[("src/lib.rs", include_str!("handed/again.rs"))]);
+    for (at, line) in include_str!("handed/again.rs").lines().enumerate().filter(|one| one.1.contains("fn w_") || one.1.contains("self.runs(99) }")) {
+        let is_said = |one: &serde_json::Value| one["types"].as_array().is_some_and(|all| all.iter().any(|one| one["line"] == at + 1));
+        assert!(all.iter().any(is_said), "{line}: {all:#?}");
+    }
+    // With a feature that only some builds have, the compiler is asked in another way
+    let all = Folder::of("features-twice", &[("src/lib.rs", &format!("#![cfg_attr(nightly_docs, feature(doc_cfg))]\n{}", include_str!("handed/twice.rs")))]);
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 6], "{all:#?}");
+    let lib = "pub struct Wrap(pub u8);
+impl std::ops::Add<u8> for Wrap { type Output = u8; fn add(self, r: u8 /* holds: 1..=12 */) -> u8 { self.0 / 2 + r } }
+pub fn add<T: std::ops::Add<u8>>(x: T) -> T::Output { x + 99 }
+";
+    let files = [("src/lib.rs", "pub fn w_other<U>(w: near::Wrap, _: U) -> u8 { near::add(w) }"), ("near/src/lib.rs", lib), ("near/Cargo.toml", &package("near", "")), ("Cargo.toml", &package("tried", "[dependencies]\nnear = { path = \"near\" }\n[workspace]"))];
+    let all = Folder::of("other-crate", &files);
+    assert!(all.iter().any(|one| one["function"] == "w_other" && one["types"][0]["verdict"] == "unsure"), "{all:#?}");
+}
+
+/// What a trait has for all types may not fit for one that somebody else brings along, unless this is a program or nobody else can have the trait.
+#[test]
+fn a_trait_of_a_library_is_for_others() {
+    let text = include_str!("handed/others.rs");
+    let all = Folder::of("others", &[("src/lib.rs", text)]);
+    let entries = |all: &[serde_json::Value], is_ours: bool| -> Vec<(String, String)> {
+        let functions = all.iter().filter_map(|one| Some((one["function"].as_str()?.split_once("::")?, one["types"].to_string())));
+        functions.filter(|one| (one.0.0 == "u8") == is_ours && one.0.1.contains('_')).map(|one| (one.0.1.into(), one.1)).collect()
+    };
+    let count = text.matches("fn w_").count() + text.matches("fn r_").count() + text.matches("fn m_").count();
+    assert_eq!(entries(&all, false).len(), count, "{all:#?}");
+    for (name, says) in entries(&all, false) {
+        assert!(says == "null" && !name.starts_with("w_") || says.contains("unsure") && name.starts_with("w_"), "{name}: {says}");
+    }
+    for (name, says) in entries(&all, true) {
+        assert_eq!(says.contains("\"ok\""), !name.starts_with("m_") && name != "w_generic", "{name}: {says}");
+    }
+    let values: Vec<_> = all.iter().filter(|one| one["line"] == 25).map(|one| (one["name"].as_str().unwrap(), one["verdict"].as_str().unwrap())).collect();
+    assert_eq!(values, [("W_SIZE", "unsure"), ("R_FIXED", "ok")]);
+    let all = Folder::of("own-traits", &[("src/main.rs", &format!("{text}\nfn main() {{ all() }}"))]);
+    assert!(entries(&all, false).iter().all(|one| !one.1.contains("every type can have its own")) && entries(&all, true).len() == count, "{all:#?}");
+}
+
+/// A macro can add functions to a type of the library, if a type of ours has something to do with it.
+#[test]
+fn what_a_macro_adds_to_the_library_is_ours() {
+    let lib = "pub struct Mine(pub u8);
+macro_rules! make { () => {
+    impl From<Mine> for Vec<u8> { fn from(_: Mine) -> Self { std::fs::read(\"x\").unwrap() } }
+    impl PartialEq<Mine> for String { fn eq(&self, _: &Mine) -> bool { println!(); true } }
+    #[derive(Clone, PartialEq, Debug, Default, Hash)] pub struct Other(pub Vec<u8>);
+} }
+make!();
+";
+    let all = Folder::of("added", &[("src/lib.rs", lib)]);
+    let needs = all.iter().map(|one| format!("{} {}", one["function"], one["needs"])).collect::<Vec<_>>();
+    assert_eq!(needs, ["\"String::eq\" [\"prints\"]", "\"Vec::from\" [\"files\"]"], "{all:#?}");
+}
+
+/// An attribute can write something generic, and nobody sees that in the text.
+#[test]
+fn an_attribute_writes_kinds() {
+    let macros = "extern crate proc_macro;
+use proc_macro::TokenStream;
+#[proc_macro_attribute] pub fn more(_: TokenStream, one: TokenStream) -> TokenStream {
+    let mut all: TokenStream = \"pub trait Has { fn has(&self); }
+impl Has for u8 { fn has(&self) {} }
+pub fn w_size<T>(_: &T) -> usize { days(std::mem::size_of::<T>()) }
+pub fn o_has<T: Has>(x: &T) { x.has() }
+pub struct Around<T>(pub T);
+impl<T> Around<T> { pub const W_VALUE: fn(u8) -> usize = |_| days(std::mem::size_of::<T>()); }\".parse().unwrap();
+    all.extend(one);
+    all
+}
+";
+    let lib = "pub fn days(m: usize /* holds: 1..=12 */) -> usize { m }
+#[mac::more]
+pub struct Here;
+pub fn all() -> usize { o_has(&1u8); w_size(&1u8) + (Around::<u8>::W_VALUE)(1) }
+";
+    let all = Folder::of("kinds-of-attributes", &[("src/lib.rs", lib), ("Cargo.toml", &package("tried", "[dependencies]\nmac = { path = \"mac\" }\n[workspace]")), ("mac/Cargo.toml", &package("mac", "[lib]\nproc-macro = true")), ("mac/src/lib.rs", macros)]);
+    assert_eq!(all.iter().filter_map(is_right).collect::<Vec<_>>(), [true; 2], "{all:#?}");
+    assert!(!all.iter().any(|one| one["first"] == 2 && one.to_string().contains("\"ok\"")), "{all:#?}");
+}
+
+/// Tests can hand kinds of their own to what's generic in a program, and nobody compiles them here. So those aren't all known.
+#[test]
+fn kinds_that_only_tests_have() {
+    let folder = Folder::new("kinds-of-tests");
+    std::fs::remove_file(folder.file()).unwrap();
+    let main = folder.0.join("src/main.rs");
+    let text = "trait Out { fn out(&self);
+    // holds: uses nothing
+    fn thrice(&self) { self.out() } }
+impl Out for u8 { fn out(&self) {} }
+// holds: uses nothing
+fn show<T: Out>(t: T) { inner(t) }
+// holds: uses nothing
+fn inner<T: Out>(t: T) { t.out() }
+// holds: uses nothing
+fn alone<T: Out>(t: T) { t.out() }
+struct Has<T: Out>(T);
+impl<T: Out> Drop for Has<T> {
+    // holds: uses nothing
+    fn drop(&mut self) { self.0.out() } }
+struct Around<T: Out>(Has<T>);
+fn main() { show(1u8); alone(1u8); 1u8.thrice(); drop(Around(Has(1u8))); }
+#[cfg(test)] mod tests;
+";
+    let open = |all: &[String], name: &str| line(all, name).contains("\"promise\": \"open\"");
+    let check = |tests: &str| {
+        std::fs::write(&main, text).unwrap();
+        std::fs::write(folder.0.join("src/tests.rs"), tests).unwrap();
+        let done = folder.holds().arg("check").arg(&main).output().unwrap();
+        String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect::<Vec<_>>()
+    };
+    let kind = "use super::*; impl Out for u16 { fn out(&self) { println!(\"x\") } }";
+    let all = check(&format!("{kind} #[test] fn a() {{ show(1u16); 1u16.thrice(); }}"));
+    assert!(open(&all, "show") && open(&all, "inner") && open(&all, "Out::thrice") && !open(&all, "alone") && !open(&all, "Has::drop"), "{all:#?}");
+    let all = check(&format!("{kind} #[test] fn a() {{ drop(Around(todo!())) }}"));
+    assert!(!open(&all, "show") && open(&all, "Has::drop") && !open(&all, "alone"), "{all:#?}");
+}
+
+/// Async closures (`async |x| ..`), `#[export_name = ".."]` (including `unsafe(..)` / `cfg_attr(..)`),
+/// and user-`#[deprecated]` type aliases with `holds:` lines are neither wrong `ok`, disconnected, nor silent.
+#[test]
+fn async_closures_export_name_and_deprecated_aliases() {
+    let folder = Folder::new("hunt-repairs");
+    std::fs::write(folder.0.join("Cargo.toml"), "[package]\nname = \"tried\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n").unwrap();
+    folder.write(
+        "#[unsafe(export_name = \"c_days_sym\")]
+pub extern \"C\" fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }
+#[cfg_attr(unix, unsafe(export_name = \"c_bad_sym\"))]
+// holds: uses nothing
+pub extern \"C\" fn bad_exported() { let _ = std::fs::read(\"a\"); }
+pub fn call_days_bad() -> u8 { days(13) }
+pub fn call_days_ok() -> u8 { days(5) }
+pub fn async_cl_bad() -> impl std::ops::AsyncFn(u8) -> u8 { async |x: u8| days(x) }
+pub fn async_cl_cap_bad(k: u8) -> impl std::ops::AsyncFn(u8) -> u8 { async move |x: u8| days(x.wrapping_add(k)) }
+pub fn async_cl_ok() -> impl std::ops::AsyncFn(u8) -> u8 { async |x: u8| days(x % 12 + 1) }
+// holds: uses nothing
+pub fn async_cl_file_only() -> impl std::ops::AsyncFn() { async || { let _ = std::fs::read(\"a\"); } }
+mod inner {
+    #[deprecated(note = \"old\")]
+    pub type OldMonth = u8; // holds: 1..=12
+    pub fn takes(m: OldMonth) -> u8 { m }
+}
+pub use inner::OldMonth as Renamed;
+pub fn dep_bad(x: u8) -> u8 { inner::takes(x) }
+pub fn dep_ok(x: u8) -> u8 { inner::takes(x % 12 + 1) }
+pub fn takes_renamed(m: Renamed) -> u8 { m }
+pub fn renamed_bad(x: u8) -> u8 { takes_renamed(x) }
+pub fn renamed_ok(x: u8) -> u8 { takes_renamed(x % 12 + 1) }
+",
+    );
+    let (all, _) = folder.check("");
+    assert!(line(&all, "bad_exported").contains("\"needs\": [\"files\"]") && line(&all, "bad_exported").contains("\"broken\""), "{all:#?}");
+    assert!(!all.iter().any(|one| one.contains("\"c_days_sym\"") || one.contains("\"c_bad_sym\"")), "duplicate exported symbol entry: {all:#?}");
+    assert!(line(&all, "call_days_bad").contains("\"verdict\": \"mistake\""), "{all:#?}");
+    assert!(line(&all, "call_days_ok").contains("\"verdict\": \"ok\""), "{all:#?}");
+    assert!(line(&all, "async_cl_bad").contains("\"verdict\": \"unsure\""), "{all:#?}");
+    assert!(line(&all, "async_cl_cap_bad").contains("\"verdict\": \"unsure\""), "{all:#?}");
+    // Rust 1.85.0 doesn't emit LLVM IR for unpolled `async |..|` bodies at all, so `census` makes `async_cl_ok` `unsure` there.
+    let is_185 = Command::new("rustc").arg("-V").env("RUSTUP_AUTO_INSTALL", "0").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with("rustc 1.85."));
+    assert!(line(&all, "async_cl_ok").contains(if is_185 { "\"verdict\": \"unsure\"" } else { "\"verdict\": \"ok\"" }), "{all:#?}");
+    assert!(line(&all, "async_cl_file_only").contains("\"kept\""), "{all:#?}");
+    assert!(line(&all, "dep_bad").contains("\"verdict\": \"mistake\""), "{all:#?}");
+    assert!(line(&all, "dep_ok").contains("\"verdict\": \"ok\""), "{all:#?}");
+    assert!(line(&all, "renamed_bad").contains("\"verdict\": \"mistake\""), "{all:#?}");
+    assert!(line(&all, "renamed_ok").contains("\"verdict\": \"ok\""), "{all:#?}");
 }
 
 /// A function that a macro writes stands where the macro is used, also in another file or crate. So whoever checks that file hears about it.
@@ -581,7 +1146,7 @@ fn a_named_file_always_has_an_answer() {
 #[test]
 fn every_change_counts() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "scripts", "toolchain", "library in C", "locked"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
+    let done = Command::new("python3").arg(tests.join("edits.py")).args(["watched", "scripts", "toolchain", "library in C", "locked", "panic abort", "included piece"]).env("HOLDS", env!("CARGO_BIN_EXE_holds")).output().unwrap();
     // Everybody shall see that, also if the rest is fine, and then only `print!` and the like are swallowed
     String::from_utf8_lossy(&done.stdout).lines().filter(|one| one.contains("SKIPPED")).for_each(|one| _ = writeln!(std::io::stderr(), "\n{one}"));
     assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));

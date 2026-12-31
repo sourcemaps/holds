@@ -75,3 +75,8 @@ pub fn q_ptr(x: *const bool) -> u8 { unsafe { *x as u8 } }
 pub fn w_seen(f: fn(*mut u8)) -> u8 { let mut x = 0u8; f(&mut x); let p = &x as *const u8; unsafe { if x == 2 { *(p as *const bool) as u8 } else { 0 } } }
 // holds: gives 0..=1
 pub fn w_seen_both(x: &mut Both, f: fn(&mut Both)) -> u8 { f(x); unsafe { if x.n > 0 { x.b as u8 } else { 0 } } }
+// Whatever is undefined while a crash is on its way up is undefined all the same
+struct Never;
+impl Drop for Never { fn drop(&mut self) { unsafe { std::hint::unreachable_unchecked() } } }
+fn goes_down(n: u32) -> u32 { if n == 0 { panic!() } goes_down(n - 1) }
+pub fn w_cleans_up(n: u32) -> u32 /* holds: 0..=1 */ { if n < 200 { return 0 } let end = Never; let _ = goes_down(n); std::mem::forget(end); 1 }

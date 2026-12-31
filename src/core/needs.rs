@@ -731,6 +731,12 @@ impl<'a> Flow<'a> {
                     self.set(*to, SHARED, vec![(*to, None)]);
                 }
             }
+            What::Choose { to, yes, no, .. } => {
+                // What it depends on is no part of what comes out
+                for (from, rooms) in [self.val(yes), self.val(no)] {
+                    self.set(*to, from, rooms);
+                }
+            }
             What::Turn { to, into: Kind::Address, a, .. } => {
                 let (from, rooms) = self.val(a);
                 self.set(*to, made_of(from, self.function.is_ours), rooms);

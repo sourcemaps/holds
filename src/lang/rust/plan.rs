@@ -40,6 +40,13 @@ pub struct Call {
     pub is_used: bool,
 }
 
+impl Call {
+    /// Does it write code for others, as a program of its own?
+    pub fn is_macro(&self) -> bool {
+        self.args.windows(2).any(|two| two == ["--crate-type", "proc-macro"])
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Plan {
     /// Files are named from here.
@@ -266,6 +273,8 @@ struct Ran {
     error: String,
     /// The names of all files that belong to this build.
     files: String,
+    /// Every source file that cargo has built an artifact for.
+    sources: Vec<PathBuf>,
     /// What the build scripts have printed.
     said: Vec<String>,
 }
@@ -303,12 +312,17 @@ fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How) -> Result<Ran
     }
     command.envs([("RUSTC_WRAPPER", &script), ("HOLDS_PLAN", &calls), ("CARGO_BUILD_BUILD_DIR", &target)]).env("RUSTC_WORKSPACE_WRAPPER", "");
     let out = command.env("CARGO_TERM_COLOR", "never").env_remove("RUST_MIN_STACK").stdin(kept.held()).output().map_err(|why| missing("cargo", why))?;
-    let mut ran = Ran { is_done: out.status.success(), error: String::new(), files: String::new(), said: vec![] };
+    let mut ran = Ran { is_done: out.status.success(), error: String::new(), files: String::new(), sources: vec![], said: vec![] };
     for one in String::from_utf8_lossy(&out.stdout).lines().filter_map(|one| serde_json::from_str::<Value>(one).ok()) {
         match one["reason"].as_str() {
             // `run/stdout`: since 1.100
             Some("build-script-executed") => ran.said.extend(one["out_dir"].as_str().and_then(|one| Path::new(one).parent()).map(|one| ["output", "run/stdout"].iter().find_map(|name| std::fs::read_to_string(one.join(name)).ok()).unwrap_or_default())),
-            Some("compiler-artifact") => ran.files += &one["filenames"].to_string(),
+            Some("compiler-artifact") => {
+                ran.files += &one["filenames"].to_string();
+                if let Some(src) = one["target"]["src_path"].as_str() {
+                    ran.sources.push(PathBuf::from(src));
+                }
+            }
             Some("compiler-message") if ran.error.is_empty() && one["message"]["level"] == "error" => ran.error = one["message"]["rendered"].as_str().unwrap_or("").into(),
             _ => {}
         }
@@ -355,6 +369,11 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
     if all.is_empty() && !ran.is_done {
         return Err(if ran.error.is_empty() { "cargo can't plan this project".into() } else { ran.error });
     }
+    let missing = missing_sources(&ran.sources, &all);
+    if !missing.is_empty() && ran.error.is_empty() {
+        ran.error = format!("cargo built `{}`, and `holds` couldn't find its call in the plan", missing[0].display());
+        ran.is_done = false;
+    }
     let rustc = all.iter().find(|one| !one.is_linked).or(all.first()).map_or("rustc".into(), |one| one.rustc.clone());
     let args = all.iter().filter(|one| !one.is_linked).flat_map(|one| std::iter::zip(&one.args, one.args.iter().skip(1)));
     let target = args.clone().find(|one| one.0 == "--target").map(|one| one.1.as_str());
@@ -374,7 +393,6 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
         let _ = std::fs::rename(kept.join("calls/release"), kept.join("calls/now"));
     }
     plan.calls = all;
-    let is_macro = |one: &&Call| one.args.windows(2).any(|two| two == ["--crate-type", "proc-macro"]);
     // Whatever a macro is made with may have written that word
     let mut has_debug: FxHashSet<&str> = FxHashSet::default();
     for one in &plan.calls {
@@ -382,7 +400,7 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
             has_debug.insert(&one.stem);
         }
     }
-    plan.debug_macros = plan.calls.iter().filter(is_macro).filter(|one| has_debug.contains(&*one.stem)).map(|one| one.stem.clone()).collect();
+    plan.debug_macros = plan.calls.iter().filter(|one| one.is_macro() && has_debug.contains(&*one.stem)).map(|one| one.stem.clone()).collect();
     let mut watched = vec![];
     for text in &ran.said {
         plan.always |= !text.contains("rerun-if-");
@@ -653,4 +671,31 @@ pub fn rust_files(folder: &Path) -> Vec<PathBuf> {
     let inner: Vec<PathBuf> = all.iter().filter(|one| is_near(one)).flat_map(|one| rust_files(one)).collect();
     all.retain(|one| one.is_file() && one.extension().is_some_and(|one| one == "rs"));
     all.into_iter().chain(inner).collect()
+}
+
+fn same_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| super::build::direct(path))
+}
+
+/// Source files that cargo reported as compiled artifacts, but that have no call in the plan.
+fn missing_sources(reported: &[PathBuf], all: &[Call]) -> Vec<PathBuf> {
+    let planned: FxHashSet<PathBuf> = all.iter().map(|one| same_path(&one.source)).collect();
+    let mut missing: Vec<PathBuf> = reported.iter().filter(|one| !planned.contains(&same_path(one))).cloned().collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_cargo_call_is_noticed() {
+        let reported = vec![PathBuf::from("/p/src/lib.rs"), PathBuf::from("/p/build.rs")];
+        let lib = Call { source: PathBuf::from("/p/./src/lib.rs"), ..Call::default() };
+        let build = Call { source: PathBuf::from("/p/build.rs"), ..Call::default() };
+        assert!(missing_sources(&reported, &[lib.clone(), build]).is_empty());
+        assert_eq!(missing_sources(&reported, &[lib]), vec![PathBuf::from("/p/build.rs")]);
+    }
 }

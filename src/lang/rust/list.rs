@@ -1,26 +1,37 @@
 //! What people see: every function with its lines and with what the compiler has made from it, and everything that would stay without an answer otherwise.
 
 use super::super::{Fits, Limit, Listed, Look, Loose, On, Source, Trouble};
+use super::build;
 use super::library;
-use super::read::{Function, Item, Read, bare};
+use super::plan::Call;
+use super::read::{self, Function, Item, Read, bare};
 use super::rounds::{Asked, By, Crate, NO_KIND, OF_TRAIT, Rounds};
 use super::units::{Places, is_check, is_later, limit_later};
-use crate::core::form::{Is, Text, Unit};
+use crate::core::form::{Is, Text, Type, Unit};
+use crate::core::program::names_in;
+use crate::core::rules::names_of;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Puts everything about these crates into `look`. `debug`: the pieces of the debug build.
-pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], debug: &[Arc<Unit>]) {
+/// `left_out`: files that none of them has in it.
+pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], debug: &[Arc<Unit>], left_out: &[(Arc<Read>, Text)]) {
     let debug_places = Places::new(debug);
-    crates.iter_mut().for_each(|one| functions(look, rounds, one, debug, &debug_places));
+    // What's in a library as well can get other kinds from whoever uses that
+    let in_libraries: FxHashSet<PathBuf> = crates.iter().filter(|one| !is_bin(&one.call.args)).flat_map(|one| one.files.iter().cloned()).collect();
+    crates.iter_mut().for_each(|one| functions(look, rounds, one, debug, &debug_places, left_out, &in_libraries));
     let crates = &*crates;
-    let mut words: FxHashMap<PathBuf, Vec<(String, u32)>> = FxHashMap::default();
+    // Several crates can have the same file, and it's still the same text
+    let mut words: FxHashMap<&PathBuf, FxHashMap<(&str, u32), usize>> = FxHashMap::default();
     let mut files: BTreeMap<&Path, Vec<(&Crate<'_>, &Arc<Read>)>> = BTreeMap::new();
     for one in crates {
-        for (file, name, line) in &one.words {
-            words.entry(file.clone()).or_default().push((name.clone(), *line));
+        let mut own: FxHashMap<(&PathBuf, &str, u32), usize> = FxHashMap::default();
+        one.words.iter().for_each(|(file, name, line)| *own.entry((file, name, *line)).or_default() += 1);
+        for ((file, name, line), count) in own {
+            let most = words.entry(file).or_default().entry((name, line)).or_default();
+            *most = count.max(*most);
         }
         std::iter::zip(&one.files, &one.reads).for_each(|(path, read)| files.entry(path).or_default().push((one, read)));
         look.troubles.extend(one.troubles.iter().cloned());
@@ -35,8 +46,13 @@ pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], debu
     look.loose.extend(rounds.elsewhere.iter().cloned());
     let macros: FxHashSet<&str> = files.values().flat_map(|all| &all[0].1.macros).map(|one| &*one.name).collect();
     let used: FxHashSet<&str> = crates.iter().flat_map(|one| one.reads.iter().flat_map(|read| read.uses_of_macros(&macros, &*one.is_set)).map(|one| one.name)).collect();
+    // What a macro written as a program makes stands nowhere
+    let is_safe = |one: &Call| !one.is_macro() && (one.is_linked || build::is_safe(rounds.kept, one));
+    look.is_safe = rounds.plan.calls.iter().all(is_safe);
+    let reads: Vec<&Read> = files.values().map(|one| &**one[0].1).collect();
     for (path, all) in files {
-        let ((first, read), said) = (all[0], words.remove(path).unwrap_or_default());
+        let (first, read) = all[0];
+        let said: Vec<(String, u32)> = words.get(&path.to_path_buf()).into_iter().flatten().flat_map(|(one, count)| std::iter::repeat_n((one.0.to_string(), one.1), *count)).collect();
         // Would the compiler have said it if somebody here means one of them? Not if it has left that out. And cargo itself has compiled the crates that a
         // build script uses, so our marks aren't in there
         let is_marked = |one: &Crate<'_>| !one.call.is_linked || !crates.iter().any(|other| one.call.uses.contains(&other.call.stem));
@@ -45,12 +61,29 @@ pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], debu
             let is_said = || said.iter().any(|one| one.0 == name && one.1 == read.code().token(at).line);
             all.peek().is_some() && (is_said() || !rounds.unmarked.contains(name) && all.any(is_marked))
         };
-        let mut words = read.words(&rounds.limited, &said, is_asked);
+        let mut words = read.words(&rounds.limited, &rounds.renamed, &said, is_asked);
         words.sort();
+        if in_libraries.contains(path) {
+            leave_to_others(look, read, &reads, &words);
+        }
         let is_unused = |at: usize| all.iter().flat_map(|one| &one.0.unused).any(|one| one.0 == path && (one.1.0..one.1.1).contains(&at));
         let mut left_out = read.left_out(&*first.is_set);
         left_out.extend(why_not(rounds, first).filter(|_| !all.iter().any(|one| one.0.is_built())).map(|why| (1, u32::MAX, why)));
         source(look, rounds, read, words, left_out, |at| read.macro_at(at).is_some_and(|name| !used.contains(name)) || is_unused(at));
+    }
+}
+
+/// What a function of a trait calls in a type of somebody else's is as open as in a generic one. For the types that are here, each has its own answer.
+fn leave_to_others(look: &mut Look, read: &Read, reads: &[&Read], words: &[(Text, u32)]) {
+    for one in look.functions.iter_mut().filter(|one| one.file == read.file && one.hidden.as_deref() == Some(OF_TRAIT) && !one.is_value && !one.only_needs) {
+        let of = read.functions.iter().find(|of| of.in_trait && of.name == one.name && (of.first..=of.last).contains(&one.last));
+        if of.is_some_and(|of| !read.depends_on_type(of) || !read.is_for_others(of, reads)) {
+            continue;
+        }
+        let mut all: Vec<&(Text, u32)> = words.iter().filter(|word| (one.first..=one.last).contains(&word.1) && of.is_none_or(|of| read.may_name(of, &word.0, word.1))).collect();
+        all.dedup();
+        let limit = |word: &(Text, u32)| Limit { line: word.1, on: On::Input(0), what: format!("calls {}", word.0), fits: Fits::Unknown(OF_TRAIT.into()) };
+        one.limits.extend(all.into_iter().map(limit));
     }
 }
 
@@ -61,8 +94,11 @@ fn why_not(rounds: &Rounds<'_>, one: &Crate<'_>) -> Option<Text> {
     Some(format!("its crate doesn't compile{place}: {}", said.what).into())
 }
 
-fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &[Arc<Unit>], debug_places: &Places) {
-    let why_not = why_not(rounds, one);
+fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &[Arc<Unit>], debug_places: &Places, left_out: &[(Arc<Read>, Text)], in_libraries: &FxHashSet<PathBuf>) {
+    let (why_not, is_bin) = (why_not(rounds, one), is_bin(&one.call.args));
+    let elsewhere = if is_bin { used_elsewhere(one, left_out) } else { FxHashSet::default() };
+    let bin = (is_bin && !rounds.limited.is_empty() && one.reads.iter().flat_map(|r| &r.functions).any(|f| f.has_body && f.is_generic && !f.in_trait))
+        .then(|| BinIndex::new(one, debug, debug_places));
     let checks: FxHashMap<usize, Text> = one.units.iter().flat_map(|one| &one.symbols).filter(|one| one.name.contains(&rounds.letters) && one.is != Is::Elsewhere).filter_map(|symbol| {
         let path = library::path_of(&symbol.name);
         Some((path.rsplit("::").next()?.strip_prefix(&rounds.letters)?.parse().ok()?, symbol.name.clone()))
@@ -77,7 +113,7 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
         for (at, of) in read.functions.iter().enumerate().filter(|one| one.1.has_body) {
             let found = one.places.of(&one.units, &read.file, of);
             // A macro in front of it may have written it anew, and then it begins there
-            let first = found.iter().map(|at| one.units[at.0].functions[at.1].place.line).min().map_or(of.first, |line| line.min(of.first));
+            let first = found.iter().map(|at| one.units[at.0].functions[at.1].place.line).filter(|line| *line >= of.top).min().map_or(of.first, |line| line.min(of.first));
             let bodies: Vec<Text> = found.iter().map(|at| name(&one.units, *at)).collect();
             let of_debug: Vec<Text> = debug_places.of(debug, &read.file, of).into_iter().map(|at| name(debug, at)).collect();
             taken.extend(bodies.iter().chain(&of_debug).cloned());
@@ -107,11 +143,14 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
             let only_debug = bodies.is_empty() && !of_debug.is_empty();
             let unknown = |one: Limit| Limit { fits: Fits::Unknown(why.clone().unwrap_or("only a debug build has it".into())), ..one };
             let of_values = if only_debug { listed.limits.iter().cloned().map(unknown).collect() } else { listed.limits.iter().filter(|one| matches!(one.on, On::Input(_))).cloned().collect() };
-            if !of_debug.is_empty() {
-                push(&mut look.functions, of, Listed { limits: of_values, only_needs: true, ..listed.clone() }, of_debug, &[], None);
-            }
+            let can_close = is_bin && !of.is_const && !in_libraries.contains(path) && !of.name.split("::").any(|one| elsewhere.contains(bare(one))) && bin.as_ref().is_none_or(|b| b.can_close(one, path, read, of, &bodies, &of_debug, &rounds.limited));
+            let in_debug = Listed { limits: of_values, only_needs: true, ..listed.clone() };
+            // The release build says more, so its reasons come first
             if !only_debug {
-                push(&mut look.functions, of, listed, bodies, &later, why);
+                push(&mut look.functions, &one.reads, of, listed, bodies, &later, why, can_close);
+            }
+            if !of_debug.is_empty() {
+                push(&mut look.functions, &one.reads, of, in_debug, of_debug, &[], None, can_close);
             }
         }
         let body_of = |at: usize| {
@@ -126,9 +165,10 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
                 continue;
             }
             let all = read.values.iter().enumerate().filter(|one| one.0 == at || is_in(one.1, value));
+            let hidden = all.clone().find_map(|one| one.1.open).map(Text::from);
             let bodies: Vec<Text> = all.filter_map(|one| body_of(one.0)).collect();
             taken.extend(bodies.iter().cloned());
-            look.functions.push(Listed { file: read.file.clone(), name: value.name.clone(), first: value.first, last: value.last, bodies, is_value: true, ..Listed::default() });
+            look.functions.push(Listed { file: read.file.clone(), name: value.name.clone(), first: value.first, last: value.last, bodies, hidden, is_value: true, ..Listed::default() });
         }
     }
     for (places, units, only_needs) in [(&one.places, &one.units[..], false), (debug_places, debug, true)] {
@@ -136,8 +176,134 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, debug: &
     }
 }
 
+/// A binary crate has no callers or trait implementations outside of itself.
+fn is_bin(args: &[String]) -> bool {
+    let (mut has_bin, mut all) = (false, args.iter());
+    while let Some(one) = all.next() {
+        if one == "--test" {
+            return false;
+        }
+        let kinds = if one == "--crate-type" { all.next().map(String::as_str) } else { one.strip_prefix("--crate-type=") };
+        if let Some(kinds) = kinds {
+            for kind in kinds.split(',') {
+                if kind != "bin" {
+                    return false;
+                }
+                has_bin = true;
+            }
+        }
+    }
+    has_bin
+}
+
+/// The names that tests and other code use that this build leaves out. That code can have kinds of its own, so what's generic and has such a name is never
+/// all known. Whatever is generic hands its kinds on to what it names.
+fn used_elsewhere(one: &Crate<'_>, left_out: &[(Arc<Read>, Text)]) -> FxHashSet<String> {
+    let here = one.reads.iter().flat_map(|read| read.names_left_out(&*one.is_set));
+    let mut found: FxHashSet<String> = here.chain(left_out.iter().flat_map(|one| one.0.names())).map(String::from).collect();
+    let mut open: Vec<_> = one.reads.iter().flat_map(|read| read.hands_on().into_iter().map(move |one| (read, one))).collect();
+    while !found.is_empty() && let Some(at) = open.iter().position(|(_, one)| one.0.iter().any(|name| found.contains(*name))) {
+        let (read, (_, part)) = open.swap_remove(at);
+        found.extend(read.names_in(part).map(String::from));
+    }
+    found
+}
+
+/// What a binary crate needs to tell whether a generic function can safely drop `NO_KIND`
+/// without hiding a handed-in closure or a type-dispatched call to a limited function from `core::rules`.
+struct BinIndex {
+    units: Vec<Arc<Unit>>,
+    concrete: FxHashSet<Text>,
+    funcs: FxHashMap<Text, (usize, usize)>,
+    globs: FxHashMap<Text, (usize, usize)>,
+}
+
+impl BinIndex {
+    fn new(one: &Crate<'_>, debug: &[Arc<Unit>], debug_places: &Places) -> Self {
+        let mut concrete = FxHashSet::default();
+        for read in &one.reads {
+            for of in read.functions.iter().filter(|f| f.has_body && !f.is_generic && !f.in_trait) {
+                for &(u, f) in &one.places.of(&one.units, &read.file, of) {
+                    concrete.insert(one.units[u].name(one.units[u].functions[f].symbol).clone());
+                }
+                for &(u, f) in &debug_places.of(debug, &read.file, of) {
+                    concrete.insert(debug[u].name(debug[u].functions[f].symbol).clone());
+                }
+            }
+        }
+        let units: Vec<Arc<Unit>> = one.units.iter().chain(debug.iter()).cloned().collect();
+        let (mut funcs, mut globs) = (FxHashMap::default(), FxHashMap::default());
+        for (u, unit) in units.iter().enumerate() {
+            for (f, fun) in unit.functions.iter().enumerate() {
+                funcs.entry(unit.name(fun.symbol).clone()).or_insert((u, f));
+            }
+            for (g, glob) in unit.globals.iter().enumerate() {
+                globs.entry(unit.name(glob.symbol).clone()).or_insert((u, g));
+            }
+        }
+        BinIndex { units, concrete, funcs, globs }
+    }
+
+    fn can_close(&self, one: &Crate<'_>, path: &Path, read: &Read, of: &Function, bodies: &[Text], debug: &[Text], limited: &FxHashSet<String>) -> bool {
+        if !of.is_generic || of.in_trait {
+            return true;
+        }
+        let all = bodies.iter().chain(debug);
+        if all.clone().any(|sym| {
+            let s = library::shown(sym);
+            s.contains("{closure") || s.contains("{async") || s.contains("{coroutine")
+        }) {
+            return false;
+        }
+        let mut todo: Vec<(Text, bool)> = all.map(|sym| (sym.clone(), true)).collect();
+        let mut seen: FxHashSet<Text> = todo.iter().map(|s| s.0.clone()).collect();
+        for unit in &self.units {
+            for fun in unit.functions.iter().filter(|f| f.is_ours && unit.files[f.place.file as usize] == read.file && (of.first..=of.last).contains(&f.place.line)) {
+                let sym = unit.name(fun.symbol);
+                if seen.insert(sym.clone()) {
+                    todo.push((sym.clone(), false));
+                }
+            }
+        }
+        let has_word = |name: &str| one.words.iter().any(|w| w.0 == path && w.1 == name && (of.first..=of.last).contains(&w.2));
+        let visit = |sym: &Text, is_root: bool, todo: &mut Vec<(Text, bool)>, seen: &mut FxHashSet<Text>| -> bool {
+            let sym_path = library::path_of(sym);
+            let last = bare(sym_path.rsplit("::").next().unwrap_or(""));
+            if limited.contains(last) && (!is_root || !has_word(last)) {
+                return false;
+            }
+            if !self.concrete.contains(sym) && seen.insert(sym.clone()) {
+                todo.push((sym.clone(), false));
+            }
+            true
+        };
+        while let Some((sym, is_root)) = todo.pop() {
+            if let Some(&(u, f)) = self.funcs.get(&sym) {
+                let (unit, fun) = (&self.units[u], &self.units[u].functions[f]);
+                let mut ok = true;
+                names_of(fun, &mut |id| ok &= visit(unit.name(id), is_root, &mut todo, &mut seen));
+                if !ok {
+                    return false;
+                }
+            } else if let Some(&(u, g)) = self.globs.get(&sym) {
+                let (unit, glob) = (&self.units[u], &self.units[u].globals[g]);
+                let mut ok = true;
+                for (_, val, _) in &glob.parts {
+                    names_in(val, &mut |id| ok &= visit(unit.name(id), false, &mut todo, &mut seen));
+                }
+                if !ok {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+const NOT_MADE: &str = "is async, and the compiler hasn't made its body yet";
+
 /// `why`: why there may be no body. `later`: what the body of an `async` function can't know about its inputs, because it gets them in another way.
-fn push(all: &mut Vec<Listed>, one: &Function, listed: Listed, bodies: Vec<Text>, later: &[Limit], why: Option<Text>) {
+fn push(all: &mut Vec<Listed>, reads: &[Arc<Read>], one: &Function, listed: Listed, bodies: Vec<Text>, later: &[Limit], why: Option<Text>, can_close: bool) {
     let mut add = |listed: Listed| {
         let (bodies, now): (Vec<Text>, Vec<Text>) = listed.bodies.iter().cloned().partition(|one| is_later(one));
         if !bodies.is_empty() {
@@ -145,31 +311,76 @@ fn push(all: &mut Vec<Listed>, one: &Function, listed: Listed, bodies: Vec<Text>
         }
         all.push(Listed { bodies: now, ..listed });
     };
+    if bodies.is_empty() && why.is_some() {
+        return add(Listed { hidden: why, ..listed });
+    }
     if one.in_trait {
-        let mut owners: BTreeMap<String, Vec<Text>> = BTreeMap::new();
+        let mut owners: BTreeMap<String, (Vec<Text>, bool)> = BTreeMap::new();
         for body in bodies {
-            let path = library::path_of(&body);
+            // `<Shelf<u8> as Has<u8>>::get::<u8>`: who knows whether `Shelf<T>` has it, too, and each `T` can do something else
+            let (path, shown) = (library::path_of(&body), library::shown(&body));
             let owner = path.split("::{closure").next().and_then(|one| one.rsplit("::").nth(1)).unwrap_or("").to_string();
-            owners.entry(owner).or_default().push(body);
+            let shown = shown.split("::{closure").next().unwrap_or("");
+            let (ty, of) = shown.split_once(" as ").unwrap_or((shown, "<"));
+            let is_plain = || {
+                let name = of.split(['<', '>']).next().and_then(|one| one.rsplit("::").next()).unwrap_or("");
+                let mut all = reads.iter().flat_map(|one| one.impls_of(name, &owner)).peekable();
+                all.peek().is_some() && all.all(|is_generic| !is_generic)
+            };
+            let is_open = !can_close && (shown.ends_with('>') || (ty.trim_start_matches('<').contains('<') || of.contains('<')) && !is_plain());
+            let here = owners.entry(owner).or_default();
+            here.0.push(body);
+            here.1 |= is_open;
         }
-        owners.into_iter().for_each(|(owner, bodies)| add(Listed { name: format!("{owner}::{}", bare(&one.short)), bodies, ..listed.clone() }));
-        return add(Listed { hidden: Some(OF_TRAIT.into()), ..listed });
+        let has_owners = !owners.is_empty();
+        owners.into_iter().for_each(|(owner, (bodies, is_open))| {
+            let hidden = if is_open { Some(NO_KIND.into()) } else { (one.is_async && !bodies.iter().any(|one| is_later(one))).then(|| NOT_MADE.into()) };
+            add(Listed { name: format!("{owner}::{}", bare(&one.short)), bodies, hidden, ..listed.clone() })
+        });
+        if !(can_close && has_owners) {
+            add(Listed { hidden: Some(OF_TRAIT.into()), ..listed });
+        }
+        return;
     }
     let has_body = !one.is_async || bodies.iter().any(|one| is_later(one));
-    let hidden = if one.is_generic {
+    let hidden = if one.is_generic && !(can_close && !bodies.is_empty()) {
         Some(NO_KIND.into())
     } else if bodies.is_empty() {
         Some(why.unwrap_or("the compiler has made nothing from it".into()))
     } else {
-        (!has_body).then(|| "is async, and the compiler hasn't made its body yet".into())
+        (!has_body).then(|| NOT_MADE.into())
     };
     add(Listed { bodies, hidden, ..listed });
 }
 
+/// `Shape::area` if this is what a trait has for all types that have nothing of their own. For the compiler, that's `Y` with the type, the trait and the name.
+fn default_of(symbol: &str) -> Option<String> {
+    let path = symbol.strip_prefix("_R")?;
+    if !path.strip_prefix('I').unwrap_or(path).starts_with("NvY") {
+        return None;
+    }
+    let shown = library::shown(symbol);
+    let (of, name) = shown.split_once(" as ")?.1.split_once(">::")?;
+    Some(format!("{}::{}", of.split('<').next()?.rsplit("::").next()?, name.split("::<").next()?))
+}
+
 /// Functions that only the compiler has seen. They stand where the macro is used.
 fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places: &Places, units: &[Arc<Unit>], taken: &FxHashSet<Text>, only_needs: bool) {
-    let mut found: BTreeMap<(Text, u32, String), (u32, Vec<Text>)> = BTreeMap::new();
-    let mut values: BTreeSet<(Text, u32, String)> = BTreeSet::new();
+    let mut found: BTreeMap<(Text, u32, String), (u32, Vec<Text>, Option<Text>)> = BTreeMap::new();
+    let mut values: BTreeMap<(Text, u32, String), Option<Text>> = BTreeMap::new();
+    let mut inside: Vec<((Text, u32, String), u32)> = vec![];
+    // What `async` functions do when somebody waits for them, by the path of the function
+    let mut later: FxHashMap<String, Vec<Text>> = FxHashMap::default();
+    for (_, at) in places.all() {
+        let symbol = units[at.0].name(units[at.0].functions[at.1].symbol);
+        if let Some(path) = library::path_of(symbol).strip_suffix("::{closure#0}") {
+            later.entry(path.into()).or_default().push(symbol.clone());
+        }
+    }
+    // `<Shelf<u8>>::first` may come from an `impl<T>`. Only the text of the macro can tell
+    let mut macros: FxHashMap<&str, Vec<(&Read, &Item)>> = FxHashMap::default();
+    one.reads.iter().flat_map(|read| read.macros.iter().map(move |one| (&**read, one))).for_each(|one| macros.entry(&one.1.name).or_default().push(one));
+    let hidden = |shown: &str, read: &Read, line: u32| (shown.trim_start_matches('<').contains('<') && !read.writes_no_kinds(line, &macros)).then(|| NO_KIND.into());
     for ((file, line), at) in places.all() {
         let (unit, fun) = (&units[at.0], &units[at.0].functions[at.1]);
         let symbol = unit.name(fun.symbol);
@@ -177,34 +388,69 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, places:
         let (path, shown) = (library::path_of(symbol), library::shown(symbol));
         let owner = |what: &str| path[..path.find(what)?].rsplit("::").next();
         // What stands in a `thread_local!`, or a closure somewhere outside of a function
+        let last = fun.blocks.iter().flat_map(|one| &one.steps).filter(|one| unit.files[one.place.file as usize] == *file).map(|one| one.place.line).max().unwrap_or(0);
         let of_local = LOCAL_BEGINS.iter().find_map(|one| owner(one)).filter(|name| read.values.iter().any(|one| one.name == *name));
         let is_closure = path.rsplit("::").next().is_some_and(|one| one.starts_with("{closure"));
         if let Some(name) = of_local.or_else(|| owner("::{closure").filter(|_| is_closure)) {
             if !rounds.limited.is_empty() && !name.starts_with(&rounds.letters) {
-                values.insert((file.clone(), *line, name.into()));
+                values.insert((file.clone(), *line, name.into()), hidden(&shown, read, *line));
+                inside.push(((file.clone(), *line, name.into()), last));
             }
             continue;
         }
-        let is_derived = read.derives.iter().any(|lines| (lines.0..=lines.1).contains(line)) && shown.starts_with('<');
         let is_std = |text: &str| ["core::", "std::", "alloc::"].iter().any(|one| text.starts_with(one));
-        if path.contains("::{shim") || is_std(&path) || is_check(&path, &rounds.letters) || is_derived && shown.split(" as ").nth(1).is_some_and(is_std) {
+        if path.contains("::{shim") || is_std(&path) && !shown.contains(" as ") || is_check(&path, &rounds.letters) || read.is_derived(*line, &shown) && shown.split(" as ").nth(1).is_some_and(is_std) {
             continue;
         }
         let mut names = path.rsplit("::");
         let short = names.next().unwrap_or("").to_string();
         let name = if shown.starts_with('<') { format!("{}::{short}", names.next().unwrap_or("")) } else { short };
-        let last = fun.blocks.iter().flat_map(|one| &one.steps).filter(|one| unit.files[one.place.file as usize] == *file).map(|one| one.place.line).max().unwrap_or(0);
         let one = found.entry((file.clone(), *line, name)).or_default();
         one.0 = one.0.max(last).max(*line);
         one.1.push(symbol.clone());
+        one.2 = one.2.take().or(hidden(&shown, read, *line));
+        if fun.answer.is_some_and(|one| matches!(&unit.types[one as usize], Type::Choice { name, .. } if name.starts_with("{async_fn_env"))) {
+            let bodies = later.get(&path).cloned().unwrap_or_default();
+            one.2 = one.2.take().or_else(|| bodies.is_empty().then(|| NOT_MADE.into()));
+            one.1.extend(bodies);
+        }
     }
-    for ((file, first, name), (last, mut bodies)) in found {
+    // Somebody else's type can have such a trait, too, if this isn't a program
+    let in_traits: Vec<_> = if is_bin(&one.call.args) || only_needs { vec![] } else { found.iter().filter_map(|((file, line, _), one)| Some((file.clone(), *line, one.1.iter().find_map(|one| default_of(one))?, one.0))).collect() };
+    for (file, first, name, last) in in_traits {
+        if !look.functions.iter().any(|one| one.file == file && one.name == name && one.first == first) {
+            look.functions.push(Listed { file, name, first, last, hidden: Some(OF_TRAIT.into()), ..Listed::default() });
+        }
+    }
+    // The body of an `async` one is a closure in it
+    for ((file, line, name), last) in inside {
+        if let Some((_, one)) = found.range_mut((file.clone(), 0, String::new())..=(file, line, name.clone())).rfind(|one| one.0.2 == name) {
+            one.0 = one.0.max(last);
+        }
+    }
+    for ((file, first, name), (last, mut bodies, hidden)) in found {
         bodies.sort();
         bodies.dedup();
-        look.functions.push(Listed { file, name, first, last, bodies, only_needs, ..Listed::default() });
+        let (later, bodies): (Vec<Text>, Vec<Text>) = bodies.into_iter().partition(|one| is_later(one));
+        let listed = Listed { file, name, first, last, bodies, hidden, only_needs, ..Listed::default() };
+        if !later.is_empty() {
+            look.functions.push(Listed { bodies: later, ..listed.clone() });
+        }
+        look.functions.push(listed);
     }
-    values.retain(|(file, line, name)| !look.functions.iter().any(|one| one.file == *file && (one.first..=one.last).contains(line) && (!one.is_value || one.name == *name || one.first < one.last)));
-    look.functions.extend(values.into_iter().map(|(file, first, name)| Listed { file, name, first, last: first, is_value: true, only_needs, ..Listed::default() }));
+    // What a function in the same line answers for as well can't be known any better there
+    values.retain(|(file, line, name), hidden| {
+        let is_it = |one: &&mut Listed| one.file == *file && (one.first..=one.last).contains(line) && (!one.is_value || one.name == *name || one.first < one.last);
+        let mut is_new = true;
+        for one in look.functions.iter_mut().filter(is_it) {
+            is_new = false;
+            if bare(one.last_name()) != name {
+                one.hidden = one.hidden.take().or(hidden.clone());
+            }
+        }
+        is_new
+    });
+    look.functions.extend(values.into_iter().map(|((file, first, name), hidden)| Listed { file, name, first, last: first, hidden, is_value: true, only_needs, ..Listed::default() }));
 }
 
 /// The function with what stands in a `thread_local!`: the first one in 1.85 and 1.86, the second one in 1.97.1 and later.
@@ -244,11 +490,12 @@ fn source(look: &mut Look, rounds: &Rounds<'_>, read: &Read, words: Vec<(Text, u
 pub fn list_unbuilt(look: &mut Look, rounds: &Rounds<'_>, reads: &[(Arc<Read>, Text)]) {
     let own = reads.iter().flat_map(|one| &one.0.functions).filter(|one| one.lines.iter().any(|one| matches!(one.on, On::Input(_)))).map(|one| bare(&one.short).to_string());
     let limited: FxHashSet<String> = rounds.limited.iter().cloned().chain(own).collect();
+    let renamed = read::other_names(reads.iter().map(|one| &one.0), &limited);
     for (read, why) in reads {
         for of in read.functions.iter().filter(|one| one.has_body) {
             let limits = of.lines.iter().map(|one| Limit { line: one.line, on: one.on, what: one.what.clone(), fits: Fits::Unknown(why.clone()) }).collect();
             look.functions.push(Listed { file: read.file.clone(), name: of.name.clone(), first: of.first, last: of.last, hidden: Some(why.clone()), uses: of.uses, limits, ..Listed::default() });
         }
-        source(look, rounds, read, read.words(&limited, &[], |_, _| false), vec![(1, u32::MAX, why.clone())], |at| read.macro_at(at).is_some());
+        source(look, rounds, read, read.words(&limited, &renamed, &[], |_, _| false), vec![(1, u32::MAX, why.clone())], |at| read.macro_at(at).is_some());
     }
 }

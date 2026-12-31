@@ -9,6 +9,7 @@ mod shown;
 
 use crate::core::answer::{Answer, BROKEN, FINE, OPEN, WRONG, loose_json, trouble_json};
 use crate::core::check::{Clock, answers_with};
+use crate::core::lines::may_be_in;
 use crate::core::saved::Saved;
 use lang::{Language, Look, Project, Trouble};
 use std::cell::RefCell;
@@ -129,7 +130,7 @@ fn commented(folder: &Path, languages: &[Box<dyn Language>], found: &mut Vec<(us
                 commented(&path, languages, found);
             }
         } else if let Some(at) = languages.iter().position(|one| one.has(&path)).filter(|_| kind.is_file()) {
-            if std::fs::read(&path).is_ok_and(|text| memchr::memmem::find(&text, b"holds:").is_some()) {
+            if std::fs::read(&path).is_ok_and(|text| may_be_in(&String::from_utf8_lossy(&text))) {
                 found.push((at, path));
             }
         }
@@ -143,7 +144,8 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
     let mut projects: BTreeMap<(usize, PathBuf), Asked> = BTreeMap::new();
     let mut number = FINE;
     let mut saved = Saved::open(kept());
-    let mut out = std::io::stdout().lock();
+    // It all goes out at once: if this breaks down over a later project, the next process begins with the first one again
+    let mut lines = String::new();
     for file in files {
         let file = whole(file);
         if file.is_dir() {
@@ -228,14 +230,12 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
             let line = if is_one { line } else { format!(r#"{{"project": {}, {}"#, serde_json::Value::from(base.display().to_string()), &line[1..]) };
             match &mut shown {
                 Some(shown) => shown.add(&line),
-                None => _ = writeln!(out, "{line}"),
+                None => lines += &(line + "\n"),
             }
         }
         number = worse(number, said.number);
     }
-    if let Some(mut shown) = shown {
-        let _ = write!(out, "{}", shown.text(number));
-    }
+    let _ = std::io::stdout().write_all(shown.map_or(lines, |mut one| one.text(number)).as_bytes());
     number
 }
 

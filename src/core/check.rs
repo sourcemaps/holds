@@ -4,8 +4,8 @@ use super::answer::{Answer, Question};
 use super::begins;
 use super::ask::{Proof, Prover, Verdict};
 use super::circles::Circles;
-use super::form::Text;
-use super::program::{Fun, Program, Target};
+use super::form::{Input, Text, Type, Unit};
+use super::program::{Fun, Program, Target, function};
 use super::rules::{Book, mentions};
 use super::needs;
 use super::saved::Saved;
@@ -42,6 +42,17 @@ impl Clock {
     }
 }
 
+/// Where nobody checks an address, a function relies on whoever calls it. People should see that.
+fn assumes(unit: &Unit, fun: Fun) -> Option<String> {
+    let is_followed = |one: &&Input| unit.raw_addresses && matches!(unit.types[one.ty as usize], Type::Address { .. });
+    let names: Vec<&str> = function(unit, fun).inputs.as_ref().ok()?.iter().filter(is_followed).map(|one| &*one.name).collect();
+    let (last, others) = names.split_last()?;
+    if others.is_empty() {
+        return Some(format!("{last} points to something valid wherever it's followed"));
+    }
+    Some(format!("{} and {last} point to something valid wherever they're followed", others.join(", ")))
+}
+
 #[cfg(test)]
 pub fn answers(look: &Look) -> Vec<Answer> {
     answers_with(look, &mut Saved::default(), None)
@@ -62,25 +73,25 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
     let before = alone::before();
     let mark = saved.know(&program.units());
     let find = || alone::busy(mark, || needs::find(&program, &asked, &more));
-    let found = (!before.guilty.contains(&mark)).then(|| catch_unwind(AssertUnwindSafe(find)).ok()).flatten();
+    let found = (!before.guilty.contains(&mark) && !before.greedy.contains(&mark)).then(|| catch_unwind(AssertUnwindSafe(find)).ok()).flatten();
     program.starts_need(|one| found.as_ref()?.needs(one));
     clock.say("needs");
     let mut all: Vec<Answer> = vec![];
     for (at, one) in listed.iter().enumerate() {
         let mut answer = Answer { file: one.file.to_string(), function: one.name.clone(), first: one.first, last: one.last, is_value: one.is_value, allowed: one.uses.map(|one| one.1), ..Answer::default() };
         for fun in &book.bodies[at] {
+            answer.assumes = answer.assumes.take().or_else(|| assumes(&program.unit(fun.0), *fun));
             let whole = found.as_ref().and_then(|found| found.whole.get(fun)).cloned().unwrap_or(needs::Whole { open: Some(BROKE_DOWN.into()), ..needs::Whole::default() });
             answer.needs |= whole.needs;
             answer.open = answer.open.take().or(whole.open.map(|one| one.to_string()));
         }
-        let hidden = one.hidden.as_ref().map(|one| one.to_string()).or((book.bodies[at].is_empty()).then(|| "nobody can see its body".to_string()));
-        answer.open = answer.open.take().or(hidden);
+        answer.open = answer.open.take().or(book.not_all[at].as_ref().map(|one| one.to_string()));
         all.push(answer);
     }
     let forbidden: Vec<Needs> = all.iter().map(|one| one.not_allowed(one.needs)).collect();
     // Only these have something to prove
     let to_do: Vec<usize> = (0..listed.len()).filter(|&at| {
-        let has_calls = || !listed[at].only_needs && (book.names_some(at) || book.all_of(at).any(|one| !book.sites(&program, one).is_empty()));
+        let has_calls = || book.names_some(at) || book.all_of(at).any(|one| !book.sites(&program, one).is_empty());
         !listed[at].limits.is_empty() || forbidden[at] != Needs::NOTHING || has_calls()
     }).collect();
     clock.say("what there's to prove");
@@ -136,7 +147,14 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
         if proof.breaks == Some(Verdict::Ok) {
             all[at].needs = all[at].needs.without(forbidden[at]); // it's in there, but nobody ever gets to it
         }
-        for (line, called, verdict) in proof.calls.iter().filter(|_| !listed[at].only_needs).cloned() {
+        for (line, called, mut verdict) in proof.calls.iter().cloned() {
+            if listed[at].only_needs {
+                // Another body of this function answers for the call. But that one may hand over something else
+                if verdict == Verdict::Ok {
+                    continue;
+                }
+                verdict = Verdict::Unsure("another build calls it here with something that may not fit".into());
+            }
             all[at].add(Question { line, what: format!("calls {}", listed[called].last_name()), verdict });
         }
     }

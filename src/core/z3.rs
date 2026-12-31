@@ -207,6 +207,8 @@ pub struct Solver {
     context: Option<(&'static Library, Ptr, Ptr)>,
     /// What it was asked before, how much it could do then, and what it has said. Going through a function in another way brings many of them back.
     asked: FxHashMap<Vec<Term>, (c_uint, Said)>,
+    /// Has the last question come as far as the solver itself?
+    has_come: bool,
 }
 
 impl Drop for Solver {
@@ -232,11 +234,15 @@ impl Solver {
             _ => {}
         }
         let said = self.ask(terms, all, most);
-        self.asked.insert(key, (most, said.clone()));
+        // If the work ran out before it came to the question, nobody has asked it
+        if self.has_come || !matches!(said, Said::Unknown) {
+            self.asked.insert(key, (most, said.clone()));
+        }
         said
     }
 
     fn ask(&mut self, terms: &Terms, all: &[Term], most: c_uint) -> Said {
+        self.has_come = false;
         if self.context.is_none() {
             let Some(z3) = library() else { return Said::Unknown };
             unsafe {
@@ -258,14 +264,15 @@ impl Solver {
             }
         }
         let (z3, context, steps) = self.context.unwrap();
-        let mut asker = Asker { z3, context, steps, terms, made: FxHashMap::default(), can: Cell::new(true), is_rough: true, is_exact: true };
+        let mut asker = Asker { z3, context, steps, terms, made: FxHashMap::default(), can: Cell::new(true), is_rough: true, is_exact: true, has_come: false };
         // First with any number at all in place of what's hard to calculate. If it can't be even then, it can't be
-        let said = unsafe { asker.ask(all, most) };
-        if asker.is_exact || matches!(said, Said::No) {
-            return said;
+        let mut said = unsafe { asker.ask(all, most) };
+        if !asker.is_exact && !matches!(said, Said::No) {
+            (asker.made, asker.is_rough, asker.has_come) = (FxHashMap::default(), false, false);
+            said = unsafe { asker.ask(all, most) };
         }
-        (asker.made, asker.is_rough) = (FxHashMap::default(), false);
-        unsafe { asker.ask(all, most) }
+        self.has_come = asker.has_come;
+        said
     }
 }
 
@@ -288,6 +295,7 @@ struct Asker<'a> {
     /// What's hard to calculate can be any number.
     is_rough: bool,
     is_exact: bool,
+    has_come: bool,
 }
 
 /// Solvers go through all bits of these.
@@ -339,6 +347,7 @@ impl Asker<'_> {
             let size = all.iter().map(|one| self.terms.size(*one) as usize).sum::<usize>();
             work::spend(QUESTION + TERM * size);
             let before = self.worked(solver);
+            self.has_come = true;
             let answer = (z3.Z3_solver_check)(context, solver);
             work::spend(self.worked(solver).wrapping_sub(before) as usize * 2);
             match answer {
@@ -459,6 +468,10 @@ impl Asker<'_> {
                     let bits = (0..from as c_uint).map(|at| (z3.Z3_mk_extract)(context, at, at, a));
                     bits.reduce(|all, one| (z3.Z3_mk_concat)(context, all, one)).unwrap()
                 }
+                Op::AnyNan => {
+                    let a = (z3.Z3_mk_fpa_to_fp_bv)(context, a, if width == 32 { (z3.Z3_mk_fpa_sort)(context, 8, 24) } else { (z3.Z3_mk_fpa_sort)(context, 11, 53) });
+                    (z3.Z3_mk_ite)(context, (z3.Z3_mk_fpa_eq)(context, a, a), args[0], b)
+                }
                 Op::Float(op) => {
                     let sort = |width: u8| if width == 32 { (z3.Z3_mk_fpa_sort)(context, 8, 24) } else { (z3.Z3_mk_fpa_sort)(context, 11, 53) };
                     let float = |bits: Ptr| (z3.Z3_mk_fpa_to_fp_bv)(context, bits, sort(from));
@@ -531,6 +544,17 @@ mod tests {
         let is_less = terms.make(Op::LessS, 1, &[rest, product]);
         let facts = [terms.is(a, 9), terms.is(b, 9), is_less];
         assert!(matches!(Solver::default().can_be(&terms, &facts, 4_000_000), Said::Yes(_)));
+    }
+
+    /// A question that nobody has come to is still open.
+    #[test]
+    fn what_was_never_asked_is_not_known() {
+        let mut terms = Terms::new();
+        let (a, b, mut solver) = (terms.var(64, Range::all(64)), terms.var(64, Range::all(64)), Solver::default());
+        let product = terms.make(Op::Mul, 64, &[a, b]);
+        let facts = [terms.is(product, 15), terms.is(a, 3)];
+        assert!(matches!(work::apart(100_000, || solver.can_be(&terms, &facts, 4_000)).0, Said::Unknown));
+        assert!(matches!(work::apart(50_000_000, || solver.can_be(&terms, &facts, 4_000_000)).0, Said::Yes(_)));
     }
 
     /// Some errors make nothing but a missing name, and everything behind them goes well again. They mustn't be forgotten.

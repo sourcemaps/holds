@@ -65,6 +65,9 @@ pub struct Look {
     pub crashes_plainly: Option<fn(&str) -> bool>,
     /// Nobody can make an address out of a number. So an input that has no function in it by its type never leads to one.
     pub numbers_stay_numbers: bool,
+    /// Nothing that the project says can make anything undefined, in its own functions or in others': it's Java, or Rust without a single `unsafe`. Then
+    /// what looks undefined in there only looks so, because not everything is known. In doubt: `false`.
+    pub is_safe: bool,
 }
 
 pub trait Bodies: Send + Sync {

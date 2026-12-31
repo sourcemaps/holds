@@ -88,3 +88,13 @@ pub fn k_fixed() -> u8 { *FIXED }
 pub fn o_other() -> u8 { unsafe { *OTHER } }
 pub fn o_two() -> u8 { unsafe { *TWO } }
 pub fn o_four() -> u8 { unsafe { *FOUR } }
+
+// Functions of the system that give back what others have set
+extern "C" {
+    fn signal(sig: i32, handler: usize) -> usize;
+    fn sigaction(sig: i32, act: *const u8, oldact: *mut u8) -> i32;
+    fn pthread_getspecific(key: u32) -> *mut core::ffi::c_void;
+}
+pub fn o_signal() { let prev = unsafe { signal(2, 0) }; if prev > 1 { let f: fn(i32) = unsafe { std::mem::transmute(prev) }; f(2); } }
+pub fn o_sigaction() { let mut old = [0usize; 20]; unsafe { sigaction(2, std::ptr::null(), old.as_mut_ptr() as *mut u8) }; if old[0] > 1 { let f: fn(i32) = unsafe { std::mem::transmute(old[0]) }; f(2); } }
+pub fn o_tls() { let p = unsafe { pthread_getspecific(0) }; if !p.is_null() { let f: fn() = unsafe { std::mem::transmute(p) }; f(); } }

@@ -40,7 +40,7 @@ pub struct Made {
     pub mir: PathBuf,
     /// Everything that was read for it.
     pub sources: Vec<PathBuf>,
-    /// Those that didn't come out of the copy, because something names their whole path.
+    /// Those that didn't come out of the copy: those that are the same there, and those of which something names the whole path.
     pub not_copied: Vec<PathBuf>,
     pub said: Vec<Said>,
     /// What other crates need of it.
@@ -81,10 +81,15 @@ pub fn direct(path: &Path) -> PathBuf {
     })
 }
 
+/// As the compiler has opened them. With a link in front of it, `..` leads somewhere else than the name says.
+fn names_in(list: &Path, folder: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    text.lines().filter_map(|one| one.strip_suffix(':')).map(|one| folder.join(one.replace("\\ ", " "))).collect()
+}
+
 /// What the list says that the compiler writes about the files it has read.
 pub fn sources_in(list: &Path, folder: &Path) -> Vec<PathBuf> {
-    let text = std::fs::read_to_string(list).unwrap_or_default();
-    let mut all: Vec<PathBuf> = text.lines().filter_map(|one| one.strip_suffix(':')).map(|one| direct(&folder.join(one.replace("\\ ", " ")))).collect();
+    let mut all: Vec<PathBuf> = names_in(list, folder).iter().map(|one| direct(one)).collect();
     all.sort();
     all.dedup();
     all
@@ -157,6 +162,27 @@ impl How<'_> {
         text.lines().filter_map(|line| one(serde_json::from_str(line).ok()?)).collect()
     }
 
+    /// The lines with one of `WANTED`, and whether only a fresh run can tell how often one of them is there. Most can only be there once.
+    /// `has_each`: the compiler doesn't leave out what it has said before.
+    fn wanted<'a>(&self, text: &'a str, has_each: bool) -> (Vec<&'a str>, bool) {
+        let (mut seen, mut is_unsure) = (FxHashSet::default(), false);
+        let mut repeated: FxHashMap<String, Vec<(usize, usize)>> = FxHashMap::default();
+        let mut may_be_twice = |span: &Value| {
+            let (file, place) = (span["file_name"].as_str().unwrap_or(""), span["byte_start"].as_u64().unwrap_or(0) as usize);
+            let read = || super::read::repeated(&std::fs::read_to_string(self.folder().join(file)).unwrap_or_default());
+            span["expansion"].is_object() || repeated.entry(file.into()).or_insert_with(read).iter().any(|one| one.0 < place && place < one.1)
+        };
+        let counts = |line: &&str| {
+            let one: Value = serde_json::from_str(line).unwrap_or_default();
+            let is_twice = !seen.insert(format!("{} {}", one["message"], one["spans"]));
+            let may_be = (is_twice || !has_each) && may_be_twice(&one["spans"][0]);
+            is_unsure |= may_be;
+            !is_twice || may_be
+        };
+        let all = text.lines().filter(|one| WANTED.iter().any(|code| one.contains(code))).filter(counts).collect();
+        (all, is_unsure)
+    }
+
     /// What's set for `cfg(..)`, such as `unix` or `feature="std"`.
     pub fn set(&self) -> FxHashSet<String> {
         let (file, key) = (self.kept.join("ir").join(self.name() + ".cfg"), self.key(&FxHashMap::default()));
@@ -186,7 +212,10 @@ impl How<'_> {
         let made = |is_old: bool| {
             let mut units: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| one.extension().is_some_and(|one| one == "ll")).collect();
             units.sort();
-            let not_copied = self.copy.as_ref().map_or(vec![], |copy| self.read_from().into_iter().filter(|one| !one.starts_with(&copy.folder)).collect());
+            let not_copied = self.copy.as_ref().map_or(vec![], |copy| {
+                let is_there = |one: &&PathBuf| copy.folder.canonicalize().is_ok_and(|folder| one.canonicalize().is_ok_and(|one| one.starts_with(folder)));
+                names_in(&list, &self.folder()).iter().filter(|one| !is_there(one)).map(|one| copy.real(&direct(one))).collect()
+            });
             Made { not_copied, units, mir: file(".mir"), sources: self.sources(), said: self.said(&read(&said), false), for_others: for_others(self.kept, self.call, self.is_debug), is_old }
         };
         let for_others = for_others(self.kept, self.call, self.is_debug);
@@ -237,7 +266,7 @@ impl How<'_> {
         let run = |is_unlocked: bool, has_threads: bool| {
             let has_mir = self.with_mir && is_unlocked;
             let mut command = command(is_unlocked, if has_mir { format!("{emit},{mir}") } else { emit.clone() });
-            command.args(has_mir.then_some(SPANS)).args(self.call.is_ours.then(|| format!("-Cincremental={}", saved.display())));
+            command.args(has_mir.then_some(SPANS)).args(is_unlocked.then_some(EACH)).args(self.call.is_ours.then(|| format!("-Cincremental={}", saved.display())));
             if has_threads {
                 command.arg(format!("-Zthreads={}", std::thread::available_parallelism().map_or(4, |one| one.get()).min(16)));
             }
@@ -257,19 +286,29 @@ impl How<'_> {
                 out = second;
             }
         }
+        // With what's saved from the last time, it says some things twice after a change. Only a fresh run can tell whether they are there twice
+        if self.call.is_ours && !(is_unlocked && is_first) && out.status.success() && self.wanted(&String::from_utf8_lossy(&out.stderr), is_unlocked).1 {
+            let fresh = file(".fresh");
+            let second = output(command(true, format!("--emit=metadata={}", fresh.display())).arg(EACH))?;
+            out = if second.status.success() { second } else { out };
+            let _ = std::fs::remove_file(fresh);
+        }
         let text = String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
-            let all = self.said(&text, true);
+            let mut all = self.said(&text, true);
+            // With threads, the compiler says them in any order. The first one is the reason for everything else, and it has to be the same one each time
+            all.sort_by(|a, b| (&a.file, a.line, a.from, &a.what).cmp(&(&b.file, b.line, b.from, &b.what)));
+            all.dedup_by(|a, b| (&a.file, a.from, &a.what) == (&b.file, b.from, &b.what));
             return Err(if all.is_empty() { fail(format!("rustc didn't work: {}", text.lines().last().unwrap_or(""))) } else { all });
         }
-        let wanted: Vec<&str> = text.lines().filter(|one| WANTED.iter().any(|code| one.contains(code))).collect();
-        let _ = std::fs::write(&said, wanted.join("\n"));
+        let _ = std::fs::write(&said, self.wanted(&text, true).0.join("\n"));
         // Whatever somebody has changed since then isn't in there for sure
         let sources = self.sources();
         if !self.is_debug {
             let has_debug = !self.call.is_ours && sources.iter().any(|one| says_debug(one));
             let _ = std::fs::write(ir.join(format!("{}.files", self.call.stem)), sources.iter().map(|one| format!("{}\n", one.display())).collect::<String>());
             let _ = std::fs::write(ir.join(format!("{}.debug", self.call.stem)), if has_debug { "yes" } else { "no" });
+            let _ = std::fs::write(ir.join(format!("{}.safe", self.call.stem)), if sources.iter().all(|one| says_nothing_unsafe(one)) { "yes" } else { "no" });
         }
         let is_new = |one: &PathBuf| std::fs::metadata(one).is_ok_and(|one| SystemTime::UNIX_EPOCH + Duration::new(one.ctime().max(0) as u64, one.ctime_nsec() as u32) + Duration::from_millis(5) > begun);
         if !sources.iter().any(is_new) {
@@ -331,7 +370,7 @@ impl How<'_> {
         }
         let fixed = [
             "-Copt-level=0", "-Cdebuginfo=2", "-Clink-dead-code=yes", "-Ccollapse-macro-debuginfo=yes", "-Csymbol-mangling-version=v0", "-Clto=off",
-            "-Cembed-bitcode=no", "--cap-lints=allow", "--error-format=json", "--json=diagnostic-short",
+            "-Cembed-bitcode=no", "-Cno-prepopulate-passes", "--cap-lints=allow", "--error-format=json", "--json=diagnostic-short",
         ];
         args.extend(fixed.map(String::from));
         args.push(format!("-Ccodegen-units={}", if self.call.is_ours { 64 } else { 16 }));
@@ -342,6 +381,9 @@ impl How<'_> {
 fn whole(library: &Path, folder: &Path) -> PathBuf {
     folder.join(library.file_name().unwrap_or_default()).with_extension("rlib")
 }
+
+/// Usually it says the same about the same place only once, even if a macro has written that place twice.
+const EACH: &str = "-Zdeduplicate-diagnostics=no";
 
 /// The lines of everything that comes out before LLVM IR.
 const SPANS: &str = "-Zmir-include-spans=yes";
@@ -370,6 +412,21 @@ pub fn files_of(kept: &Path, call: &Call) -> Vec<PathBuf> {
 /// A debug build may do something else with this file.
 pub fn says_debug(file: &Path) -> bool {
     std::fs::read(file).is_ok_and(|one| memchr::memmem::find(&one, b"debug_assert").is_some())
+}
+
+/// Nothing in this file can make anything undefined. A function under another one's name can do that without `unsafe`, in older editions.
+fn says_nothing_unsafe(file: &Path) -> bool {
+    let words = ["unsafe", "no_mangle", "export_name", "link_section"];
+    let Ok(bytes) = std::fs::read(file) else { return false };
+    if !words.iter().any(|one| memchr::memmem::find(&bytes, one.as_bytes()).is_some()) {
+        return true;
+    }
+    super::read::has_no_word(&String::from_utf8_lossy(&bytes), &words)
+}
+
+/// The same for everything that this crate was made from.
+pub fn is_safe(kept: &Path, call: &Call) -> bool {
+    std::fs::read_to_string(kept.join(format!("ir/{}.safe", call.stem))).is_ok_and(|one| one == "yes")
 }
 
 /// Somebody else's crate has something in it that a debug build may do differently.

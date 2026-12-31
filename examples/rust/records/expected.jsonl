@@ -1,0 +1,19 @@
+{"file": "src/lib.rs", "function": "share_ok", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "share_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "parse_and_route_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/lib.rs", "function": "raw_bucket_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "refcell_counter_ok", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "refcell_counter_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "use_slice_pair_ok", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "use_slice_pair_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "parse_percent_ok", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "parse_percent_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "tally_buckets", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "default_weight_sum", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "cached_home_len", "needs": ["environment"], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "cached_home_broken", "needs": ["environment"], "open": false, "promise": "broken"}
+{"file": "src/lib.rs", "function": "count_valid_lines", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "with_audit_ok", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "with_audit_broken", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/lib.rs", "function": "drop_during_panic", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "drop_normal", "needs": ["prints"], "open": false, "promise": "kept"}

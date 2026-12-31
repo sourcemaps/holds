@@ -5,7 +5,7 @@ use super::words::Needs;
 use crate::lang::{Bodies, Look, Outside};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// A function of the program: its unit, and its place there.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -35,12 +35,10 @@ pub struct Start {
     pub changes_others: bool,
 }
 
+/// All proofs look at the same one, so nothing in here changes while they run. What one of them fetches, only its own machine knows.
 pub struct Program {
-    /// Shared, because every proof has them all at hand.
-    units: RwLock<Arc<Vec<Arc<Unit>>>>,
-    /// How many there were at first. The others were fetched because a proof needed them.
-    pub own: u32,
-    names: RwLock<FxHashMap<Text, Target>>,
+    units: Arc<Vec<Arc<Unit>>>,
+    names: FxHashMap<Text, Target>,
     /// The variables of `Unit::outer` that have no body in the look, and the unit that has been made for them.
     outer: FxHashMap<Text, Target>,
     outer_unit: u32,
@@ -52,6 +50,7 @@ pub struct Program {
     has_staying: bool,
     crashes_plainly: Option<fn(&str) -> bool>,
     pub numbers_stay_numbers: bool,
+    pub is_safe: bool,
     /// Everything that only runs once.
     pub starts: FxHashSet<Fun>,
     /// Every global that one of them may write. Nobody ever sees what these have in them before that.
@@ -65,6 +64,33 @@ pub struct Program {
     kept: FxHashMap<u32, Vec<Glob>>,
     /// What the names in the units mean that they've left behind.
     links: FxHashMap<(u32, SymId), Target>,
+}
+
+/// What the names in the units mean. A machine also knows that of the units that it has fetched, and nobody else does.
+pub trait Names {
+    fn unit(&self, at: u32) -> Arc<Unit>;
+    fn target(&self, unit: u32, symbol: SymId) -> Target;
+    fn outside(&self, name: &str) -> Option<&Outside>;
+    /// Does everybody see the same here? Then what comes out can be kept for the others.
+    fn is_for_all(&self) -> bool;
+}
+
+impl Names for Program {
+    fn unit(&self, at: u32) -> Arc<Unit> {
+        self.unit(at)
+    }
+
+    fn target(&self, unit: u32, symbol: SymId) -> Target {
+        self.target(unit, symbol)
+    }
+
+    fn outside(&self, name: &str) -> Option<&Outside> {
+        self.outside(name)
+    }
+
+    fn is_for_all(&self) -> bool {
+        true
+    }
 }
 
 impl Program {
@@ -90,19 +116,19 @@ impl Program {
             add_names(&mut outer, outer_unit, &unit);
             units.push(Arc::new(unit));
         }
-        Program { outer, outer_unit, own: units.len() as u32, units: RwLock::new(Arc::new(units)), names: RwLock::new(names), outside: look.outside.clone(), bodies: look.bodies.clone(), shown: look.shown, tables_are_open: look.tables_are_open, has_staying: look.units.iter().any(|one| one.globals_stay), crashes_plainly: look.crashes_plainly, numbers_stay_numbers: look.numbers_stay_numbers, starts: FxHashSet::default(), set_up: FxHashSet::default(), done: FxHashMap::default(), named: FxHashMap::default(), instead: FxHashMap::default(), kept: FxHashMap::default(), links: FxHashMap::default() }
+        Program { outer, outer_unit, units: Arc::new(units), names, outside: look.outside.clone(), bodies: look.bodies.clone(), shown: look.shown, tables_are_open: look.tables_are_open, has_staying: look.units.iter().any(|one| one.globals_stay), crashes_plainly: look.crashes_plainly, numbers_stay_numbers: look.numbers_stay_numbers, is_safe: look.is_safe, starts: FxHashSet::default(), set_up: FxHashSet::default(), done: FxHashMap::default(), named: FxHashMap::default(), instead: FxHashMap::default(), kept: FxHashMap::default(), links: FxHashMap::default() }
     }
 
     pub fn unit(&self, at: u32) -> Arc<Unit> {
-        self.units.read().unwrap()[at as usize].clone()
+        self.units[at as usize].clone()
     }
 
     pub fn units(&self) -> Arc<Vec<Arc<Unit>>> {
-        self.units.read().unwrap().clone()
+        self.units.clone()
     }
 
     pub fn named(&self, name: &str) -> Target {
-        self.names.read().unwrap().get(name).or_else(|| self.outer.get(name)).copied().unwrap_or(Target::Outside)
+        self.names.get(name).or_else(|| self.outer.get(name)).copied().unwrap_or(Target::Outside)
     }
 
     /// Does somebody else have this variable?
@@ -112,7 +138,11 @@ impl Program {
 
     /// What this name means in this unit.
     pub fn target(&self, unit: u32, symbol: SymId) -> Target {
-        let here = self.unit(unit);
+        self.target_in(&self.units[unit as usize], unit, symbol)
+    }
+
+    /// The same for a unit that may have been fetched.
+    pub fn target_in(&self, here: &Unit, unit: u32, symbol: SymId) -> Target {
         let found = match here.symbols[symbol as usize].is {
             Is::Function(at) => Target::Fun(Fun(unit, at)),
             Is::Global(at) => Target::Glob(Glob(unit, at)),
@@ -131,7 +161,7 @@ impl Program {
         if globals.is_empty() {
             return;
         }
-        let units = Arc::make_mut(self.units.get_mut().unwrap());
+        let units = Arc::make_mut(&mut self.units);
         let number = units.len() as u32;
         units.push(Arc::new(unit));
         self.kept.insert(number, globals.to_vec());
@@ -192,17 +222,14 @@ impl Program {
         found
     }
 
-    /// For a name without a body: maybe somebody can fetch one.
-    pub fn fetched(&self, name: &Text) -> Option<Target> {
-        let new = self.bodies.as_ref()?.find(name)?;
-        let mut units = self.units.write().unwrap();
-        let mut names = self.names.write().unwrap();
-        if let Some(known) = names.get(name) {
-            return Some(*known); // another thread was faster
-        }
-        add_names(&mut names, units.len() as u32, &new);
-        Arc::make_mut(&mut units).push(new);
-        names.get(name).copied()
+    /// Does this one belong to it, or has a machine fetched it?
+    pub fn has(&self, one: Target) -> bool {
+        matches!(one, Target::Fun(Fun(unit, _)) | Target::Glob(Glob(unit, _)) if (unit as usize) < self.units.len())
+    }
+
+    /// For a name without a body: maybe somebody can fetch a unit that has one.
+    pub fn fetch(&self, name: &str) -> Option<Arc<Unit>> {
+        self.bodies.as_ref()?.find(name)
     }
 
     /// As people write it.
@@ -222,7 +249,7 @@ impl Program {
     }
 }
 
-fn add_names(names: &mut FxHashMap<Text, Target>, at: u32, unit: &Unit) {
+pub fn add_names(names: &mut FxHashMap<Text, Target>, at: u32, unit: &Unit) {
     for symbol in unit.symbols.iter().filter(|one| !one.is_private) {
         let target = match symbol.is {
             Is::Function(one) => Target::Fun(Fun(at, one)),

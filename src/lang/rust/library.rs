@@ -339,9 +339,9 @@ fn summed(pieces: Pieces) -> FxHashMap<Text, Outside> {
     for (name, at) in pieces.place {
         let at = at as usize;
         let path = &paths[at];
-        // Gives whoever catches a crash what was thrown, and nobody knows what that is
-        let catches = is_in(path, "std::panicking") && path.ends_with("::cleanup");
-        let does = if kinds[at].crashes { Does::Crashes } else if catches { Does::Answers } else { does(&name).unwrap_or(Does::Anything) };
+        // Gives whoever catches a crash what was thrown, or asks whether this thread is unwinding: neither is known from globals
+        let answers = is_in(path, "std::panicking") && path.ends_with("::cleanup") || is_panicking_check(path);
+        let does = if kinds[at].crashes { Does::Crashes } else if answers { Does::Answers } else { does(&name).unwrap_or(Does::Anything) };
         let no_handed = is_in(path, "std::sys::sync::rwlock")
             || is_in(path, "std::sys::sync::mutex")
             || is_in(path, "std::sys::sync::condvar")
@@ -378,8 +378,9 @@ pub fn add_strange(table: &mut FxHashMap<Text, Outside>, name: &Text, foreign: &
         return;
     }
     let is_intrinsic = name.starts_with("llvm.");
+    let open = ["signal", "sigaction", "pthread_getspecific"].contains(&&**name).then(|| "gives back something that others have set".into());
     match does.as_ref().map(|_| Needs::NOTHING).or(system::need(name, Asker::Anybody, false)) {
-        Some(needs) => drop(table.insert(name.clone(), Outside { needs, calls_handed: does.is_none() && !is_intrinsic, does: does.unwrap_or_default(), open: None })),
+        Some(needs) => drop(table.insert(name.clone(), Outside { needs, calls_handed: does.is_none() && !is_intrinsic, does: does.unwrap_or_default(), open })),
         None => {}
     }
 }
@@ -387,10 +388,15 @@ pub fn add_strange(table: &mut FxHashMap<Text, Outside>, name: &Text, foreign: &
 /// Stands for what the library does for its own threads: `std::env::var_os("RUST_MIN_STACK")` when one begins, and `park()` until those of a scope are done.
 pub const QUIET: &str = "holds::quiet";
 
+/// True if this source file belongs to Rust's own standard library.
+pub fn is_std_file(file: &str) -> bool {
+    file.starts_with("/rustc/") || file.starts_with("library/")
+}
+
 /// Overrides for monomorphized functions of Rust's own library (verified by their `/rustc/` source path, never by name alone).
 pub fn add_std_override(table: &mut FxHashMap<Text, Outside>, name: &Text, file: &str) {
-    let may_be = ["mpsc", "mpmc", "thread_local"].iter().any(|one| name.contains(one));
-    if !may_be || !(file.starts_with("/rustc/") || file.starts_with("library/")) {
+    let may_be = ["mpsc", "mpmc", "thread_local", "panicking", "panic_count"].iter().any(|one| name.contains(one));
+    if !may_be || !is_std_file(file) {
         return;
     }
     let path = path_of(name);
@@ -404,7 +410,14 @@ pub fn add_std_override(table: &mut FxHashMap<Text, Outside>, name: &Text, file:
         table.insert(name.clone(), Outside { needs, open: None, calls_handed: false, does: Does::Anything });
     } else if is_in(&path, "std::sys::thread_local") && (last == "abort" || path.contains("abort_on_dtor_unwind")) {
         table.insert(name.clone(), Outside { needs: Needs::NOTHING, open: None, calls_handed: false, does: Does::Crashes });
+    } else if is_panicking_check(&path) {
+        // Whether this thread is currently unwinding isn't tracked in the panic counter global
+        table.insert(name.clone(), Outside { needs: Needs::NOTHING, open: None, calls_handed: false, does: Does::Answers });
     }
+}
+
+fn is_panicking_check(path: &str) -> bool {
+    matches!(path, "std::thread::panicking" | "std::thread::functions::panicking" | "std::panicking::panicking") || is_in(path, "std::panicking::panic_count")
 }
 
 /// The compiler's names for getting memory. They may stand with a crate of their own in front.

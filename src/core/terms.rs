@@ -44,6 +44,9 @@ pub enum Op {
     /// The same bits, the other way round.
     Reversed,
     Float(FloatOp),
+    /// (a decimal that got calculated, what it is if that's `NaN`). Which `NaN` comes out depends on the processor and on what the compiler has
+    /// calculated itself. For decimals they're all the same.
+    AnyNan,
 }
 
 /// Their inputs have the width of the first argument: 32 or 64.
@@ -121,12 +124,33 @@ pub struct Terms {
     pub solver: Solver,
     /// Numbers that something depended on.
     compared: Vec<u128>,
+    /// Which `NaN` each calculated decimal is, if it's one.
+    nans: FxHashMap<Term, Term>,
 }
 
 const NONE: Term = Term(0);
 
 pub fn mask(width: u8) -> u128 {
     if width >= 128 { u128::MAX } else { (1 << width) - 1 }
+}
+
+/// Every decimal with all of these bits is `NaN`.
+fn nan(width: u8) -> u128 {
+    if width == 32 { f32::NAN.to_bits() as u128 } else { f64::NAN.to_bits() as u128 }
+}
+
+/// With this on its right side, nothing changes.
+fn same_with(op: FloatOp, width: u8) -> u128 {
+    let one = match op {
+        FloatOp::Add => -0.0,
+        FloatOp::Sub => 0.0,
+        _ => 1.0f64,
+    };
+    if width == 32 { (one as f32).to_bits() as u128 } else { one.to_bits() as u128 }
+}
+
+fn is_nan(value: u128, width: u8) -> bool {
+    if width == 32 { f32::from_bits(value as u32).is_nan() } else { f64::from_bits(value as u64).is_nan() }
 }
 
 pub fn signed(value: u128, width: u8) -> i128 {
@@ -207,7 +231,7 @@ pub enum Likely {
 
 impl Terms {
     pub fn new() -> Self {
-        let mut all = Terms { nodes: vec![], about: vec![], known: FxHashMap::default(), vars: vec![], tables: FxHashMap::default(), truths: FxHashMap::default(), ordered: FxHashMap::default(), solver: Solver::default(), compared: vec![] };
+        let mut all = Terms { nodes: vec![], about: vec![], known: FxHashMap::default(), vars: vec![], tables: FxHashMap::default(), truths: FxHashMap::default(), ordered: FxHashMap::default(), solver: Solver::default(), compared: vec![], nans: FxHashMap::default() };
         all.number(0, 1);
         all.number(1, 1);
         all
@@ -265,6 +289,24 @@ impl Terms {
 
     pub fn boolean(&mut self, value: bool) -> Term {
         Term(value as u32)
+    }
+
+    /// Calculates with decimals.
+    pub fn float(&mut self, op: FloatOp, width: u8, args: &[Term]) -> Term {
+        let one = self.make(Op::Float(op), width, args);
+        if self.value(one).is_some_and(|value| !is_nan(value, width)) {
+            return one;
+        }
+        let any = match self.nans.get(&one) {
+            Some(&any) => any,
+            None => {
+                let (any, nan) = (self.var(width, Range::all(width)), self.number(nan(width), width));
+                let any = self.make(Op::Or, width, &[any, nan]);
+                self.nans.insert(one, any);
+                any
+            }
+        };
+        self.make(Op::AnyNan, width, &[one, any])
     }
 
     pub fn var(&mut self, width: u8, range: Range) -> Term {
@@ -435,8 +477,8 @@ impl Terms {
                 if a.low == a.high && b.low == b.high {
                     return Range::one(if node.op == Op::Or { a.low | b.low } else { a.low ^ b.low }, width);
                 }
-                let most = (a.high | b.high).checked_add(1).map_or(u128::MAX, |one| one.next_power_of_two().wrapping_sub(1));
-                Range::from_to(if node.op == Op::Or { a.low.max(b.low) } else { 0 }, most.min(mask(width)), width)
+                let most = mask(128 - (a.high | b.high).leading_zeros() as u8);
+                Range::from_to(if node.op == Op::Or { a.low.max(b.low) } else { 0 }, most, width)
             }
             Op::Shl => {
                 let (a, b) = (of(self, a), of(self, b));
@@ -506,7 +548,7 @@ impl Terms {
                 let a = of(self, a);
                 Range::from_to((a.high.leading_zeros() - spare) as u128, (a.low.leading_zeros() - spare) as u128, width)
             }
-            Op::Reversed | Op::Float(_) => all,
+            Op::Reversed | Op::Float(_) | Op::AnyNan => all,
         }
     }
 
@@ -607,7 +649,10 @@ impl Terms {
     fn made(&mut self, op: Op, width: u8, args: &[Term]) -> Term {
         let mut all = [NONE; 3];
         all[..args.len()].copy_from_slice(args);
-        let [mut a, mut b, c] = all;
+        if matches!(op, Op::Float(one) if !matches!(one, FloatOp::FromU | FloatOp::FromS)) {
+            all = all.map(|one| if self.node(one).op == Op::AnyNan { self.node(one).args[0] } else { one });
+        }
+        let ([mut a, mut b, c], args) = (all, &all[..args.len()]);
         if args.iter().all(|&one| self.value(one).is_some()) {
             let values = [0, 1, 2].map(|at| args.get(at).map_or(0, |&one| self.value(one).unwrap()));
             let from = self.width(a);
@@ -680,6 +725,14 @@ impl Terms {
                 let low = self.number(value - 1, width);
                 return self.make(Op::And, width, &[a, low]);
             }
+            (Op::AnyNan, Op::Const(value), _) if !is_nan(value, width) => return a,
+            // Nothing more, or once: only a `NaN` could come out as another one, and `float` knows that
+            (Op::Float(one @ (FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div)), _, Some(value)) if value == same_with(one, width) => return a,
+            // The other sign, or none
+            (Op::Xor | Op::And, Op::AnyNan, Some(sign)) if sign == if op == Op::Xor { mask(width - 1) + 1 } else { mask(width - 1) } => {
+                let [one, any] = [0, 1].map(|at| self.make(op, width, &[left.args[at], b]));
+                return self.make(Op::AnyNan, width, &[one, any]);
+            }
             (Op::DivU, Op::Shl, _) | (Op::ShrU, Op::Shl, _) if left.args[1] == b && op == Op::ShrU => {
                 // up and down again: nothing is lost if it was small enough
                 let by = right.unwrap_or(width as u128);
@@ -734,6 +787,12 @@ impl Terms {
                 }
                 if left.op == Op::Not {
                     return self.make(Op::If, width, &[left.args[0], c, b]);
+                }
+                let of = |one: Term| Some(*self.node(one)).filter(|one| one.op == Op::AnyNan).map(|one| (one.args[0], one.args[1]));
+                if let (yes, no) = (of(b), of(c)) && (yes.is_some() || no.is_some()) {
+                    let ((yes, any_yes), (no, any_no)) = (yes.unwrap_or((b, b)), no.unwrap_or((c, c)));
+                    let (one, any) = (self.make(Op::If, width, &[a, yes, no]), self.make(Op::If, width, &[a, any_yes, any_no]));
+                    return self.make(Op::AnyNan, width, &[one, any]);
                 }
             }
             Op::WiderU | Op::WiderS if left.width == width => return a,
@@ -1101,6 +1160,7 @@ pub fn calculate(op: Op, width: u8, from: u8, second: u8, [a, b, c]: [u128; 3]) 
         Op::Leading => (a.leading_zeros() - (128 - from as u32)) as u128,
         Op::Reversed => a.reverse_bits() >> (128 - from as u32),
         Op::Float(one) => in_floats(one, width, from, a, b),
+        Op::AnyNan => if is_nan(a, from) { b } else { a },
     };
     value & mask(width)
 }
@@ -1145,8 +1205,22 @@ fn in_floats(op: FloatOp, width: u8, from: u8, a: u128, b: u128) -> u128 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    pub fn shown(terms: &Terms, one: Term) -> String {
+        inside(terms, one, 6)
+    }
+
+    /// The same part can be in there a million times, so it isn't shown to the end.
+    fn inside(terms: &Terms, one: Term, depth: usize) -> String {
+        let node = terms.node(one);
+        match node.op {
+            Op::Const(value) => value.to_string(),
+            _ if depth == 0 => "..".into(),
+            op => format!("({op:?}{})", (0..op.count()).map(|at| format!(" {}", inside(terms, node.args[at], depth - 1))).collect::<String>()),
+        }
+    }
 
     /// Whatever gets made simpler or narrowed down has to be right for all inputs: random terms, against plain calculating.
     #[test]
@@ -1213,5 +1287,196 @@ mod tests {
                 all.push((made, [is, 0]));
             }
         }
+    }
+
+    /// Somebody knows the values of all variables and only tells what's true for them. So whatever gets told, nobody may say that it can't be, or decide
+    /// the opposite of what's true. That works for every width and every operation, with no need to try all values.
+    #[test]
+    fn whoever_knows_the_values_is_never_contradicted() {
+        let times: usize = std::env::var("HOLDS_TIMES_MORE").ok().and_then(|one| one.parse().ok()).unwrap_or(1);
+        let counts: Vec<[usize; 4]> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..4).map(|seed| scope.spawn(move || (0..60 * times).fold([0; 4], |all, round| {
+                let more = is_never_contradicted((round * 4 + seed) as u64);
+                std::array::from_fn(|at| all[at] + more[at])
+            }))).collect();
+            all.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        let all: [usize; 4] = std::array::from_fn(|at| counts.iter().map(|one| one[at]).sum());
+        assert!(all.iter().all(|one| *one > 100), "{all:?}");
+    }
+
+    /// How often `Facts` has decided something, and how often the solver has said yes, no, and nothing.
+    fn is_never_contradicted(round: u64) -> [usize; 4] {
+        use super::super::facts::Facts;
+        use super::super::z3::{Said, Solver};
+        use FloatOp::*;
+        let mut seed = (round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed >> 11
+        };
+        let mut below = move |most: usize| next() as usize % most;
+        let mut terms = Terms::new();
+        let with_floats = below(3) == 0;
+        let number = |below: &mut dyn FnMut(usize) -> usize, width: u8| -> u128 {
+            let edge = [0, 1, 2, 3, 7, 10, 60, 100, 255, mask(width), mask(width) - 1, mask(width) >> 1, (mask(width) >> 1) + 1][below(13)];
+            let floats: [f64; 12] = [0.0, -0.0, 1.0, -1.5, 0.1, 3e9, 1e300, -1e-310, f64::NAN, -f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+            let any = (below(1 << 40) as u128) << 80 | (below(1 << 40) as u128) << 40 | below(1 << 40) as u128;
+            match below(4) {
+                0 if with_floats && width == 64 => floats[below(12)].to_bits() as u128,
+                0 if with_floats && width == 32 => (floats[below(12)] as f32).to_bits() as u128,
+                0 | 1 => edge & mask(width),
+                2 => any & mask(width),
+                _ => any & mask(below(width as usize) as u8 + 1),
+            }
+        };
+        let widths: &[u8] = if with_floats { &[32, 64] } else { [&[8u8, 16][..], &[32, 64], &[64, 128], &[1, 8, 24, 32]][below(4)] };
+        let mut values: Vec<u128> = vec![];
+        let mut pool: Vec<(Term, u128)> = vec![];
+        for _ in 0..3 {
+            let width = widths[below(widths.len())];
+            let value = number(&mut below, width);
+            let range = match below(4) {
+                0 => {
+                    let other = number(&mut below, width);
+                    Range::from_to(value.min(other), value.max(other), width)
+                }
+                1 => {
+                    let (value, other) = (signed(value, width), signed(number(&mut below, width), width));
+                    Range::from_to_s(value.min(other), value.max(other), width)
+                }
+                _ => Range::all(width),
+            };
+            pool.push((terms.var(width, range), value));
+            values.push(value);
+        }
+        let whole = [Op::Add, Op::Sub, Op::Mul, Op::DivU, Op::DivS, Op::RemU, Op::RemS, Op::And, Op::Or, Op::Xor, Op::Shl, Op::ShrU, Op::ShrS, Op::Add, Op::Sub];
+        let step = |terms: &mut Terms, values: &mut Vec<u128>, pool: &mut Vec<(Term, u128)>, below: &mut dyn FnMut(usize) -> usize, is_question: bool| -> (Term, u128) {
+            let one = pool[below(pool.len())];
+            let width = terms.width(one.0);
+            let same: Vec<(Term, u128)> = pool.iter().copied().filter(|one| terms.width(one.0) == width).collect();
+            let mut other = same[below(same.len())];
+            if below(3) == 0 {
+                // Something near to it makes the best questions
+                let value = if below(3) == 0 { number(below, width) } else { (one.1.wrapping_add(below(3) as u128)).wrapping_sub(1) & mask(width) };
+                other = (terms.number(value, width), value);
+            }
+            let bit = pool.iter().copied().rfind(|one| terms.width(one.0) == 1).unwrap_or((Term(1), 1));
+            let is_float = with_floats && matches!(width, 32 | 64);
+            let asks = [(Op::Eq, 1), (Op::LessU, 1), (Op::LessS, 1)];
+            let (op, out) = if is_question {
+                if is_float && below(2) == 0 { [(Op::Float(Eq), 1), (Op::Float(Less), 1), (Op::Float(LessOrEq), 1)][below(3)] } else { asks[below(3)] }
+            } else if is_float && below(2) == 0 {
+                match below(6) {
+                    0 | 1 => (Op::Float([Add, Sub, Mul, Div][below(4)]), width),
+                    2 => (Op::Float([Sqrt, Floor, Ceil, Trunc, Round, RoundEven][below(6)]), width),
+                    3 => (Op::Float([FromU, FromS][below(2)]), [32, 64][below(2)]),
+                    4 => (Op::Float([ToU, ToS][below(2)]), [32, 64][below(2)]),
+                    _ => (Op::Float(ToFloat), 96 - width),
+                }
+            } else {
+                match below(12) {
+                    0 => asks[below(3)],
+                    1 if width <= 64 => ([Op::WiderU, Op::WiderS][below(2)], width * 2),
+                    2 if width > 1 => (Op::Cut(below(width as usize / 2 + 1) as u8), width / 2),
+                    3 if width <= 64 => (Op::Join, width * 2),
+                    4 => (Op::Not, width),
+                    5 => (Op::If, width),
+                    6 => ([Op::Ones, Op::Leading, Op::Reversed][below(3)], width),
+                    _ => (whole[below(whole.len())], width),
+                }
+            };
+            let args = if op == Op::If { vec![bit, one, other] } else { vec![one, other] };
+            let args = &args[..op.count()];
+            let inputs = [0, 1, 2].map(|at| args.get(at).map_or(0, |one| one.1));
+            let second = args.get(1).map_or(1, |one| terms.width(one.0));
+            let value = calculate(op, out, terms.width(args[0].0), second, inputs);
+            let args: Vec<Term> = args.iter().map(|one| one.0).collect();
+            let made = match op {
+                Op::Float(one @ (Add | Sub | Mul | Div | Sqrt | Floor | Ceil | Trunc | Round | RoundEven | ToFloat)) => terms.float(one, out, &args),
+                _ => terms.make(op, out, &args),
+            };
+            // If that's `NaN`, it's this one
+            values.resize(terms.vars.len(), value);
+            (made, value)
+        };
+        let (mut facts, mut told, mut counts) = (Facts::default(), vec![], [0; 4]);
+        for _ in 0..3 + below(6) {
+            let new = step(&mut terms, &mut values, &mut pool, &mut below, false);
+            pool.push(new);
+        }
+        // Whoever goes down into a deep term has to stop somewhere, and doesn't always stop at the same place
+        if below(3) == 0 {
+            for (one, value) in pool[..3].to_vec() {
+                let value = terms.number(value, terms.width(one));
+                let is_it = terms.make(Op::Eq, 1, &[one, value]);
+                if terms.value(is_it).is_none() && below(8) > 0 {
+                    told.push(is_it);
+                    assert!(facts.add(&mut terms, is_it));
+                }
+            }
+            let mut last = pool[below(3)];
+            // Most operations soon give the same for everything
+            let ops = [&whole[..], &[Op::Add, Op::Sub, Op::Xor]][below(2)];
+            let others: Vec<_> = pool.iter().copied().filter(|one| terms.width(one.0) == terms.width(last.0)).collect();
+            for _ in 0..15 + below(20) {
+                let (op, width, other) = (ops[below(ops.len())], terms.width(last.0), others[below(others.len())]);
+                last = (terms.make(op, width, &[last.0, other.0]), calculate(op, width, width, width, [last.1, other.1, 0]));
+                pool.push(last);
+                // What's true for it can always be added
+                let number = last.1.wrapping_add(below(4) as u128).wrapping_sub(1) & mask(width);
+                let (ask, number_term) = ([Op::Eq, Op::LessU, Op::LessS][below(3)], terms.number(number, width));
+                let (inputs, args) = if below(2) == 0 { ([last.1, number, 0], [last.0, number_term]) } else { ([number, last.1, 0], [number_term, last.0]) };
+                let asked = terms.make(ask, 1, &args);
+                let truth = if calculate(ask, 1, width, width, inputs) == 1 { asked } else { terms.not(asked) };
+                told.push(truth);
+                assert!(facts.clone().add(&mut terms, truth), "round {round}: impossible, {values:x?}, {:?}", told.iter().map(|one| shown(&terms, *one)).collect::<Vec<_>>());
+                told.pop();
+            }
+        }
+        let said = |terms: &Terms, values: &[u128], told: &[Term]| format!("round {round}: {:?} for {values:x?}", told.iter().map(|one| shown(terms, *one)).collect::<Vec<_>>());
+        for at in 0..6 {
+            let (one, value) = step(&mut terms, &mut values, &mut pool, &mut below, true);
+            let is_so = |terms: &mut Terms, one: Term, value: u128| if value == 1 { one } else { terms.not(one) };
+            if let Some(decided) = facts.decide(&mut terms, one) {
+                counts[0] += 1;
+                told.push(one);
+                assert_eq!(decided, value == 1, "decided, {}", said(&terms, &values, &told));
+                told.pop();
+            }
+            if at % 2 == 1 {
+                // Is it for sure? There's at least this one way
+                let truth = is_so(&mut terms, one, value);
+                told.push(truth);
+                let mut solver = Solver::default();
+                match work::apart(50_000_000, || solver.can_be(&terms, &told, 200_000)).0 {
+                    Said::No => panic!("can't be, {}", said(&terms, &values, &told)),
+                    Said::Unknown => counts[3] += 1,
+                    Said::Yes(found) => {
+                        counts[1] += 1;
+                        let of = |var: u32| found.iter().find(|one| one.0 == var).map_or(0, |one| one.1);
+                        for (var, value) in &found {
+                            let range = terms.var_range(*var);
+                            assert!((range.low..=range.high).contains(value), "outside, {}", said(&terms, &values, &told));
+                        }
+                        for one in &told {
+                            assert_eq!(terms.evaluate(*one, &of, &mut FxHashMap::default()), 1, "with {found:x?}, {}", said(&terms, &values, &told));
+                        }
+                    }
+                }
+                told.pop();
+                let opposite = terms.not(truth);
+                told.push(opposite);
+                counts[2] += matches!(work::apart(50_000_000, || solver.can_be(&terms, &told, 200_000)).0, Said::No) as usize;
+                told.pop();
+            } else {
+                let truth = is_so(&mut terms, one, value);
+                told.push(truth);
+                assert!(facts.add(&mut terms, truth), "impossible, {}", said(&terms, &values, &told));
+            }
+        }
+        counts
     }
 }

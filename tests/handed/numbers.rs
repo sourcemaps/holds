@@ -39,3 +39,9 @@ static QUAD: AtomicUsize = AtomicUsize::new(0);
 pub fn k_init(f: fn(&str), g: fn()) { LOG.store(f as *mut (), Ordering::SeqCst); QUAD.store(g as usize / 4, Ordering::SeqCst); }
 pub fn o_log() { let p = LOG.load(Ordering::SeqCst); if !p.is_null() { let f: fn(&str) = unsafe { std::mem::transmute(p) }; f("hi"); } }
 pub fn o_quad() { let f: fn() = unsafe { std::mem::transmute(std::ptr::null::<u32>().wrapping_add(QUAD.load(Ordering::SeqCst))) }; f(); }
+
+// `Type::Num` can't say where a `NonZeroU128` ends
+// holds: gives 0..=0
+pub fn w_nonzero_128(x: std::num::NonZeroU128) -> u8 { if x.get() > i128::MAX as u128 { 99 } else { 0 } }
+// holds: gives 0..=0
+pub fn q_nonzero_128(x: Option<std::num::NonZeroU128>) -> u8 { x.is_some_and(|x| x.get() == 0) as u8 }

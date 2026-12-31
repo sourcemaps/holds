@@ -1,8 +1,8 @@
 //! What people have said about their functions, by the functions that the compiler has made: which numbers go in, and which come out.
 
-use super::form::{Function, Is, SymId, Text, Type, What, Who};
+use super::form::{Block, Function, Is, SymId, Text, Type, What, Who};
 use super::needs::{vals_at_end, vals_of};
-use super::program::{Fun, Glob, Program, Target, function, global, names_in};
+use super::program::{Fun, Glob, Names, Program, Target, function, global, names_in};
 use crate::lang::{Fits, Listed, On, Source};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
@@ -83,6 +83,8 @@ pub struct Book {
     /// (a function of the list, one with limits that its text names)
     names: FxHashSet<(usize, usize)>,
     is_naming: Vec<bool>,
+    /// Why the bodies aren't all that there is to a function. Then nothing about it can be fine.
+    pub not_all: Vec<Option<Text>>,
     /// Those that are more than their bodies show, such as generic ones: the bodies may call what only the caller has named.
     is_hidden: Vec<bool>,
     /// For the bodies of those: the functions with limits that they only call because somebody has handed them over as a type.
@@ -121,8 +123,12 @@ impl Book {
         let mut has_name: FxHashSet<Fun> = FxHashSet::default();
         for one in listed {
             let mut bodies = vec![];
+            book.not_all.push(one.hidden.clone());
             for name in &one.bodies {
                 let all = by_name.get(name).map_or(&[][..], |all| all);
+                if all.is_empty() {
+                    book.not_all.last_mut().unwrap().get_or_insert_with(|| "has a body that nobody can find".into());
+                }
                 let here: Vec<Fun> = all.iter().copied().filter(|fun| place(*fun).0 == one.file).collect();
                 bodies.extend(if here.is_empty() { all.to_vec() } else { here });
             }
@@ -152,13 +158,21 @@ impl Book {
         }
         book.part_values(program, listed);
         listed.iter().enumerate().filter(|one| one.1.is_value).for_each(|one| book.give_value(program, listed, one.0));
+        for (_, not_all) in std::iter::zip(&book.bodies, &mut book.not_all).filter(|one| one.0.is_empty()) {
+            not_all.get_or_insert_with(|| "nobody can see its body".into());
+        }
         book.is_hidden = listed.iter().map(|one| one.hidden.is_some()).collect();
         let mut limited: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
         listed.iter().enumerate().filter(|one| !one.1.limits.is_empty()).for_each(|(at, one)| limited.entry(one.last_name()).or_default().push(at));
         for source in sources {
             for (word, line) in &source.words {
                 let Some(meant) = limited.get(&**word) else { continue };
-                book.names.extend(book.places.around(&source.file, *line).into_iter().flat_map(|one| meant.iter().map(move |other| (one, *other))));
+                let around = book.places.around(&source.file, *line);
+                // If somebody else stands beside a generic one in this line, it may be that one's word
+                let is_inside = |a: &Listed, b: &Listed| a.first >= b.first && a.last <= b.last;
+                let is_beside = |a: &Listed, b: &Listed| a.name != b.name && is_inside(a, b) == is_inside(b, a);
+                let is_whose = |at: &usize| listed[*at].hidden.is_none() || !around.iter().any(|other| is_beside(&listed[*at], &listed[*other]));
+                book.names.extend(around.iter().copied().filter(is_whose).flat_map(|one| meant.iter().map(move |other| (one, *other))));
             }
         }
         book.is_naming = vec![false; listed.len()];
@@ -188,7 +202,7 @@ impl Book {
         }
     }
 
-    /// The code of a constant: closures without inputs, and what they lead to. Others that stand there only lie in it, and whoever calls them answers for that.
+    /// The code of a constant: its bodies, closures without inputs, and what these lead to. Others that stand there only lie in it, and whoever calls them answers for that.
     fn give_value(&mut self, program: &Program, listed: &[Listed], at: usize) {
         let is_others = |one: &Fun| self.owners(*one).any(|other| !listed[other].is_value && self.near(program, other).contains(one));
         let mine: Vec<Fun> = self.inner[at].iter().copied().filter(|one| !is_others(one)).collect();
@@ -199,7 +213,8 @@ impl Book {
         let mut begin: Vec<Fun> = mine.iter().copied().filter(gets_nothing).collect();
         let all = begin.clone();
         begin.retain(|one| !all.iter().any(|other| other != one && self.led_to(program, at, vec![*other]).contains(one)));
-        let inside = self.led_to(program, at, begin.clone());
+        self.bodies[at].extend(begin);
+        let inside = self.led_to(program, at, self.bodies[at].clone());
         if mine.is_empty() {
             self.inner[at].clear();
             return;
@@ -213,9 +228,8 @@ impl Book {
                 self.lying[at].push(one);
             }
         }
-        self.inner[at] = inside.into_iter().filter(|one| !begin.contains(one)).collect();
+        self.inner[at] = inside.into_iter().filter(|one| !self.bodies[at].contains(one)).collect();
         self.inner[at].sort_unstable();
-        self.bodies[at].extend(begin);
         self.reached.lock().unwrap().clear(); // that goes up to the next one that belongs to somebody
     }
 
@@ -275,35 +289,37 @@ impl Book {
     }
 
     /// All functions of the project that this leads to: itself, or through the library and through constants.
-    pub fn reached(&self, program: &Program, from: Target) -> Arc<Vec<Fun>> {
-        if let Some(known) = self.reached.lock().unwrap().get(&from) {
+    pub fn reached(&self, names: &dyn Names, from: Target) -> Arc<Vec<Fun>> {
+        if let Some(known) = self.reached.lock().unwrap().get(&from).filter(|_| names.is_for_all()) {
             return known.clone();
         }
         let (mut found, mut seen, mut todo) = (vec![], FxHashSet::from_iter([from]), vec![from]);
         while let Some(one) = todo.pop() {
             match one {
                 Target::Fun(fun) if self.is_owned(fun) => found.push(fun),
-                _ => mentions(program, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
+                _ => mentions(names, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
             }
         }
         found.sort_unstable();
         let found = Arc::new(found);
-        self.reached.lock().unwrap().insert(from, found.clone());
+        if names.is_for_all() {
+            self.reached.lock().unwrap().insert(from, found.clone());
+        }
         found
     }
 
     /// What a name leads to if somebody gets there after a crash. True: it calls something with limits, or something that it's handed. And the
-    /// functions of the list. What those call themselves is up to them, but not what they're handed.
-    pub fn behind(&self, program: &Program, unit: u32, name: SymId) -> Arc<(bool, Vec<Fun>)> {
-        let from = program.target(unit, name);
-        if let Some(known) = self.behind.lock().unwrap().get(&from).filter(|_| from != Target::Outside) {
+    /// functions of the list. What those call themselves is up to them, but not what they're handed, and one of them may call another one's closure.
+    pub fn behind(&self, names: &dyn Names, unit: u32, name: SymId) -> Arc<(bool, Vec<Fun>)> {
+        let from = names.target(unit, name);
+        if let Some(known) = self.behind.lock().unwrap().get(&from).filter(|_| from != Target::Outside && names.is_for_all()) {
             return known.clone();
         }
         let (mut counts, mut owned, mut seen, mut todo) = (false, vec![], FxHashSet::default(), vec![]);
         let mut see = |unit: u32, name: SymId, is_near: bool, todo: &mut Vec<(Target, bool)>| {
-            let target = program.target(unit, name);
-            let is_ours = matches!(target, Target::Fun(fun) if function(&program.unit(fun.0), fun).is_ours);
-            let known = program.outside(program.unit(unit).name(name)).filter(|_| !is_ours);
+            let target = names.target(unit, name);
+            let is_ours = matches!(target, Target::Fun(fun) if function(&names.unit(fun.0), fun).is_ours);
+            let known = names.outside(names.unit(unit).name(name)).filter(|_| !is_ours);
             if known.is_none() && target != Target::Outside {
                 todo.extend(Some((target, is_near)).filter(|one| seen.insert(*one)));
                 return false;
@@ -314,14 +330,14 @@ impl Book {
         while let Some((one, mut is_near)) = todo.pop().filter(|_| !counts) {
             match one {
                 Target::Outside => {}
-                Target::Glob(at) => global(&program.unit(at.0), at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| counts |= see(at.0, name, is_near, &mut todo))),
+                Target::Glob(at) => global(&names.unit(at.0), at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| counts |= see(at.0, name, is_near, &mut todo))),
                 Target::Fun(fun) => {
-                    if is_near && self.is_owned(fun) {
-                        counts |= self.has_inputs(fun);
+                    if self.is_owned(fun) {
+                        counts |= is_near && self.has_inputs(fun);
                         owned.push(fun);
                         is_near = false;
                     }
-                    let unit = program.unit(fun.0);
+                    let unit = names.unit(fun.0);
                     let function = function(&unit, fun);
                     counts |= function.blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Call { who: Who::Value(_), .. }));
                     names_of(function, &mut |name| counts |= see(fun.0, name, is_near, &mut todo));
@@ -329,7 +345,9 @@ impl Book {
             }
         }
         let found = Arc::new((counts, owned));
-        self.behind.lock().unwrap().insert(from, found.clone());
+        if names.is_for_all() {
+            self.behind.lock().unwrap().insert(from, found.clone());
+        }
         found
     }
 
@@ -352,6 +370,15 @@ impl Book {
             });
         }
         found
+    }
+
+    /// Can it get back to itself, over whatever functions of the project?
+    pub fn calls_itself(&self, program: &Program, fun: Fun) -> bool {
+        let (mut seen, mut todo) = (FxHashSet::default(), vec![fun]);
+        while let Some(one) = todo.pop().filter(|_| !seen.contains(&fun)) {
+            mentions(program, Target::Fun(one), &mut |_, _, target| todo.extend(self.reached(program, target).iter().filter(|one| seen.insert(**one))));
+        }
+        seen.contains(&fun)
     }
 
     /// Do these lead to this closure by nothing but calls, through other closures of this function and through generic
@@ -385,10 +412,10 @@ impl Book {
     }
 
     /// Every place in this function that leads to one with something to say about its inputs.
-    pub fn sites(&self, program: &Program, fun: Fun) -> Vec<Site> {
+    pub fn sites(&self, names: &dyn Names, fun: Fun) -> Vec<Site> {
         let mut found = vec![];
-        mentions(program, Target::Fun(fun), &mut |line, is_call, target| {
-            for one in self.reached(program, target).iter() {
+        mentions(names, Target::Fun(fun), &mut |line, is_call, target| {
+            for one in self.reached(names, target).iter() {
                 if self.has_inputs(*one) {
                     found.push(Site { line, listed: self.rules[one].listed, is_call: is_call && target == Target::Fun(*one) });
                 }
@@ -402,10 +429,18 @@ impl Book {
     }
 }
 
+/// The line of each step. Where a step has none, it's the one before.
+pub fn lines_of<'a>(function: &Function, block: &'a Block) -> impl Iterator<Item = u32> + 'a {
+    block.steps.iter().scan(function.place.line, |line, step| {
+        *line = if step.place.line > 0 { step.place.line } else { *line };
+        Some(*line)
+    })
+}
+
 /// Calls `see` for everything that this mentions: with its line, and whether it's a call.
-pub fn mentions(program: &Program, one: Target, see: &mut impl FnMut(u32, bool, Target)) {
+pub fn mentions(names: &dyn Names, one: Target, see: &mut impl FnMut(u32, bool, Target)) {
     let mut name_in = |unit: u32, line: u32, is_call: bool, name| {
-        let target = program.target(unit, name);
+        let target = names.target(unit, name);
         if target != Target::Outside {
             see(line, is_call, target);
         }
@@ -413,16 +448,16 @@ pub fn mentions(program: &Program, one: Target, see: &mut impl FnMut(u32, bool, 
     match one {
         Target::Outside => {}
         Target::Glob(at) => {
-            let unit = program.unit(at.0);
+            let unit = names.unit(at.0);
             global(&unit, at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| name_in(at.0, 0, false, name)));
         }
         Target::Fun(at) => {
-            let unit = program.unit(at.0);
+            let unit = names.unit(at.0);
             let function = function(&unit, at);
             for block in &function.blocks {
                 let mut line = function.place.line;
-                for step in &block.steps {
-                    line = if step.place.line > 0 { step.place.line } else { line };
+                for (step, at_line) in std::iter::zip(&block.steps, lines_of(function, block)) {
+                    line = at_line;
                     if let What::Call { who: Who::Known(name), .. } = &step.what {
                         name_in(at.0, line, true, *name);
                     }

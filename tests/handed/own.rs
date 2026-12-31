@@ -37,3 +37,22 @@ pub fn m_big_highest() -> i128 { big_signed(i128::MAX) }
 pub fn y_guarded(x: u8 /* holds: 1..=12 */) -> u8 { if cfg!(debug_assertions) && x == 0 { println!(); } x }
 // holds: uses nothing
 pub fn x_guarded(x: u8 /* holds: 1..=12 */) -> u8 { if cfg!(debug_assertions) && x == 12 { println!(); } x }
+
+// Lifetime `where` clauses on `impl` and `fn` with pattern checks
+pub struct Pair<'a, 'b>(pub &'a u8, pub &'b u8);
+impl<'a, 'b> Pair<'a, 'b> where 'b: 'a {
+    // holds: gives Some(1..=12)
+    pub fn r_where_impl(&self) -> Option<u8> { Some(*self.0 % 12 + 1) }
+    // holds: gives Some(1..=12)
+    pub fn m_where_impl(&self) -> Option<u8> { Some(*self.0) }
+    pub fn with_where<'c>(&self, y: &'c u8, x: Option<u8> /* holds: Some(1..=12) */) -> u8 where 'c: 'b { x.unwrap_or(*y) }
+}
+pub fn r_where_call(a: &u8, b: &u8, c: &u8) -> u8 { Pair(a, b).with_where(c, Some(*a % 12 + 1)) }
+pub fn m_where_call(a: &u8, b: &u8, c: &u8) -> u8 { Pair(a, b).with_where(c, Some(*a)) }
+// Whoever catches a crash goes on, and here nothing is unsafe
+pub fn r_caught(x: u8) -> i32 { if std::panic::catch_unwind(|| if x > 3 { panic!() }).is_err() { days(12) } else { days(3) } }
+// Only a crash gets there with something wrong, and who cleans up then is somebody else
+struct AtEnd<F: FnMut()>(F);
+impl<F: FnMut()> Drop for AtEnd<F> { fn drop(&mut self) { (self.0)() } }
+fn goes_down(n: u32) -> u32 { if n == 0 { panic!() } goes_down(n - 1) }
+pub fn w_cleans_up(n: u32) -> u32 { if n < 200 { return 0 } let end = AtEnd(|| { days(99); }); let r = goes_down(n); std::mem::forget(end); r }

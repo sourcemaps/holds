@@ -64,6 +64,10 @@ STORIES = {
         "made/Cargo.toml": MEMBER("made", 'words = { path = "words" }\n') + "[lib]\nproc-macro = true\n", "made/src/lib.rs": "#[proc_macro]\npub fn body(_: proc_macro::TokenStream) -> proc_macro::TokenStream { words::BODY.parse().unwrap() }\n",
         "made/words/Cargo.toml": MEMBER("words"), "made/words/src/lib.rs": 'pub const BODY: &str = "2";\n'}, "src/lib.rs", [
         {"src/body.txt": "{ debug_assert!({ println!(); true }); 1 }"}, {"src/body.txt": "3"}, {"made/words/src/lib.rs": 'pub const BODY: &str = "{ debug_assert!({ println!(); true }); 2 }";\n'}, {"made/words/src/lib.rs": 'pub const BODY: &str = "4";\n'}]),
+    "panic abort": ({"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n", "src/lib.rs": "struct Guard;\nimpl Drop for Guard { fn drop(&mut self) { println!(); } }\n// holds: uses nothing\npub fn f(x: u8) -> u8 { let g = Guard; let r = 10 / x; std::mem::forget(g); r }\n"}, "src/lib.rs", [
+        {"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n[profile.dev]\npanic = \"abort\"\n"}, {"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n"}, {"Cargo.toml": MANIFEST}]),
+    "included piece": ({"Cargo.toml": MANIFEST, "src/piece.txt": "days(5)\n", "src/lib.rs": DAYS + "pub fn f() -> u8 {\n    include!(\"piece.txt\")\n}\n"}, "src/lib.rs", [
+        {"src/piece.txt": "days(13)\n"}, {"src/lib.rs": DAYS + "pub fn f() -> u8 {\n\n    include!(\"piece.txt\")\n}\n"}, {"src/piece.txt": "days(7)\n"}]),
     # Lines that matter to somebody else, calls that belong to no function, and files that no part has
     "lines two": (LINES, "b/src/lib.rs", [{"a/src/lib.rs": DAYS.replace("=12", "=11")}, {"a/src/lib.rs": DAYS.replace(" /* holds: 1..=12 */", "")}, {"a/src/lib.rs": DAYS}, {"b/src/lib.rs": LINES["b/src/lib.rs"].replace("(12)", "(13)")}, {"a/src/lib.rs": DAYS.replace("=12", "=13")},
         {"a/src/lib.rs": DAYS.replace("pub fn", "// holds: gives 1..=3\npub fn")}, {"a/src/lib.rs": DAYS + "pub mod more;\n", "a/src/more.rs": "pub fn wide(x: u8 /* holds: 1..=3 */) -> u8 { x }\n"}, {"b/src/main.rs": "fn main() { a::more::wide(4); }\n"}]),
