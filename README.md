@@ -21,7 +21,7 @@ pub fn order() -> u32 {
 ```
 
 ```
-$ holds check src/lib.rs
+$ holds check
 src/lib.rs
   WRONG  line 7: greet breaks its promise: it prints
   WRONG  line 12: order calls price: that doesn't fit, always
@@ -37,11 +37,15 @@ It doesn't guess. It reads what the Rust compiler makes from your code, follows 
 curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | sh
 ```
 
-This puts the program into `~/.local/share/holds` and the command into `~/.local/bin`, only for you and without `sudo`. Or with npm (Node 18 or newer):
+This puts the program into `~/.local/share/holds` and the commands into `~/.local/bin`, only for you and without `sudo`. Or with what you use already:
 
 ```
-npm install -g holds
+uv tool install holds                  # or: pipx install holds
+npm install -g holds                   # Node 18 or newer
+cargo install --locked cargo-holds && cargo holds get-prover
 ```
+
+The last one builds it from the source, and needs Rust 1.97 or newer for that. The prover is too big for crates.io, so `get-prover` downloads it once, and checks that it's the right file.
 
 You need:
 - Linux on x64, from about 2020 on (glibc 2.30 or newer; Alpine doesn't work yet)
@@ -68,11 +72,14 @@ Words for `uses`: `arguments`, `clock`, `computer`, `environment`, `exit`, `file
 - **open**: it can't tell, and says why. That's no mistake in your code.
 
 ```
-holds check FILE...          show what's wrong or open
-holds check --all FILE...    also show what's fine, and what each function uses
-holds check --json FILE...   one JSON object per line, for editors and agents
+holds check                  check the whole project, and show what's wrong or open
+holds check FILE...          only these files, or everything below a folder
+holds check --all            also show what's fine, and what each function uses
+holds check --json           one JSON object per line, for editors and agents
 holds serve PROJECT          stay in memory, for answers while you type
 ```
+
+`cargo holds` is the same as `holds check`.
 
 In a terminal you get text, and other programs get JSON lines, unless you say `--text` or `--json`.
 
@@ -90,7 +97,7 @@ Did it say "ok" to something that's wrong? That's the worst fault it can have, s
 
 ## What it does on your computer
 
-It runs `cargo check --offline` and `rustc` on your project, in a folder of its own. So build scripts and macros of your dependencies run, just as in a build: only check code that you'd also build. It keeps its results in `~/.cache/holds` (or where `HOLDS_CACHE` says), which can get as big as your `target` folder. `holds` itself uses no network.
+It runs `cargo check --offline` and `rustc` on your project, in a folder of its own. So build scripts and macros of your dependencies run, just as in a build: only check code that you'd also build. It keeps its results in `~/.cache/holds` (or where `HOLDS_CACHE` says), which can get as big as your `target` folder. `holds` itself uses no network, except for `holds get-prover`.
 
 ## Build it yourself
 

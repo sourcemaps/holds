@@ -14,5 +14,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Also the oldest one that Cargo.toml promises for building it
       - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
       - run: ./test.sh

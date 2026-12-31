@@ -7,5 +7,6 @@
 /npm/SHA256SUMS
 /npm/COMMIT
 /npm/.build.*
+/pypi/*.whl
 __pycache__
 *.pyc

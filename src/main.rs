@@ -1,9 +1,10 @@
-//! `holds check FILE...` and `holds serve PROJECT`. `shown::HELP` has the rest.
+//! `holds check [FILE|FOLDER]...` and `holds serve PROJECT`. `shown::HELP` has the rest.
 
 mod alone;
 mod core;
 mod lang;
 mod llvm;
+mod prover;
 mod shown;
 
 use crate::core::answer::{Answer, BROKEN, FINE, OPEN, WRONG, loose_json, trouble_json};
@@ -17,7 +18,7 @@ use shown::Shown;
 use std::io::{IsTerminal, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: holds check FILE...  or  holds serve PROJECT, and `holds --help` says more";
+const USAGE: &str = "usage: holds check [FILE|FOLDER]...  or  holds serve PROJECT, and `holds --help` says more";
 
 fn main() {
     let (flags, args): (Vec<PathBuf>, Vec<PathBuf>) = std::env::args_os().skip(1).map(PathBuf::from).partition(|one| one.to_str().is_some_and(|one| one.starts_with('-') && one.len() > 1));
@@ -35,7 +36,9 @@ fn main() {
         _ if has("--version") || has("-V") => say(env!("CARGO_PKG_VERSION")),
         Some((Some("help"), _)) => say(shown::HELP),
         Some((Some("version"), _)) => say(env!("CARGO_PKG_VERSION")),
-        Some((Some("check"), files)) if !files.is_empty() => alone::guarded(|| check(files, look)),
+        Some((Some("check"), [])) => alone::guarded(|| check(&[".".into()], look)),
+        Some((Some("check"), files)) => alone::guarded(|| check(files, look)),
+        Some((Some("get-prover"), [])) => prover::fetch(),
         Some((Some("serve"), [project])) => {
             let told = nameless(&kept());
             alone::guarded(|| serve(project, told.as_ref()))
@@ -74,6 +77,10 @@ fn moved(file: &Path, from: &Path, to: &Path) -> PathBuf {
     file.strip_prefix(from).map_or(file.into(), |rest| if rest.as_os_str().is_empty() { to.into() } else { to.join(rest) })
 }
 
+fn worse(old: i32, new: i32) -> i32 {
+    if old == BROKEN || new == BROKEN { BROKEN } else if old == WRONG || new == WRONG { WRONG } else { old.max(new) }
+}
+
 /// The answers of a look as lines, by their files, and how bad it is.
 struct Said {
     lines: Vec<(String, String)>,
@@ -83,7 +90,6 @@ struct Said {
 /// `early` gets the lines that are known before the others.
 fn said(look: &Look, saved: &mut Saved, is_asked: impl Fn(&str) -> bool, early: Option<&mut dyn FnMut(Vec<String>)>) -> Said {
     let mut found = Said { lines: vec![], number: FINE };
-    let worse = |old: i32, new: i32| if old == BROKEN || new == BROKEN { BROKEN } else if old == WRONG || new == WRONG { WRONG } else { old.max(new) };
     for one in look.troubles.iter().filter(|one| is_asked(&one.file) || !one.is_note && one.line == 0) {
         found.lines.push((one.file.to_string(), trouble_json(one)));
         found.number = worse(found.number, if one.is_note { FINE } else { BROKEN });
@@ -101,16 +107,68 @@ fn said(look: &Look, saved: &mut Saved, is_asked: impl Fn(&str) -> bool, early: 
     found
 }
 
+/// What somebody asked about in one project.
+#[derive(Default)]
+struct Asked {
+    files: Vec<PathBuf>,
+    /// Everything below these
+    folders: Vec<PathBuf>,
+}
+
+/// The files below a folder that have a `holds:` in them. Not in hidden folders, nor where tools put what they make.
+fn commented(folder: &Path, languages: &[Box<dyn Language>], found: &mut Vec<(usize, PathBuf)>) {
+    let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().collect();
+    all.sort_by_key(|one| one.file_name());
+    for one in all {
+        let (path, name) = (one.path(), one.file_name());
+        // Links aren't followed: what's behind them has its own place, and they could go round in circles
+        let Ok(kind) = one.file_type() else { continue };
+        if kind.is_dir() {
+            let is_made = name == "node_modules" || path.join("CACHEDIR.TAG").is_file();
+            if !is_made && !name.as_encoded_bytes().starts_with(b".") {
+                commented(&path, languages, found);
+            }
+        } else if let Some(at) = languages.iter().position(|one| one.has(&path)).filter(|_| kind.is_file()) {
+            if std::fs::read(&path).is_ok_and(|text| memchr::memmem::find(&text, b"holds:").is_some()) {
+                found.push((at, path));
+            }
+        }
+    }
+}
+
 /// `look` is for people: whether they want to see everything, and in colors.
 fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
     let mut shown = look.map(|(is_all, is_colored)| Shown::new(is_all, is_colored));
     let languages = lang::all();
-    let mut projects: BTreeMap<(usize, PathBuf), Vec<PathBuf>> = BTreeMap::new();
+    let mut projects: BTreeMap<(usize, PathBuf), Asked> = BTreeMap::new();
     let mut number = FINE;
     let mut saved = Saved::open(kept());
     let mut out = std::io::stdout().lock();
     for file in files {
         let file = whole(file);
+        if file.is_dir() {
+            let folder = file.canonicalize().unwrap_or(file);
+            let real = |root: PathBuf| root.canonicalize().unwrap_or(root);
+            // Any name will do: only the folder decides
+            let around = languages.iter().enumerate().filter_map(|(at, one)| Some((at, real(one.project_of(&folder.join("_"))?))));
+            let mut known: BTreeMap<(usize, PathBuf), Vec<PathBuf>> = around.map(|one| (one, vec![])).collect();
+            let mut found = vec![];
+            commented(&folder, &languages, &mut found);
+            for (at, file) in found {
+                let root = languages[at].project_of(&file).map_or(file.clone(), real);
+                known.entry((at, root)).or_default().push(file);
+            }
+            if known.is_empty() {
+                eprintln!("{}: there's no project here that anybody here knows", folder.display());
+                number = BROKEN;
+            }
+            for (one, files) in known {
+                let asked = projects.entry(one).or_default();
+                asked.files.extend(files);
+                asked.folders.push(folder.clone());
+            }
+            continue;
+        }
         let Some(at) = languages.iter().position(|one| one.has(&file)) else {
             eprintln!("{}: nobody here knows this language", file.display());
             number = BROKEN;
@@ -123,11 +181,15 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
         }
         let root = languages[at].project_of(&file).unwrap_or(file.clone());
         let real = root.canonicalize().ok().filter(|one| one.is_dir()).unwrap_or(root.clone());
-        projects.entry((at, real.clone())).or_default().push(moved(&file, &root, &real));
+        projects.entry((at, real.clone())).or_default().files.push(moved(&file, &root, &real));
     }
-    for ((language, root), files) in projects {
+    let is_one = projects.len() < 2;
+    for ((language, root), Asked { files, folders }) in projects {
         let mut clock = Clock::new();
-        let look = if alone::before().is_hopeless { hopeless(&files) } else { open(&*languages[language], &root).look(&files, &[]) };
+        // Nothing named means the whole project
+        let named = if folders.is_empty() || root.is_file() { &files[..] } else { &[] };
+        let mut project = open(&*languages[language], &root);
+        let look = if alone::before().is_hopeless { hopeless(named) } else { project.look(named, &[]) };
         clock.say("the language part");
         let base = if root.is_dir() { root.clone() } else { root.parent().map(Path::to_path_buf).unwrap_or_default() };
         // Which of the files that somebody asked about is this? A language part may know it under another path
@@ -137,26 +199,39 @@ fn check(files: &[PathBuf], look: Option<(bool, bool)>) -> i32 {
             let find = || files.iter().position(|one| *one == base.join(file)).or_else(|| base.join(file).canonicalize().ok().and_then(|file| real.iter().position(|one| one.as_ref() == Some(&file))));
             *known.borrow_mut().entry(file.to_string()).or_insert_with(find)
         };
-        let mut said = said(&look, &mut saved, |file| asked(file).is_some(), None);
+        let is_below = |file: &str| folders.iter().any(|one| *one == root || whole(&base.join(file)).starts_with(one));
+        let mut said = said(&look, &mut saved, |file| asked(file).is_some() || is_below(file), None);
         // A file that nobody has read is no file without functions
-        let seen: Vec<usize> = look.sources.iter().map(|one| &*one.file).chain(said.lines.iter().map(|one| &*one.0)).filter_map(asked).collect();
-        for (_, file) in files.iter().enumerate().filter(|one| !seen.contains(&one.0)) {
+        let unread = |look: &Look, lines: &[(String, String)]| -> Vec<PathBuf> {
+            let seen: Vec<usize> = look.sources.iter().map(|one| &*one.file).chain(lines.iter().map(|one| &*one.0)).filter_map(&asked).collect();
+            files.iter().enumerate().filter(|one| !seen.contains(&one.0)).map(|one| one.1.clone()).collect()
+        };
+        let mut left = unread(&look, &said.lines);
+        // The whole project may be without what only its tests need. That gets read if somebody asks for it by name
+        if named.is_empty() && !left.is_empty() && !alone::before().is_hopeless {
+            let look = project.look(&left, &[]);
+            let is_left = |file: &str| asked(file).is_some_and(|at| left.contains(&files[at]));
+            let more = self::said(&look, &mut saved, is_left, None);
+            let is_new: Vec<_> = more.lines.into_iter().filter(|one| !said.lines.contains(one)).collect();
+            said.lines.extend(is_new);
+            said.number = worse(said.number, more.number);
+            left = unread(&look, &said.lines).into_iter().filter(|one| left.contains(one)).collect();
+        }
+        for file in &left {
             let file = file.strip_prefix(&base).unwrap_or(file).display().to_string();
             let trouble = Trouble { file: file.as_str().into(), line: 0, what: "this file wasn't read: it belongs to nothing that gets built here".into(), is_note: false };
             said.lines.push((file, trouble_json(&trouble)));
             said.number = BROKEN;
         }
         for (_, line) in said.lines {
+            // With several projects, a file's name alone doesn't say which one it is
+            let line = if is_one { line } else { format!(r#"{{"project": {}, {}"#, serde_json::Value::from(base.display().to_string()), &line[1..]) };
             match &mut shown {
                 Some(shown) => shown.add(&line),
                 None => _ = writeln!(out, "{line}"),
             }
         }
-        number = match (number, said.number) {
-            (BROKEN, _) | (_, BROKEN) => BROKEN,
-            (WRONG, _) | (_, WRONG) => WRONG,
-            (old, new) => old.max(new),
-        };
+        number = worse(number, said.number);
     }
     if let Some(mut shown) = shown {
         let _ = write!(out, "{}", shown.text(number));

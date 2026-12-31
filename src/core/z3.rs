@@ -16,7 +16,7 @@ unsafe extern "C" {
     fn dlerror() -> *const c_char;
 }
 
-/// Where somebody says, or beside this program. Without the solver, less gets decided, and nothing wrong.
+/// Where somebody says, or beside this program, or where packages and `holds get-prover` put it. Without the solver, less gets decided, and nothing wrong.
 fn places() -> Vec<std::path::PathBuf> {
     if let Some(named) = std::env::var_os("HOLDS_Z3") {
         return vec![named.into()];
@@ -25,7 +25,8 @@ fn places() -> Vec<std::path::PathBuf> {
     // Only for the tests: nobody else has the folder where this was built
     #[cfg(debug_assertions)]
     let beside = beside.into_iter().chain([concat!(env!("CARGO_MANIFEST_DIR"), "/toolchain/libz3.so").into()]);
-    beside.into_iter().collect()
+    let packed = std::env::current_exe().ok().and_then(|one| Some(one.parent()?.parent()?.join("lib/holds/libz3.so")));
+    beside.into_iter().chain(packed).chain(crate::prover::place()).collect()
 }
 
 static IS_MISSING: AtomicBool = AtomicBool::new(false);
@@ -45,7 +46,7 @@ fn load() -> Option<Library> {
         }
     }
     IS_MISSING.store(true, Ordering::Relaxed);
-    eprintln!("holds: `libz3.so` can't be loaded ({why}), so less gets decided");
+    eprintln!("holds: `libz3.so` can't be loaded ({why}), so less gets decided. `holds get-prover` fetches it");
     None
 }
 

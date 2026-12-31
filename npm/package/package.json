@@ -1,6 +1,6 @@
 {
   "name": "holds",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Checks short comments in your code, such as `holds: uses nothing` or `holds: 1..=12`, and says where they aren't true. Experimental, for Rust on Linux.",
   "keywords": [
     "rust",
@@ -19,7 +19,8 @@
   "homepage": "https://github.com/sourcemaps/holds#readme",
   "bugs": "https://github.com/sourcemaps/holds/issues",
   "bin": {
-    "holds": "bin/holds.js"
+    "holds": "bin/holds.js",
+    "cargo-holds": "bin/cargo-holds.js"
   },
   "files": [
     "bin",
