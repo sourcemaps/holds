@@ -6,14 +6,42 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  # README.md promises every Rust from 1.85 on, so a new one is in here on the day when it comes out
+  versions:
     runs-on: ubuntu-24.04
+    outputs:
+      all: ${{ steps.all.outputs.all }}
+    steps:
+      - id: all
+        run: |
+          newest=$(curl -fsSL https://static.rust-lang.org/dist/channel-rust-stable.toml | sed -n '/^\[pkg.rustc\]$/,/^\[/s/^version = "1\.\([0-9]*\)\..*/\1/p')
+          test "$newest" -ge 101
+          echo "all=[$(seq -f '"1.%g"' -s, 85 "$newest")]" | tee -a "$GITHUB_OUTPUT"
+  rust:
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ${{ fromJSON(needs.versions.outputs.all) }}
     env:
       RUSTUP_AUTO_INSTALL: "0"
+      HOLDS_RUST: ${{ matrix.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Also the oldest one that Cargo.toml promises for building it
-      - run: rustup toolchain install 1.97.1 --profile minimal && rustup default 1.97.1
-      - run: ./test.sh
+      # 1.97.1 builds it, and is also the oldest one that Cargo.toml promises for that. Some tests ask for the last three by name
+      - run: rustup toolchain install 1.97.1 "$HOLDS_RUST" 1.85.0 1.86.0 1.101.0 --profile minimal && rustup default 1.97.1
+      - run: ./test.sh 2>&1 | tee said.txt
+        shell: bash # stops if the first one of the two fails
+      - name: No test was left out
+        run: if grep SKIPPED said.txt; then exit 1; fi
+  # The rule for `main` asks for this name
+  test:
+    needs: rust
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.rust.result }}" = success
