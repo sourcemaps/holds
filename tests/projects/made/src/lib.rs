@@ -27,10 +27,10 @@ macro_rules! inside { ($n:literal) => { pub fn m_inside(&self) -> u8 { days($n) 
 impl A { inside!(13); } // m_inside
 impl B { inside!(14); } // m_inside
 pub trait Is { fn u_tie(&self) -> u8; }
-// Nobody can tell from the names which of the two it is, so they stay in the text of the macro
+// The names don't tell which of the two it is, but the compiler does
 macro_rules! tie { ($ty:ty) => { impl Is for $ty { fn u_tie(&self) -> u8 { days(self.len() as u8) } } }; }
-tie!([u8; 3]);
-tie!([u8; 14]);
+tie!([u8; 3]); // u_tie
+tie!([u8; 14]); // u_tie
 near::make!(m_far);
 near::make! { r_far, 3 }
 outer::make!(m_outside, 25);

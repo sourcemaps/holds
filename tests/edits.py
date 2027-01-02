@@ -12,6 +12,8 @@ MEMBER = lambda name, more="": f'[package]\nname = "{name}"\nversion = "0.1.0"\n
 TWO = {"Cargo.toml": '[workspace]\nmembers = ["a", "b"]\nresolver = "2"\n', "a/Cargo.toml": MEMBER("a"), "a/src/lib.rs": SHELF + "pub mod deep;\n", "a/src/deep.rs": "pub fn x() {}\n",
        "b/Cargo.toml": MEMBER("b", 'a = { path = "../a" }\n'), "b/src/lib.rs": "// holds: uses nothing\npub fn both(x: u32) -> u32 { a::half(x) }\n", "b/src/main.rs": "fn main() { b::both(3); println!(\"{}\", a::half(4)); }\n"}
 DAYS = "pub fn days(month: u8 /* holds: 1..=12 */) -> u8 { month * 2 }\n"
+BYE = "extern \"C\" fn f() { println!(\"bye\"); }\n#[used]\n#[link_section = \".fini_array\"]\nstatic FINI: extern \"C\" fn() = f;\n"
+LEAVES = "// holds: uses exit\npub fn leave() { std::process::exit(0) }\n"
 SCRIPT = 'fn main() { println!("cargo:rerun-if-env-changed=NOBODY\\ncargo:rustc-cfg=is_{}", 12); }\n'
 MONTH = "if cfg!(is_13) { 13 } else { 12 }"
 LINES = {**TWO, "a/src/lib.rs": DAYS, "a/src/deep.rs": "", "b/src/lib.rs": "pub fn f() -> u8 { a::days(12) }\npub static S: u8 = 3;\n", "b/src/main.rs": "fn main() { a::days(b::f()); }\n"}
@@ -66,6 +68,12 @@ STORIES = {
         {"src/body.txt": "{ debug_assert!({ println!(); true }); 1 }"}, {"src/body.txt": "3"}, {"made/words/src/lib.rs": 'pub const BODY: &str = "{ debug_assert!({ println!(); true }); 2 }";\n'}, {"made/words/src/lib.rs": 'pub const BODY: &str = "4";\n'}]),
     "panic abort": ({"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n", "src/lib.rs": "struct Guard;\nimpl Drop for Guard { fn drop(&mut self) { println!(); } }\n// holds: uses nothing\npub fn f(x: u8) -> u8 { let g = Guard; let r = 10 / x; std::mem::forget(g); r }\n"}, "src/lib.rs", [
         {"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n[profile.dev]\npanic = \"abort\"\n"}, {"Cargo.toml": MANIFEST + "[profile.release]\npanic = \"abort\"\n"}, {"Cargo.toml": MANIFEST}]),
+    # What runs at the end goes with the module that had it, and comes with a dependency or a test
+    "ends": ({"Cargo.toml": MANIFEST, "src/lib.rs": "pub mod bye;\n" + LEAVES, "src/bye.rs": BYE}, "src/lib.rs", [{"src/lib.rs": LEAVES}, {"src/bye.rs": None}, {"src/lib.rs": "pub mod bye;\n" + LEAVES, "src/bye.rs": BYE.replace(".fini", "\\x2efini")},
+        {"src/bye.rs": BYE.replace(".fini_array", ".my_own")}, {"src/lib.rs": LEAVES}, {"tests/it.rs": "// holds: uses exit\nfn t() { one::leave() }\n#[test]\nfn a() { t() }\n"}, {"tests/it.rs": BYE + "// holds: uses exit\nfn t() { one::leave() }\n#[test]\nfn a() { t() }\n"}, {"tests/it.rs": None}]),
+    # A test has one of our files as well, and then its child means something else there
+    "shares": ({"Cargo.toml": MANIFEST, "src/lib.rs": "pub mod part;\npub fn hook() {}\n", "src/part/mod.rs": "mod child;\n// holds: uses nothing\npub fn part() { child::run() }\n", "src/part/child.rs": "pub fn run() {}\n"}, "src/part/mod.rs", [
+        {"tests/it.rs": "#[path =\t\"../src/part/mod.rs\"] mod part;\nfn hook() { println!(); }\n#[test]\nfn a() { part::part() }\n"}, {"src/part/child.rs": "pub fn run() { crate::hook() }\n"}, {"tests/it.rs": "#[test]\nfn a() { one::part::part() }\n"}, {"src/part/child.rs": "pub fn run() {}\n"}]),
     "included piece": ({"Cargo.toml": MANIFEST, "src/piece.txt": "days(5)\n", "src/lib.rs": DAYS + "pub fn f() -> u8 {\n    include!(\"piece.txt\")\n}\n"}, "src/lib.rs", [
         {"src/piece.txt": "days(13)\n"}, {"src/lib.rs": DAYS + "pub fn f() -> u8 {\n\n    include!(\"piece.txt\")\n}\n"}, {"src/piece.txt": "days(7)\n"}]),
     # Lines that matter to somebody else, calls that belong to no function, and files that no part has
@@ -113,7 +121,7 @@ class Serve:
         self.loose = [one for _, one in sorted(getattr(self, "all_", {}).items())]; self.errors = [one for one in self.loose if "error" in one]
         for one in map(json.loads, lines):
             if one.get("function") is None: continue
-            key = (one["file"], one["function"])
+            key = (one["file"], one["function"], one.get("project", ""))  # another project may say something else about it
             if one.get("gone"): del self.known[key]
             else: self.known[key] = one
     def tell(self, path): self.p.stdin.write(path + "\n"); self.p.stdin.flush(); self.read()
@@ -145,7 +153,7 @@ for name, (files, asked, steps) in STORIES.items():
             old, new = check(top + "/check", f"{folder}/{asked}"), check(f"{top}/new{at}", f"{folder}/{asked}")
             # `check` can only be about the files that it's given, and those have to be the same in `serve`
             is_lost = any(one["file"].endswith("Cargo.toml") for one in fresh.errors)  # then `check` can't know what the other packages say
-            mine = lambda all_: {key[1]: {**one, "file": asked, "types": None if is_lost else one.get("types")} for key, one in all_.items() if key[1] and (asked.endswith(key[0]) or key[0] == "project/" + asked)}  # `check` names it from the folder of the workspace
+            mine = lambda all_: {key[1]: {**{a: b for a, b in one.items() if a != "project"}, "file": asked, "types": None if is_lost else one.get("types")} for key, one in all_.items() if key[1] and (asked.endswith(key[0]) or key[0] == "project/" + asked)}  # `check` names it from the folder of the workspace
             is_stray = any("isn't part of this build" in (one["open"] or "") for one in mine(fresh.known).values())  # `check` tries to compile such a file by itself
             if not is_stray and mine(new[1]) != mine(fresh.known): wrong.append(f"check of {asked} {mine(new[1])}\n      and serve {mine(fresh.known)}")
             if old != new: wrong.append(f"check, exit {old[0]} and with a new cache {new[0]}\n" + "\n".join(f"      old {old[1].get(key)}\n      new {new[1].get(key)}" for key in {**old[1], **new[1]} if old[1].get(key) != new[1].get(key)))

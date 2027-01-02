@@ -9,11 +9,11 @@ use super::program::{Fun, Program, Target, function};
 use super::rules::{Book, mentions};
 use super::needs;
 use super::saved::Saved;
+use super::view::World;
 use super::words::Needs;
 use crate::alone;
 use crate::lang::{Fits, Look, On};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -30,6 +30,14 @@ impl Clock {
     }
 
     pub fn say(&mut self, what: &str) {
+        // What's free goes back to the system: nobody will need as much again
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if crate::lang::asks_once() {
+            unsafe extern "C" {
+                fn malloc_trim(rest: usize) -> i32;
+            }
+            unsafe { malloc_trim(0) };
+        }
         self.say_from(0, what);
     }
 
@@ -73,8 +81,9 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
     let more: Vec<Fun> = (0..listed.len()).flat_map(|at| book.all_of(at).skip(book.bodies[at].len()).chain(book.helpers_of(at))).collect();
     let before = alone::before();
     let mark = saved.know(&program.units());
-    let find = || alone::busy(mark, || needs::find(&program, &asked, &more));
-    let found = (!before.guilty.contains(&mark) && !before.greedy.contains(&mark)).then(|| catch_unwind(AssertUnwindSafe(find)).ok()).flatten();
+    let found = needs::search(mark, &program, &asked, &more);
+    let missing = found.as_ref().err().copied().unwrap_or(BROKE_DOWN);
+    let found = found.ok();
     program.starts_need(|one| found.as_ref()?.needs(one));
     clock.say("needs");
     let mut all: Vec<Answer> = vec![];
@@ -82,7 +91,7 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
         let mut answer = Answer { file: one.file.to_string(), function: one.name.clone(), first: one.first, last: one.last, is_value: one.is_value, allowed: one.uses.map(|one| one.1), ..Answer::default() };
         for fun in &book.bodies[at] {
             answer.points = answer.points.take().or_else(|| points(&program.unit(fun.0), *fun));
-            let whole = found.as_ref().and_then(|found| found.whole.get(fun)).cloned().unwrap_or_else(|| needs::Whole { open: Some(BROKE_DOWN.into()), assumes: needs::all_assumed(&program.units()), ..needs::Whole::default() });
+            let whole = found.as_ref().and_then(|found| found.whole.get(fun)).cloned().unwrap_or_else(|| needs::Whole { open: Some(missing.into()), assumes: needs::all_assumed(&program.units()), ..needs::Whole::default() });
             answer.assumes.extend(whole.assumes.iter().map(|one| one.to_string()));
             answer.needs |= whole.needs;
             answer.open = answer.open.take().or(whole.open.map(|one| one.to_string()));
@@ -99,12 +108,12 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
         !listed[at].limits.is_empty() || forbidden[at] != Needs::NOTHING || has_calls()
     }).collect();
     clock.say("what there's to prove");
-    let keys = found.as_ref().map_or(FxHashMap::default(), |found| saved.keys(look, &program, &book, found, &to_do, &forbidden));
     let circles = Circles::new(&book, found.as_ref(), &to_do);
+    let world = World::new(&program, &book, listed, &forbidden, &saved.marks(&program.units()));
     clock.say("what they depend on");
-    let prover = Prover::new(&program, listed, &book, &circles, &forbidden, saved, keys);
+    let prover = Prover::new(world, listed, &circles, saved);
     // If one of these makes the program break down, it has to be clear which one it was. So they come first, one after the other
-    let is_suspect = |all: &&[usize]| before.is_slow || all.iter().any(|one| before.suspects.contains(&prover.mark(*one)));
+    let is_suspect = |all: &&[usize]| before.is_slow || !before.suspects.is_empty() && all.iter().any(|one| before.suspects.contains(&prover.mark(*one)));
     let (suspects, others): (Vec<&[usize]>, Vec<&[usize]>) = circles.all().into_iter().partition(is_suspect);
     let prove = |all: &&[usize]| prover.proof(all[0]).is_some();
     if let Some(early) = early {
@@ -315,6 +324,12 @@ pub fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -
     on_threads(8, all, work)
 }
 
+/// Several threads that share the work in some way of their own.
+pub fn on_all_threads(work: &(impl Fn() + Sync)) {
+    let many = std::thread::available_parallelism().map_or(4, |one| one.get()).min(8);
+    crate::threads::on_many(many, STACK, work);
+}
+
 fn on_threads<T: Sync, R: Send>(most: usize, all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, R)>> = Mutex::default();
@@ -326,11 +341,7 @@ fn on_threads<T: Sync, R: Send>(most: usize, all: &[T], work: impl Fn(&T) -> R +
         done.lock().unwrap().append(&mut mine);
     };
     let many = std::thread::available_parallelism().map_or(4, |one| one.get()).min(most).min(all.len());
-    std::thread::scope(|scope| {
-        for _ in 0..many {
-            std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, &run).expect("no room for a thread");
-        }
-    });
+    crate::threads::on_many(many, STACK, &run);
     let mut done = done.into_inner().unwrap();
     done.sort_by_key(|one| one.0);
     done.into_iter().map(|one| one.1).collect()

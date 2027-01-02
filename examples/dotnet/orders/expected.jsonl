@@ -1,0 +1,33 @@
+{"file": "src/Pricing.fs", "function": "taxBps", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "taxBpsWithFallback", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "taxBpsTooTightWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Pricing.fs", "function": "discountForTier", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "discountForTierWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Pricing.fs", "function": "lineTotal", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "lineTotalWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Pricing.fs", "function": "parseDiscount", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "parseDiscountWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Pricing.fs", "function": "validateMonth", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "validateMonthWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Pricing.fs", "function": "isTaxFreeRegion", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Pricing.fs", "function": "regionSummary", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Pricing.fs", "function": "orderTaxOk", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/Pricing.fs", "function": "orderTaxWrong", "needs": [], "open": false, "promise": "kept", "types": "mistake"}
+{"file": "src/Ledger.fs", "function": "totalFromList", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "joinOrderIds", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "lookupStock", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "hasSeenSku", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "buildCsvLine", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "isValidSku", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "invoiceFileName", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "invoiceFileLength", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "invoiceFileLengthWrong", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/Ledger.fs", "function": "writeAuditRecord", "needs": ["clock", "files"], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "writeAuditRecordMissingClockWrong", "needs": ["clock", "files"], "open": false, "promise": "broken"}
+{"file": "src/Ledger.fs", "function": "newOrderId", "needs": ["random"], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "hashSkuIsRandomWrong", "needs": ["random"], "open": false, "promise": "broken"}
+{"file": "src/Ledger.fs", "function": "configuredCurrency", "needs": ["environment"], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "printReceipt", "needs": ["prints"], "open": false, "promise": "kept"}
+{"file": "src/Ledger.fs", "function": "printReceiptWrong", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/Ledger.fs", "function": "applyDiscountPolicy", "needs": [], "open": true, "promise": "open"}
+{"file": "src/Ledger.fs", "function": "notifyCustomer", "needs": [], "open": true, "promise": "open"}

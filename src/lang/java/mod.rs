@@ -13,6 +13,11 @@ impl Language for Java {
         false
     }
 
+    fn notation(&self) -> plain::Notation {
+        use plain::{Inside, Notation};
+        Notation { comment: ("/*", "*/"), is_nested: false, texts: &[("\"\"\"", Inside::Lines), ("\"", Inside::OneLine)], has_primes: false, goes_on: false }
+    }
+
     fn project_of(&self, _file: &Path) -> Option<PathBuf> {
         None
     }

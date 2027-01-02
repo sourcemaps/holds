@@ -1,0 +1,42 @@
+[
+ {
+  "directory": ".",
+  "file": "a.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "a.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "b.c",
+  "arguments": [
+   "clang",
+   "-Wp,-DHOOK=atexit",
+   "-c",
+   "b.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "c.c",
+  "arguments": [
+   "clang",
+   "-include",
+   "first.h",
+   "-c",
+   "c.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "d.c",
+  "arguments": [
+   "clang",
+   "-Iinc",
+   "-c",
+   "d.c"
+  ]
+ }
+]

@@ -4,12 +4,12 @@ import base64, hashlib, json, sys, zipfile
 from pathlib import Path
 
 folder, out, home = Path(sys.argv[1]), Path(sys.argv[2]), Path(__file__).resolve().parent.parent
-version = json.loads((home / "npm/package/package.json").read_text())["version"]
+version = json.loads((home / "npm/package/package.json").read_text())["version"].replace("-pre.", "rc")  # Python writes 0.0.6-pre.1 as 0.0.6rc1
 data, info, tag = f"holds-{version}.data", f"holds-{version}.dist-info", "py3-none-manylinux_2_30_x86_64"
 metadata = f"""Metadata-Version: 2.4
 Name: holds
 Version: {version}
-Summary: Checks short comments in your code, and says where they aren't true. Experimental, for Rust on Linux.
+Summary: Checks short comments in your code, and says where they aren't true. Experimental, for Rust on Linux, with C and F# as a preview.
 License-Expression: Apache-2.0
 License-File: LICENSE
 License-File: THIRD-PARTY-LICENSES.txt

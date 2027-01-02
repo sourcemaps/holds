@@ -1,0 +1,38 @@
+[
+ {
+  "directory": ".",
+  "file": "a.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "a.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "asm.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "asm.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "by_hand.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "by_hand.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "second.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "second.c"
+  ]
+ }
+]

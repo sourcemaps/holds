@@ -36,6 +36,14 @@ pub fn y_guard(x: &str) -> Option<usize> { guard(|| x.len()) }
 pub fn y_resumed() -> bool { catch_unwind(|| resume_unwind(Box::new(1u8))).is_ok() }
 // holds: uses nothing
 pub fn y_memory(x: &str) -> Option<String> { guard(|| { let mut s = String::from(x); s.push('a'); s }) }
+// holds: uses nothing
+pub fn y_texts(x: &str) -> Option<String> { guard(|| { let mut s = String::from(x); s.push_str(x); s.to_uppercase() + &x.chars().rev().collect::<String>() }) }
+// holds: uses nothing
+pub fn y_writes(x: &[u8]) -> Option<Vec<u8>> { guard(|| { use std::io::Write; let mut s = x.to_vec(); let _ = s.write_all(x); s.extend_from_slice(x); s }) }
+// holds: uses nothing
+pub fn y_kind(n: i32) -> bool { guard(|| std::io::Error::from_raw_os_error(n).kind() == std::io::ErrorKind::NotFound).unwrap_or(false) }
+// holds: uses clock
+pub fn y_now() -> bool { guard(|| (std::time::Instant::now(), std::time::SystemTime::now())).is_some() }
 // holds: uses threads, waits
 pub fn y_thread(x: String) -> usize { std::thread::spawn(move || x.len()).join().unwrap_or(0) }
 // holds: uses threads, waits
@@ -116,3 +124,14 @@ pub fn t_l_index(all: [u8; 4]) -> u8 { thread::spawn(move || { let mut n = 0; fo
 pub fn y_m_sort(mut all: Vec<u32>) -> Vec<u32> { thread::spawn(move || { all.sort_unstable(); all }).join().unwrap() }
 // holds: uses threads, waits
 pub fn y_n_many(all: Vec<u32>) -> Vec<bool> { let them: Vec<_> = all.into_iter().map(|x| thread::spawn(move || x % 2 == 0)).collect(); them.into_iter().map(|x| x.join().unwrap()).collect() }
+
+// A function of the library that nobody gets through stays out, also if something later on calls what nobody knows
+pub fn few(n: u8 /* holds: 1..=3 */) -> u8 { n }
+pub fn r_in_a_catch(x: u8) -> u8 { let outer = std::panic::catch_unwind(|| { let inner = std::panic::catch_unwind(|| { let _ = 100u8 / x.saturating_sub(3); }); if let Err(what) = inner { if x % 2 == 0 { std::panic::resume_unwind(what) } } }); if outer.is_err() { few(1) } else { few(3) } }
+pub fn w_in_a_catch(x: u8) -> u8 { let outer = std::panic::catch_unwind(|| { let inner = std::panic::catch_unwind(|| { let _ = 100u8 / x.saturating_sub(3); }); if let Err(what) = inner { if x % 2 == 0 { std::panic::resume_unwind(what) } } }); if outer.is_err() { few(4) } else { few(3) } }
+
+// A way that got shorter by leaving something out is gone to its end, before anybody looks into that after all
+static ALL: [u8; 20] = { let mut all = [0; 20]; let mut at = 0; while at < 20 { all[at] = at as u8; at += 1 } all };
+static THREE: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| 3);
+pub fn r_into_a_map() -> std::collections::HashMap<u8, u8> { let mut map = std::collections::HashMap::new(); map.insert(3, { let f = |x: u8| few(x % 3 + 1); f(ALL[12]) ^ f(*THREE + 12) }); map }
+pub fn w_into_a_map() -> std::collections::HashMap<u8, u8> { let mut map = std::collections::HashMap::new(); map.insert(3, { let f = |x: u8| few(x % 3 + 2); f(ALL[12]) ^ f(*THREE + 16) }); map }

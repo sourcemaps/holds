@@ -4,11 +4,12 @@
 //! - `#[deprecated]` makes the compiler name everybody who uses a function or a type, through all imports, macros and new names.
 //! - What a constant is set to becomes a function, because the compiler would only leave its result.
 
-use super::build::Copy;
+use super::build::{Copy, text_of};
 use super::plan::hash;
 use super::read::{Code, Function, IsSet, Item, Line, Part, Read, bare};
 use super::super::On;
 use crate::core::lines::{Bound, Pattern};
+use crate::lang::walk;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -106,7 +107,8 @@ impl Texts {
     }
 
     /// Brings the copy in `folder` up to date. It's one of the folder that all of these files lie in, and the one where the compiler runs.
-    /// Every folder with code in it is a real one there, because `../more.rs` leads out of the copy behind a link.
+    /// Every folder with code in it is a real one there, because `../more.rs` leads out of the copy behind a link. What isn't UTF-8 stays as it is, or nobody
+    /// would hear that it doesn't compile.
     pub fn write(&self, folder: &Path, runs_in: &Path, files: &[PathBuf]) -> std::io::Result<Copy> {
         let of = runs_in.ancestors().find(|one| self.all.keys().all(|file| file.starts_with(one))).unwrap_or(Path::new("/"));
         let mut real: FxHashSet<&Path> = FxHashSet::default();
@@ -136,8 +138,8 @@ impl Texts {
             names.insert(one.file_name());
             if real.contains(&*path) {
                 self.fill(&path, &copy, real)?;
-            } else if let Some(text) = self.all.get(&path) {
-                if !copy.symlink_metadata().is_ok_and(|one| one.is_file()) || std::fs::read(&copy)? != text.as_bytes() {
+            } else if let Some(text) = self.all.get(&path).filter(|one| !one.contains(char::REPLACEMENT_CHARACTER) || text_of(&path).is_some()) {
+                if !copy.symlink_metadata().is_ok_and(|one| one.is_file()) || walk::read(&copy).ok().as_deref() != Some(text.as_bytes()) {
                     remove(&copy)?;
                     std::fs::write(&copy, text)?;
                 }

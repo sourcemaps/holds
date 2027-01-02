@@ -1,0 +1,21 @@
+[
+ {
+  "directory": ".",
+  "file": "a.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "a.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "b.c",
+  "arguments": [
+   "clang",
+   "-DHOOK=atexit",
+   "-c",
+   "b.c"
+  ]
+ }
+]

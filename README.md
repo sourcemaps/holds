@@ -2,7 +2,7 @@
 
 Checks short comments in your code, and says where they aren't true.
 
-> **Experimental.** This first version is for **Rust** on **Linux (x64)**. Its answers can be wrong, so don't rely on it for anything that matters yet.
+> **Experimental.** It's for **Rust** on **Linux (x64)**, and there's a preview for [C](https://github.com/sourcemaps/holds/blob/main/C.md) and [F#](https://github.com/sourcemaps/holds/blob/main/FSHARP.md). Its answers can be wrong, so don't rely on it for anything that matters yet.
 
 ```rust
 // holds: uses nothing
@@ -88,7 +88,7 @@ Each word also covers how the library does it: opening `"notes.txt"` is `files`,
 
 - **ok**: it found no way to break it, and it looked at all of them.
 - **WRONG**: there's an input that breaks it, or a use that you didn't allow.
-- **open**: it can't tell, and says why. That's no mistake in your code.
+- **open**: it can't tell, and says why. That's no mistake in your code. This version says it often, also about everyday code such as `println!("{x}")`, since it would rather say nothing than something wrong.
 
 If an "ok" rests on something that nobody checks, it says so: `holds check --all` shows what.
 
@@ -110,9 +110,11 @@ It ends with 0 if everything holds, 1 if something is wrong, 2 if something is o
 
 - **Generic functions:** it checks them for the types that your project uses them with. In a library that nobody calls, they stay open.
 - **Other systems:** what `#[cfg(..)]` leaves out here stays open. Files in `tests/`, `examples/` and `benches/` are checked, but not what's only there for `#[cfg(test)]`.
+- **Everyday code that's often open still:** printing a value, files, `sort()`, a `Vec` full of `Box<dyn ...>`, and errors that `unwrap` or `expect` would show.
 - **Shared data:** what's behind a lock, a raw pointer or an `.await` is often open.
 - **Loops and big sums:** if a proof takes too long, the answer is open, never a guess.
-- **C code that you link:** it can't look inside.
+- **C code that you link into a Rust program:** it can't look inside.
+- **A panic hook of your own** counts for whoever sets it, and not for each function that could crash.
 
 Did it say "ok" to something that's wrong? That's the worst fault it can have, so please [tell us](https://github.com/sourcemaps/holds/issues), with a small example.
 

@@ -3,13 +3,13 @@
 use super::Dialect;
 use super::debug::{Metadata, Places, Types};
 use crate::core::check::in_parallel;
-use crate::core::form::{Global, HIDDEN_CODE, Is, Kind, MORE_INPUTS, Outer, Place, SymId, Symbol, Text, Unit, Val, behind};
+use crate::core::form::{Global, HIDDEN_CODE, Is, Kind, MORE_INPUTS, Outer, Place, SymId, Symbol, Text, Unit, Unread, Val, behind};
 use super::function::Raw;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
 
 /// A type as LLVM writes it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Void,
     Int(u32),
@@ -17,16 +17,66 @@ pub enum Ty {
     Ptr,
     Array(u64, Arc<Ty>),
     Vector(u64, Arc<Ty>),
-    /// (its parts, are they packed)
-    Struct(Arc<[Ty]>, bool),
+    Struct(Arc<Struct>),
     /// Something that only has a name: `opaque`, `metadata`, `x86_fp80`
     Other(Text),
 }
 
+/// It knows its measures. A struct can have another one in it twice, which has one in it twice: thirty lines like that, and whoever went through all of it
+/// each time would never come back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Struct {
+    parts: Vec<Ty>,
+    /// Where each part lies.
+    places: Vec<u64>,
+    size: u64,
+    align: u64,
+    /// How many numbers and addresses there are in it, with those in its parts.
+    many: u64,
+    is_cut: bool,
+}
+
+impl Struct {
+    fn of(parts: Vec<Ty>, is_packed: bool) -> Ty {
+        let align = if is_packed { 1 } else { parts.iter().map(Ty::align).max().unwrap_or(1) };
+        let (mut places, mut at) = (vec![], 0u64);
+        for one in &parts {
+            if !is_packed {
+                at = at.next_multiple_of(one.align());
+            }
+            places.push(at);
+            at = at.saturating_add(one.size());
+        }
+        let many = parts.iter().map(Ty::many).fold(0, u64::saturating_add);
+        Ty::Struct(Struct { places, size: at.checked_next_multiple_of(align).unwrap_or(at), align, many, is_cut: many > MOST_PARTS || parts.iter().any(Ty::is_cut), parts }.into())
+    }
+}
+
 /// So many items of an array, a `Kind` can say. The compilers don't work with longer ones as one value, they only lie in memory.
 const MOST_ITEMS: u64 = 4096;
+/// And so many parts in all.
+const MOST_PARTS: u64 = 1 << 16;
 
 impl Ty {
+    /// Nobody writes down all of its parts.
+    pub fn has_many(&self) -> bool {
+        self.many() > MOST_PARTS
+    }
+
+    /// What comes out of a question about it: one answer, or one for each of its numbers.
+    pub fn each(&self, answer: Ty) -> Ty {
+        if let Ty::Vector(many, _) = self { Ty::Vector(*many, answer.into()) } else { answer }
+    }
+
+    /// How many numbers and addresses there are in it.
+    fn many(&self) -> u64 {
+        match self {
+            Ty::Array(many, item) | Ty::Vector(many, item) => many.saturating_mul(item.many()),
+            Ty::Struct(one) => one.many,
+            _ => 1,
+        }
+    }
+
     pub fn align(&self) -> u64 {
         match self {
             Ty::Void => 1,
@@ -36,8 +86,7 @@ impl Ty {
             Ty::Ptr => 8,
             Ty::Array(_, item) => item.align(),
             Ty::Vector(..) => self.size(),
-            Ty::Struct(_, true) => 1,
-            Ty::Struct(all, false) => all.iter().map(Ty::align).max().unwrap_or(1),
+            Ty::Struct(one) => one.align,
         }
     }
 
@@ -53,9 +102,9 @@ impl Ty {
             Ty::Int(bits) => (*bits as u64).div_ceil(8).next_multiple_of(self.align()),
             Ty::Float(bits) => *bits as u64 / 8,
             Ty::Ptr => 8,
-            Ty::Array(many, item) => many * item.size(),
-            Ty::Vector(many, item) => (many * item.size()).next_power_of_two(),
-            Ty::Struct(all, _) => self.places(all).1.next_multiple_of(self.align()),
+            Ty::Array(many, item) => many.saturating_mul(item.size()),
+            Ty::Vector(many, item) => many.saturating_mul(item.size()).checked_next_power_of_two().unwrap_or(u64::MAX),
+            Ty::Struct(one) => one.size,
         }
     }
 
@@ -63,23 +112,9 @@ impl Ty {
     fn is_open_ended(&self) -> bool {
         match self {
             Ty::Array(many, item) => *many == 0 || item.is_open_ended(),
-            Ty::Struct(all, _) => all.last().is_some_and(|one| one.is_open_ended()),
+            Ty::Struct(one) => one.parts.last().is_some_and(|one| one.is_open_ended()),
             _ => false,
         }
-    }
-
-    /// Where each part lies, and where the last one ends.
-    fn places(&self, all: &[Ty]) -> (Vec<u64>, u64) {
-        let is_packed = matches!(self, Ty::Struct(_, true));
-        let (mut places, mut at) = (vec![], 0u64);
-        for one in all {
-            if !is_packed {
-                at = at.next_multiple_of(one.align());
-            }
-            places.push(at);
-            at += one.size();
-        }
-        (places, at)
     }
 
     /// Its `Kind` doesn't say all of it. Whoever moves such a value would lose something without a word.
@@ -87,8 +122,8 @@ impl Ty {
         match self {
             Ty::Int(bits) => *bits > 128,
             Ty::Other(_) => true,
-            Ty::Array(many, item) | Ty::Vector(many, item) => *many > MOST_ITEMS || item.is_cut(),
-            Ty::Struct(all, _) => all.iter().any(Ty::is_cut),
+            Ty::Array(many, item) | Ty::Vector(many, item) => *many > MOST_ITEMS || self.has_many() || item.is_cut(),
+            Ty::Struct(one) => one.is_cut,
             Ty::Void | Ty::Float(_) | Ty::Ptr => false,
         }
     }
@@ -100,11 +135,12 @@ impl Ty {
             Ty::Int(_) => Kind::Nothing,
             Ty::Float(bits) => Kind::Float(*bits as u8),
             Ty::Ptr => Kind::Address,
+            _ if self.has_many() => Kind::Many([].into(), self.size()),
             Ty::Array(many, item) | Ty::Vector(many, item) => {
                 let (size, kind) = (item.size(), item.kind());
                 Kind::Many((0..(*many).min(MOST_ITEMS)).map(|at| (at * size, kind.clone())).collect(), self.size())
             }
-            Ty::Struct(all, _) => Kind::Many(std::iter::zip(self.places(all).0, all.iter().map(Ty::kind)).collect(), self.size()),
+            Ty::Struct(one) => Kind::Many(std::iter::zip(one.places.iter().copied(), one.parts.iter().map(Ty::kind)).collect(), one.size),
         }
     }
 
@@ -113,7 +149,9 @@ impl Ty {
             Ty::Int(bits) if *bits <= 128 => Val::Num(0, *bits as u8),
             Ty::Float(bits) => Val::Float(0, *bits as u8),
             Ty::Array(many, item) | Ty::Vector(many, item) => Val::Many(vec![item.zero(); (*many).min(MOST_ITEMS) as usize].into()),
-            Ty::Struct(all, _) => Val::Many(all.iter().map(Ty::zero).collect()),
+            // For `flat`, what isn't there is zero. A function never gets to see this
+            Ty::Struct(one) if one.many > MOST_PARTS => Val::Many([].into()),
+            Ty::Struct(one) => Val::Many(one.parts.iter().map(Ty::zero).collect()),
             Ty::Void | Ty::Int(_) | Ty::Ptr | Ty::Other(_) => Val::Num(0, 64),
         }
     }
@@ -122,7 +160,7 @@ impl Ty {
     pub fn part(&self, at: u64) -> Option<(Ty, u64)> {
         match self {
             Ty::Array(_, item) | Ty::Vector(_, item) => Some((Ty::clone(item), at * item.size())),
-            Ty::Struct(all, _) => Some((all.get(at as usize)?.clone(), self.places(all).0[at as usize])),
+            Ty::Struct(one) => Some((one.parts.get(at as usize)?.clone(), one.places[at as usize])),
             _ => None,
         }
     }
@@ -257,7 +295,8 @@ fn is_value(word: &[u8]) -> bool {
         b"true", b"false", b"null", b"none", b"undef", b"poison", b"zeroinitializer", b"getelementptr", b"ptrtoint", b"inttoptr", b"bitcast", b"trunc", b"add", b"sub", b"mul", b"xor",
         b"splat", b"blockaddress", b"asm", b"icmp", b"select", b"dso_local_equivalent", b"no_cfi", b"addrspacecast", b"ptrtoaddr", b"ptrauth",
     ];
-    VALUES.contains(&word)
+    // `f0x4B800000`: a decimal, since LLVM 23
+    VALUES.contains(&word) || word.starts_with(b"f0x")
 }
 
 /// So many bytes are too many for one thread.
@@ -284,22 +323,28 @@ pub struct Module<'a> {
     tables: Vec<(usize, u32)>,
     pub is_c: bool,
     pub is_rust: bool,
+    /// The first place where nobody here knows what stands there. Then nothing in this file counts.
+    unread: Mutex<Option<usize>>,
 }
 
 impl<'a> Module<'a> {
     pub fn new(source: &'a str) -> Self {
         let text = source.as_bytes();
-        let mut all = Module { text, metadata: vec![], named: FxHashMap::default(), symbols: FxHashMap::default(), unit: Unit::default(), functions: vec![], globals: vec![], declares: vec![], missing: Mutex::default(), never_return: vec![], returns_twice: vec![], tables: vec![], is_c: false, is_rust: false };
-        let mut named = vec![];
+        let mut all = Module { text, metadata: vec![], named: FxHashMap::default(), symbols: FxHashMap::default(), unit: Unit::default(), functions: vec![], globals: vec![], declares: vec![], missing: Mutex::default(), never_return: vec![], returns_twice: vec![], tables: vec![], is_c: false, is_rust: false, unread: Mutex::default() };
+        let mut named = FxHashMap::default();
         let mut at = 0;
         while at < text.len() {
             let end = memchr::memchr(b'\n', &text[at..]).map_or(text.len(), |one| at + one);
             match text[at] {
                 b'!' if text.get(at + 1).is_some_and(u8::is_ascii_digit) => {
                     let mut cursor = Cursor::new(text, at + 1);
-                    let id = cursor.number().unwrap_or(0) as usize;
+                    let mut id = cursor.number().unwrap_or(0) as usize;
                     cursor.eat("=");
                     cursor.space();
+                    if id > text.len() {
+                        all.stuck(at);
+                        id = 0;
+                    }
                     if all.metadata.len() <= id {
                         all.metadata.resize(id + 1, "");
                     }
@@ -330,7 +375,7 @@ impl<'a> Module<'a> {
                     at = memchr::memmem::find(&text[at..], b"\n}").map_or(text.len(), |one| at + one + 2);
                     continue;
                 }
-                b'%' => named.push(at),
+                b'%' => _ = named.insert(Cursor::new(text, at + 1).name(), Some(at)),
                 b'a' if text[at..].starts_with(b"attributes #") => {
                     let group = Cursor::new(text, at + 12).word();
                     let has = |what: &[u8]| memchr::memmem::find(&text[at..end], what).is_some();
@@ -345,26 +390,66 @@ impl<'a> Module<'a> {
             }
             at = end + 1;
         }
-        // Named types may mention each other in any order, so this goes on until nothing changes. No type has itself inside
-        for _ in 0..=named.len() {
-            let mut has_changed = false;
-            for &at in &named {
-                let mut cursor = Cursor::new(text, at + 1);
-                let name = cursor.name();
-                if cursor.eat("=") && cursor.eat("type") {
-                    let ty = all.ty(&mut cursor);
-                    has_changed |= all.named.insert(name, ty.clone()) != Some(ty);
-                }
-            }
-            if !has_changed {
-                break;
-            }
-        }
+        let mut names: Vec<&[u8]> = named.keys().copied().collect();
+        names.sort();
+        names.into_iter().for_each(|one| all.add_type(one, &mut named));
         all
+    }
+
+    /// Named types may mention each other in any order, so those come first that stand in this one. `todo`: where they stand, and `None` as long as they're
+    /// in work. No type has itself inside, but one could with the addresses of LLVM 14, which say what they lead to.
+    fn add_type(&mut self, name: &'a [u8], todo: &mut FxHashMap<&'a [u8], Option<usize>>) {
+        let Some(place) = todo.get_mut(name) else { return };
+        let Some(at) = place.take() else { return self.stuck(self.text.len()) };
+        let mut cursor = Cursor::new(self.text, at + 1);
+        cursor.name();
+        if cursor.eat("=") && cursor.eat("type") {
+            let end = cursor.line_end();
+            let mut inner = cursor.clone();
+            while let Some(next) = memchr::memchr(b'%', &self.text[inner.at..end]) {
+                inner.at += next + 1;
+                self.add_type(inner.name(), todo);
+                inner.at = inner.at.min(end);
+            }
+            let ty = self.ty(&mut cursor);
+            self.named.insert(name, ty);
+        }
+        todo.remove(name);
+    }
+
+    /// Nobody here knows what stands there.
+    pub fn stuck(&self, at: usize) {
+        let mut first = self.unread.lock().unwrap();
+        *first = Some(first.map_or(at, |one| one.min(at)));
+    }
+
+    /// Is there more, before this sign closes the list? `before`: where the last one began. If nobody has read anything since, it would go on for ever.
+    pub fn has_more(&self, cursor: &mut Cursor<'a>, close: &str, before: &mut Option<usize>) -> bool {
+        if cursor.eat(close) {
+            return false;
+        }
+        if cursor.peek() == 0 || before.replace(cursor.at) == Some(cursor.at) {
+            self.stuck(cursor.at);
+            return false;
+        }
+        true
+    }
+
+    /// What stands where nobody got any further, for whoever asked.
+    fn trouble(&self, dialect: &dyn Dialect) -> Option<Unread> {
+        let at = self.unread.lock().unwrap().take()?;
+        let from = memchr::memmem::find(self.text, b"source_filename = \"").map(|one| Cursor::new(self.text, one + "source_filename = ".len()).name());
+        let line = &self.text[at.min(self.text.len())..];
+        let line: String = String::from_utf8_lossy(&line[..line.len().min(160)]).lines().next().unwrap_or_default().chars().take(40).collect();
+        let file = from.and_then(|one| dialect.ours(std::str::from_utf8(one).ok()?)).unwrap_or_default();
+        Some(Unread { file, why: format!("nobody here can read what the compiler says about this file, from `{line}` on. It may be too old or too new").into() })
     }
 
     /// The unit, and the functions without a body that the project declares by itself, and no header of the system.
     pub fn read(mut self, dialect: &dyn Dialect) -> (Unit, Vec<Text>) {
+        if let Some(unread) = self.trouble(dialect) {
+            return (Unit { unread: Some(unread), ..Unit::default() }, vec![]);
+        }
         self.unit.raw_addresses = self.is_c;
         let metadata = Metadata { lines: std::mem::take(&mut self.metadata).into() };
         let mut places = Places::new(metadata.clone(), dialect);
@@ -385,6 +470,9 @@ impl<'a> Module<'a> {
                 cursor.at += name + 1;
                 declared.push(String::from_utf8_lossy(cursor.name()).into());
             }
+        }
+        if let Some(unread) = self.trouble(dialect) {
+            return (Unit { unread: Some(unread), ..Unit::default() }, vec![]);
         }
         self.unit.types = types.all;
         self.unit.files = places.files.into_iter().map(|one| one.0).collect();
@@ -470,9 +558,18 @@ impl<'a> Module<'a> {
     }
 
     pub fn ty(&self, cursor: &mut Cursor<'a>) -> Ty {
+        let ty = self.type_here(cursor);
+        // `i32*` in LLVM 14, which is only `ptr` since
+        if cursor.peek() == b'*' {
+            self.stuck(cursor.at);
+        }
+        ty
+    }
+
+    fn type_here(&self, cursor: &mut Cursor<'a>) -> Ty {
         let list = |all: &Self, cursor: &mut Cursor<'a>, close: &str| {
-            let mut found = vec![];
-            while !cursor.eat(close) && cursor.peek() != 0 {
+            let (mut found, mut before) = (vec![], None);
+            while all.has_more(cursor, close, &mut before) {
                 found.push(all.ty(cursor));
                 cursor.eat(",");
             }
@@ -481,14 +578,14 @@ impl<'a> Module<'a> {
         match cursor.peek() {
             b'{' => {
                 cursor.at += 1;
-                Ty::Struct(list(self, cursor, "}").into(), false)
+                Struct::of(list(self, cursor, "}"), false)
             }
             b'<' => {
                 cursor.at += 1;
                 if cursor.eat("{") {
                     let all = list(self, cursor, "}");
                     cursor.eat(">");
-                    return Ty::Struct(all.into(), true);
+                    return Struct::of(all, true);
                 }
                 self.many(cursor, ">", Ty::Vector)
             }
@@ -511,6 +608,10 @@ impl<'a> Module<'a> {
                 b"void" => Ty::Void,
                 b"float" => Ty::Float(32),
                 b"double" => Ty::Float(64),
+                b"" => {
+                    self.stuck(cursor.at);
+                    Ty::Void
+                }
                 word => match word.strip_prefix(b"i").and_then(|one| std::str::from_utf8(one).ok()?.parse().ok()) {
                     Some(bits) => Ty::Int(bits),
                     None => Ty::Other(String::from_utf8_lossy(word).into()),
@@ -528,7 +629,7 @@ impl<'a> Module<'a> {
     }
 
     /// A sum of addresses, or a question about them, if it's always the same.
-    fn folded(&self, how: &[u8], a: Val, b: Val) -> Option<Val> {
+    pub fn folded(&self, how: &[u8], a: Val, b: Val) -> Option<Val> {
         // One that's only declared weakly may be null
         let is_there = |one: SymId| self.unit.symbols[one as usize].is != Is::Elsewhere || self.unit.outer.iter().any(|other| other.symbol == one);
         Some(match (how, a, b) {
@@ -564,8 +665,8 @@ impl<'a> Module<'a> {
                 cursor.at += 1;
                 let is_packed = sign == b'<' && cursor.eat("{");
                 let close = if is_packed || sign == b'{' { "}" } else if sign == b'[' { "]" } else { ">" };
-                let mut all = vec![];
-                while !cursor.eat(close) && cursor.peek() != 0 {
+                let (mut all, mut before) = (vec![], None);
+                while self.has_more(cursor, close, &mut before) {
                     let ty = self.ty(cursor);
                     all.push(self.val(cursor, &ty, local));
                     cursor.eat(",");
@@ -773,12 +874,21 @@ fn flat(val: &Val, ty: &Ty, at: u64, found: &mut Vec<(u64, Val, Kind)>) {
                 }
                 return;
             }
+            // `static int all[4000][4000][4000]`: the lines are one and the same, and there's nothing in them
+            let mut empty: Option<&Arc<[Val]>> = None;
             for (one, number) in std::iter::zip(all.iter(), 0..) {
+                if let (Val::Many(one), Some(empty)) = (one, empty) && Arc::ptr_eq(one, empty) {
+                    continue;
+                }
+                let before = found.len();
                 flat(one, item, at + number * item.size(), found);
+                if let Val::Many(one) = one && found.len() == before {
+                    empty = Some(one);
+                }
             }
         }
-        (Val::Many(all), Ty::Struct(types, _)) => {
-            for ((one, place), ty) in all.iter().zip(ty.places(types).0).zip(types.iter()) {
+        (Val::Many(all), Ty::Struct(of)) => {
+            for ((one, place), ty) in all.iter().zip(&of.places).zip(&of.parts) {
                 flat(one, ty, at + place, found);
             }
         }

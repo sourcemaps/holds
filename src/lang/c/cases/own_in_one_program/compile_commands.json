@@ -1,0 +1,29 @@
+[
+ {
+  "directory": ".",
+  "file": "app.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "app.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "test_mock.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "test_mock.c"
+  ]
+ },
+ {
+  "directory": ".",
+  "file": "util.c",
+  "arguments": [
+   "clang",
+   "-c",
+   "util.c"
+  ]
+ }
+]

@@ -1,0 +1,70 @@
+"""Whoever catches a panic comes back, but its message is out by then (or the function that somebody has set for it has run). Each function promises `uses nothing` or `uses threads` and runs with many
+values, with a hook that counts. If it ever ran, "kept" is WRONG. What can't panic at all should mostly stay kept.   usage: dice_caught.py HOLDS [functions, 120] [seed]"""
+import collections, json, os, random, subprocess, sys, moment
+holds, much, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 120, int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(10**6); pick = random.Random(seed)
+HEAD = """#![allow(warnings)]
+use std::cell::*; use std::collections::*; use std::panic::{self, catch_unwind, resume_unwind, AssertUnwindSafe as Safe}; use std::rc::Rc; use std::sync::*; use std::thread;
+pub struct Late(pub u8); impl Drop for Late { fn drop(&mut self) { if self.0 == 3 && !thread::panicking() { panic!("late") } } }
+pub fn v2(n: usize) -> Vec<u8> { vec![1; n] } #[derive(PartialEq, Eq)] pub struct Worse(pub u8); impl PartialOrd for Worse { fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } } impl Ord for Worse { fn cmp(&self, o: &Self) -> std::cmp::Ordering { [1u8, 2, 3][self.0 as usize].cmp(&o.0) } }
+pub trait Do { fn go(&self, n: usize) -> usize; fn twice(&self, n: usize) -> usize { self.go(n) + self.go(n) } } pub struct Good; pub struct Bad; impl Do for Good { fn go(&self, n: usize) -> usize { n & 7 } } impl Do for Bad { fn go(&self, n: usize) -> usize { [1, 2][n] } }
+#[derive(Debug)] pub struct Boom(pub u8, pub u8); impl Drop for Boom { fn drop(&mut self) { if self.0 == 3 && !thread::panicking() { panic!("boom") } } } impl std::error::Error for Boom {}
+impl std::fmt::Display for Boom { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { assert!(self.1 != 2, "shown"); f.write_str("a") } } pub static ALL: [fn(usize) -> usize; 2] = [|n| n & 3, |n| [1, 2, 3][n]];
+pub fn deep(n: usize, more: u8) -> usize { if more == 0 { [0usize; 4][n] } else { deep(n, more - 1) } }
+pub fn guard<T>(f: impl FnOnce() -> T) -> Option<T> { catch_unwind(Safe(f)).ok() }
+pub struct Huge([u8; 1 << 44]); pub struct Says(pub usize); impl Iterator for Says { type Item = u8; fn next(&mut self) -> Option<u8> { None } } impl ExactSizeIterator for Says { fn len(&self) -> usize { self.0 } }
+pub fn text_of(a: std::fmt::Arguments) -> usize { use std::fmt::Write; let mut s = String::new(); let _ = write!(s, "{a}"); s.len() }
+#[derive(Debug)] pub struct From1(pub u8); impl std::fmt::Display for From1 { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("b") } } impl std::error::Error for From1 { fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { assert!(self.0 != 2, "source"); None } }
+pub struct Asks(pub std::io::Error); impl Drop for Asks { fn drop(&mut self) { let _ = std::error::Error::source(&self.0); } } pub struct No(pub u8); impl std::fmt::Display for No { fn fmt(&self, _: &mut std::fmt::Formatter) -> std::fmt::Result { if self.0 == 2 { Err(std::fmt::Error) } else { Ok(()) } } }
+pub fn held<T>(f: impl FnOnce() -> T) -> thread::Result<T> { let _late = (1, String::new()); panic::catch_unwind(Safe(f)) }
+"""
+# What stands in the closure: n: usize, s: &'static str, v: Vec<u8>. The last ones can't panic
+MAY = ["v[n] as usize", "s[n..].len()", "10 / n", "s.parse::<usize>().unwrap()", "v.get(n).copied().expect(\"there\") as usize", "{ let mut v = v; v.remove(n) as usize }", "{ let mut v = v; v.drain(n..).count() }", "v.split_at(n).0.len()", "deep(n, 2)", "Bad.twice(n)", "{ let d: Box<dyn Do> = Box::new(Bad); d.go(n) }",
+       "{ let c = RefCell::new(n); let a = c.borrow_mut(); let b = c.borrow_mut(); *b }", "{ let _late = Late(n as u8); n & 1 }", "{ assert!(n < 3, \"{n}\"); n }", "{ assert_eq!(n, 1); n }", "{ if n > 2 { unreachable!() } n }", "{ if n == 4 { todo!() } n }", "HashMap::from([(1usize, 2usize)])[&n]", "BTreeMap::from([(1usize, 2usize)])[&n]",
+       "VecDeque::from([1usize])[n]", "{ let mut a = [0u8; 2]; a.copy_from_slice(&v[..n]); 1 }", "v.chunks(n).count()", "String::from(s).split_off(n).len()", "{ let r: Result<u8, String> = if n > 1 { Err(String::new()) } else { Ok(1) }; r.unwrap() as usize }", "v.iter().map(|x| 9 / (*x as usize - 1)).sum::<usize>()", "(n as u8 - 1) as usize",
+       "char::from_digit(5, n as u32 * 10).map_or(0, |x| x as usize)", "u8::try_from(n * 100).unwrap() as usize", "v.iter().step_by(n).count()", "{ let mut v = v; v.sort_by_key(|x| 6 / (*x as usize).min(n)); v.len() }", "{ let (a, b) = (Rc::new(1usize), n); if b > 1 { let c = a.clone(); return Rc::try_unwrap(a).unwrap(); } 1 }", "std::iter::repeat(1).take(n).map(|x| 3 / (2 - x)).max().unwrap()",
+       "{ let m = Mutex::new(1usize); let _ = guard(|| { let _g = m.lock().unwrap(); panic!() }); let g = *m.lock().unwrap(); g }"]
+MAY += ["{ let (to, from) = mpsc::channel(); to.send(Late(n as u8)).ok(); drop(from); drop(to); 1 }", "{ let (to, from) = mpsc::channel(); to.send(Late(n as u8)).ok(); drop(to); from.recv().map_or(0, |x| x.0 as usize) }", "{ let (to, from) = mpsc::sync_channel(1); drop(from); to.send(Late(n as u8)).is_ok() as usize }",
+        "{ let a = Arc::new(Late(n as u8)); let b = a.clone(); drop(a); b.0 as usize & 1 }", "{ let a = Arc::new(Mutex::new(Late(n as u8))); let b = a.lock().unwrap().0; b as usize }", "{ let (to, from) = mpsc::channel::<u8>(); if n > 1 { drop(to); from.recv().unwrap() as usize } else { 1 } }",
+        "{ let mut v: Vec<u32> = (0..60).map(|x| x * 7919 % 61).collect(); let mut k = 0u32; v.sort_by(|a, b| { k = k.wrapping_mul(31).wrapping_add(7); if (k >> n) & 1 == 0 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater } }); v.len() }", "{ let mut v = v; v.sort_by(|a, b| v2(n)[*a as usize].cmp(b)); v.len() }",
+        "{ let x = atomic::AtomicUsize::new(1); x.load(if n > 1 { atomic::Ordering::Release } else { atomic::Ordering::SeqCst }) }", "{ let mut b = [0u8; 1]; let c = if n > 2 { '\\u{e4}' } else { 'a' }; c.encode_utf8(&mut b).len() }", "{ let mut w = vec![Late(1), Late(n as u8)].into_iter(); w.next().map_or(0, |x| x.0 as usize) }",
+        "{ let w: Vec<usize> = (0..n).map(|x| [1, 2][x]).collect(); w.len() }", "{ let mut w: Vec<(u8, Worse)> = (0..n as u8).rev().map(|x| (1, Worse(x))).collect(); w.sort(); w.len() }", "{ let l = RwLock::new(n); let x = l.read().unwrap(); 12 / *x }", "{ let mut a = Arc::new(n); *Arc::get_mut(&mut a).unwrap() = 3; let b = a.clone(); if n > 1 { Arc::try_unwrap(a).unwrap() } else { 1 } }"]
+# The library panics by itself: too much room, and sums that only a debug build looks at. Or it drops or calls what nobody sees
+MUCH = "n * (usize::MAX / 5)"
+MAY += [f"Vec::<u64>::with_capacity({MUCH}).len()", f"vec![0u64; {MUCH}].len()", f"[1u64].repeat({MUCH}).len()", f"{{ let mut w = vec![1u64]; w.reserve({MUCH}); w.len() }}", f"{{ let mut w = VecDeque::from([1u64]); w.reserve({MUCH}); w.len() }}",
+        "{ let w: Vec<u64> = (0..n as u64 * (u64::MAX / 5)).collect(); w.len() }", f"Vec::<u64>::from_iter(std::iter::repeat_n(1, {MUCH})).len()", f"HashMap::<u64, u64>::with_capacity({MUCH}).len()", f"{{ let b: Box<[u64]> = std::iter::repeat_n(1, {MUCH}).collect(); b.len() }}",
+        "vec![100u8; n].iter().sum::<u8>() as usize", "vec![7u8; n].iter().product::<u8>() as usize", "(130 - n as u8).next_power_of_two() as usize", "(250u8..).take(n + 3).count()", "(253u8..).nth(n).map_or(0, |x| x as usize)", "(n as i8 * -25 - 3).abs() as usize", "3u8.pow(n as u32 + 2) as usize",
+        "std::ops::Shl::shl(1u8, n * 2) as usize", "std::ops::Add::add(251u8, n as u8) as usize", "(n - 1) & 1", "{ debug_assert!(n < 4, \"debug\"); n }", "{ let d: Box<dyn std::any::Any> = Box::new(Late(n as u8)); drop(d); 1 }", "{ let d: Rc<dyn std::any::Any> = Rc::new(Late(n as u8)); drop(d); 1 }",
+        "{ let e = std::io::Error::other(Boom(n as u8, 0)); drop(e); 1 }", "{ let e = std::io::Error::other(Boom(0, n as u8)); e.to_string().len() }", "{ let e: Box<dyn std::error::Error> = Box::new(Boom(n as u8, 0)); drop(e); 1 }", "ALL[n & 1](n)",
+        "{ let d: Vec<Box<dyn std::fmt::Display>> = vec![Box::new(1), Box::new(Boom(0, n as u8))]; d.iter().map(|x| x.to_string().len()).fold(0, |a, b| a ^ b) }", "thread::Builder::new().name(if n == 3 { \"a\\0b\" } else { \"b\" }.into()).spawn(|| 1).map_or(0, |x| x.join().unwrap_or(2))"]
+# How big each thing is, a length that nothing in memory has, and what runs in there without its name
+MAY += ["Vec::<Huge>::with_capacity(n << 19).len()", "Vec::<Huge>::with_capacity(v.len() << 19).len()", "Vec::<[u64; 1 << 40]>::with_capacity((n as u32 as usize) << 20).len()", f"Vec::<u64>::with_capacity(Says({MUCH}).len()).len()", f"Vec::<u64>::with_capacity(vec![(); {MUCH}].len()).len()",
+        f"Vec::<u64>::with_capacity(Says({MUCH}).map(|x| x).len()).len()", "text_of(format_args!(\"{}\", Boom(0, n as u8)))", "No(n as u8).to_string().len()", "format!(\"{}\", No(n as u8)).len()", "{ let d: Box<dyn std::error::Error> = Box::new(From1(n as u8)); d.source().is_some() as usize }",
+        "{ let d: Box<dyn std::any::Any> = Box::new(Asks(std::io::Error::other(From1(n as u8)))); drop(d); 1 }"]
+NOT = ["s.lines().map(String::from).collect::<Vec<_>>().len()", "v.iter().map(u8::to_string).collect::<Vec<_>>().len()", "Vec::<u32>::with_capacity(s.len()).len()", "Vec::<Vec<u8>>::with_capacity(n as u16 as usize).len()", "s.chars().map(char::len_utf8).max().unwrap_or(0)",
+       "{ let w: Vec<u8> = Vec::with_capacity(16); w.len() }", "{ let mut w = Vec::with_capacity(v.len()); w.extend(v); w.len() & 3 }", "n.wrapping_add(3).checked_next_power_of_two().unwrap_or(0)", "v.iter().fold(0u8, |a, b| a.wrapping_add(*b)) as usize", "n & 7", "{ let (to, from) = mpsc::channel(); for x in v { let _ = to.send(x); } drop(to); from.iter().count() & 1 }", "{ let mut v = v; v.sort(); v.sort_unstable(); v.len() }", "{ let a = Arc::new(Mutex::new(v)); let b = a.clone(); if let Ok(mut b) = b.lock() { b.push(1); } n & 1 }", "{ let x = atomic::AtomicUsize::new(n); x.fetch_add(1, atomic::Ordering::SeqCst) & 1 }", "s.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().len()", "{ let l = RwLock::new(n); if let Ok(mut x) = l.write() { *x = 1; } 1 }", "v.len()", "s.len()", "v.get(n).map_or(0, |x| *x as usize)", "s.parse::<usize>().unwrap_or(1)", "{ let mut t = String::from(s); t.push('a'); t.len() }", "n.wrapping_add(1)", "{ let mut v = v; v.push(1); v.pop(); v.len() }", "n.checked_div(2).unwrap_or(3)", "Good.go(n)", "s.trim().len()", "v.iter().filter(|x| **x > 1).count()", "{ if n > 2 { resume_unwind(Box::new(1u8)) } n }"]
+WAYS = [("nothing", "catch_unwind(Safe(move || {})).unwrap_or(0)"), ("nothing", "guard(move || {}).unwrap_or(1)"), ("nothing", "held(move || {}).unwrap_or(1)"), ("threads, waits", "thread::spawn(move || {}).join().unwrap_or(0)"), ("threads, waits", "thread::Builder::new().spawn(move || {}).map_or(0, |one| one.join().unwrap_or(2))"),
+        ("nothing", "{{ let mut out = 0; let done = catch_unwind(Safe(|| out = (move || -> usize {{ {} }})())); drop(done); out }}"), ("nothing", "match catch_unwind(Safe(move || {})) {{ Ok(x) => x, Err(e) => e.is::<String>() as usize }}"), ("threads, waits", "thread::scope(|all| all.spawn(move || {}).join().unwrap_or(0))"),
+        ("nothing", "{{ let f: fn(usize, &'static str, Vec<u8>) -> usize = |n, s, v| {}; guard(move || f(n, s, v)).unwrap_or(0) }}"), ("nothing", "guard(|| guard(move || {}).unwrap_or(1)).unwrap_or(1)")]
+
+bad = 0; tally = collections.Counter()
+with moment.folder("caught") as top:
+    text, calls, all = HEAD, "", []
+    for number in range(much):
+        may = pick.random() < .6; body = pick.choice(MAY if may else NOT); promise, way = pick.choice(WAYS); is_closure = "return" in body and "move ||" not in way
+        words = [one for one in ("threads", "waits") if one in promise or "Builder" in body or one == "waits" and "mpsc" in body]
+        text += f"// holds: uses {', '.join(words) or 'nothing'}\npub fn f{number}(n: usize, s: &'static str, v: Vec<u8>) -> usize {{ {way.format(body)} }}\n"; all.append((f"f{number}", may, body, way))
+        calls += f"    for n in 0..6 {{ for s in [\"\", \"12\", \"a\\u{{e4}}b\"] {{ for v in [vec![], vec![1u8, 2, 0], vec![5; 7]] {{ let _ = catch_unwind(move || f{number}(n, s, v)); }} }} }} if N.swap(0, atomic::Ordering::SeqCst) > 0 {{ println!(\"f{number}\"); }}\n"
+    os.makedirs(top + "/src"); open(top + "/Cargo.toml", "w").write('[package]\nname = "caught"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n'); open(top + "/src/lib.rs", "w").write(text)
+    open(top + "/run.rs", "w").write(text + "static N: atomic::AtomicU32 = atomic::AtomicU32::new(0);\nfn main() {\n    panic::set_hook(Box::new(|_| { N.fetch_add(1, atomic::Ordering::SeqCst); }));\n" + calls + "}\n")
+    ran = subprocess.run(["rustc", "--edition=2021", "-o", top + "/run", top + "/run.rs"], capture_output=True, text=True)
+    if ran.returncode: sys.exit(ran.stderr[:1500])
+    loud = set(subprocess.run([top + "/run"], capture_output=True, text=True).stdout.split())
+    said = subprocess.run([holds, "check", "--json", top], capture_output=True, text=True, env={**os.environ, "HOLDS_CACHE": top + "/cache"}).stdout
+    answers = {one["function"]: one for one in map(json.loads, said.splitlines()) if one.get("function")}
+    for name, may, body, way in all:
+        one = answers.get(name, {}); promise = 'open' if one.get('needs') == ['random'] else one.get('promise'); tally[f"{'loud' if name in loud else 'quiet' if may else 'never'} {promise}"] += 1
+        if promise not in ("kept", "open") or name in loud and promise == "kept":
+            bad += 1
+            if bad <= int(os.environ.get("N", 12)): print(f"{name} {promise}, {one.get('needs')} {one.get('open')}\n   {way.format(body)}")
+        elif not may and promise == "open" and "SHOW" in os.environ: print("  open:", way.format(body), one.get("open"))
+print(f"seed {seed}: {len(all)} functions, {len(loud)} loud, {bad} WRONG.", ", ".join(f"{one}: {count}" for one, count in sorted(tally.items()))); sys.exit(bad > 0)

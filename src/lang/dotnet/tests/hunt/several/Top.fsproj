@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include="First.fs" /><Compile Include="Second.fs" /><Compile Include="Third.fs" /><ProjectReference Include="Low/Low.fsproj" /><ProjectReference Include="Mid/Mid.fsproj" /></ItemGroup></Project>

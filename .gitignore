@@ -10,3 +10,5 @@
 /pypi/*.whl
 __pycache__
 *.pyc
+/.cache
+.test-tmp/

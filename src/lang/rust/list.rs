@@ -4,10 +4,13 @@ use super::super::{Fits, Limit, Listed, Look, Loose, On, Source, Trouble};
 use super::build;
 use super::library;
 use super::plan::{Call, Plan, rust_files};
-use super::read::{self, Function, Item, Read, bare};
+use super::read::{self, Drops, Function, Item, Read, bare};
+use super::room::Sizes;
 use super::rounds::{Asked, By, Crate, Debug, NO_KIND, OF_TRAIT, Rounds, Where};
+use super::share;
 use super::units::{Heads, Places, is_check, is_default, is_later, limit_later};
-use crate::core::form::{Is, Math, Step, SymId, Text, Type, Unit, What, Who};
+use crate::core::form::{Is, Math, Step, SymId, Text, Type, Unit, Val, What, Who};
+use crate::core::needs::{vals_at_end, vals_of};
 use crate::core::program::names_in;
 use crate::core::rules::names_of;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -42,23 +45,54 @@ pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], (deb
             look.troubles.push(Trouble { file: name, line: said.line, what: said.what.clone(), is_note: false });
         }
     }
+    // Compiled in one crate, and another one that may have it as well doesn't compile. Nobody knows what it does there
+    for (one, why) in crates.iter().filter_map(|one| Some((one, why_not(rounds, one)?))) {
+        let all = share::may_have(&one.call.source, &one.call.package);
+        let names: FxHashSet<Text> = files.keys().filter(|one| std::fs::canonicalize(one).is_ok_and(|one| all.contains(&one))).map(|one| rounds.name(one)).collect();
+        look.functions.iter_mut().filter(|one| !one.bodies.is_empty() && names.contains(&one.file)).for_each(|one| _ = one.hidden.get_or_insert_with(|| why.clone()));
+    }
     // Compiled in one crate, and left out in another one
     let has_bodies: FxHashSet<(Text, u32, String)> = look.functions.iter().filter(|one| !one.bodies.is_empty()).map(|one| (one.file.clone(), one.first, one.name.clone())).collect();
     look.functions.retain(|one| one.is_value || !one.bodies.is_empty() || one.hidden.as_deref() == Some(NO_KIND) || !has_bodies.contains(&(one.file.clone(), one.first, one.name.clone())));
     look.loose.extend(rounds.elsewhere.iter().cloned());
-    let macros: FxHashSet<&str> = files.values().flat_map(|all| &all[0].1.macros).map(|one| &*one.name).collect();
-    let used: FxHashSet<&str> = crates.iter().flat_map(|one| one.reads.iter().flat_map(|read| read.uses_of_macros(&macros, &*one.is_set)).map(|one| one.name)).collect();
+    let of_generic: std::collections::BTreeSet<_> = crates.iter().flat_map(|one| &one.of_generic).collect();
+    look.loose.extend(of_generic.into_iter().map(|(file, name, line)| Loose { file: rounds.name(file), line: *line, name: None, what: format!("calls {name}"), why: NO_KIND.into() }));
+    let used: FxHashSet<&str> = crates.iter().flat_map(|one| one.reads.iter().flat_map(|read| read.macros_used(&*one.is_set))).collect();
     // What a macro written as a program makes stands nowhere
     let is_safe = |one: &Call| !one.is_macro() && (one.is_linked || build::is_safe(rounds.kept, one));
     look.is_safe = rounds.plan.calls.iter().all(is_safe);
     let reads: Vec<&Read> = files.values().map(|one| &**one[0].1).collect();
+    // `m!(shelf::days(13))` in a program means the library beside it, and `Cargo.toml` may have another name for that
+    let is_ours = |path: &str| crates.iter().any(|one| path.contains(&*one.call.stem));
+    let called = crates.iter().flat_map(|one| &one.call.args).filter_map(|one| one.split_once('=')).filter(|one| is_ours(one.1)).map(|one| one.0.rsplit([':', ',']).next().unwrap_or(one.0));
+    let given: FxHashSet<&str> = reads.iter().flat_map(|one| one.names_given()).chain(crates.iter().map(|one| &*one.call.name)).chain(called).collect();
+    let drops = macros_that_drop(crates);
+    let heard: FxHashSet<(&PathBuf, usize)> = crates.iter().flat_map(|one| one.heard(crates)).collect();
     for (path, all) in files {
         let (first, read) = all[0];
         let said: Vec<(String, u32)> = words.get(&path.to_path_buf()).into_iter().flatten().flat_map(|(one, count)| std::iter::repeat_n((one.0.to_string(), one.1), *count)).collect();
         // Would the compiler have said it if somebody here means one of them? Not if it has left that out. And cargo itself has compiled the crates that a
         // build script uses, so our marks aren't in there
         let is_marked = |one: &Crate<'_>| !one.call.is_linked || !crates.iter().any(|other| one.call.uses.contains(&other.call.stem));
+        let is_unused = |at: usize| {
+            let is_part = all.iter().flat_map(|one| &one.0.unused).any(|one| one.0 == path && (one.1.0..one.1.1).contains(&at));
+            is_part || read.macro_at(at).is_some_and(|name| !used.contains(name))
+        };
+        let own = path.to_path_buf();
         let is_asked = |at: usize, name: &str| {
+            // A macro can drop what it gets, or leave out a part of its own text. Only the compiler knows, and it says what it has seen
+            if read.path_to(at).any(|at| heard.contains(&(&own, at))) {
+                return true;
+            }
+            // `Vec::new()`, if only `Month::new` has limits. But nobody knows whose method it is
+            let is_of_others = || {
+                let mut around = read.path_to(at).rev().skip(1).map(|at| read.code().word(at)).peekable();
+                around.peek().is_some() && !around.any(|one| ["$", "crate", "self", "super", "Self"].contains(&one) || given.contains(bare(one)))
+            };
+            let how = read.macros_with(at).chain(read.macro_at(at)).map(|one| drops_of(&drops, one)).max().unwrap_or(Drops::No);
+            if how != Drops::No && !is_of_others() && (how == Drops::Yes || read.code().word(at - 1) != ".") {
+                return false;
+            }
             let mut all = all.iter().map(|one| one.0).filter(|one| one.is_built() && read.why_left_out(at, &*one.is_set).is_none()).peekable();
             let is_said = || said.iter().any(|one| one.0 == name && one.1 == read.code().token(at).line);
             all.peek().is_some() && (is_said() || !rounds.unmarked.contains(name) && all.any(is_marked))
@@ -68,11 +102,35 @@ pub fn list(look: &mut Look, rounds: &Rounds<'_>, crates: &mut [Crate<'_>], (deb
         if in_libraries.contains(path) {
             leave_to_others(look, read, &reads, &words);
         }
-        let is_unused = |at: usize| all.iter().flat_map(|one| &one.0.unused).any(|one| one.0 == path && (one.1.0..one.1.1).contains(&at));
         let mut left_out = read.left_out(&*first.is_set);
         left_out.extend(why_not(rounds, first).filter(|_| !all.iter().any(|one| one.0.is_built())).map(|why| (1, u32::MAX, why)));
-        source(look, rounds, read, words, left_out, |at| read.macro_at(at).is_some_and(|name| !used.contains(name)) || is_unused(at));
+        source(look, rounds, read, words, left_out, is_unused);
     }
+}
+
+/// Each macro of the project, and whether something that it gets can be missing in this build but not in another one.
+fn macros_that_drop<'a>(crates: &'a [Crate<'_>]) -> FxHashMap<&'a str, Drops> {
+    let all: Vec<(&str, Drops, Vec<&str>)> = crates.iter().flat_map(|one| one.reads.iter().flat_map(|read| read.macros_that_drop(&*one.is_set))).collect();
+    let mut drops: FxHashMap<&str, Drops> = FxHashMap::default();
+    all.iter().for_each(|one| _ = drops.entry(one.0).and_modify(|old| *old = one.1.max(*old)).or_insert(one.1));
+    // Whoever hands it on to such a one does the same. Each can only get worse, so nobody is looked at more often than that
+    let mut users: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+    all.iter().for_each(|one| one.2.iter().for_each(|used| users.entry(used).or_default().push(one.0)));
+    let mut todo: Vec<&str> = users.keys().copied().collect();
+    while let Some(used) = todo.pop() {
+        let how = drops_of(&drops, used);
+        for user in &users[used] {
+            if let Some(old) = drops.get_mut(user).filter(|old| how > **old) {
+                *old = how;
+                todo.extend(users.contains_key(user).then_some(*user));
+            }
+        }
+    }
+    drops
+}
+
+fn drops_of(all: &FxHashMap<&str, Drops>, name: &str) -> Drops {
+    all.get(name).copied().unwrap_or(if share::MACROS.contains(&name) { Drops::No } else { Drops::Maybe })
 }
 
 /// What a function of a trait calls in a type of somebody else's is as open as in a generic one. For the types that are here, each has its own answer.
@@ -84,14 +142,18 @@ fn leave_to_others(look: &mut Look, read: &Read, reads: &[&Read], words: &[(Text
         }
         let mut all: Vec<&(Text, u32)> = words.iter().filter(|word| (one.first..=one.last).contains(&word.1) && of.is_none_or(|of| read.may_name(of, &word.0, word.1))).collect();
         all.dedup();
-        let limit = |word: &(Text, u32)| Limit { line: word.1, on: On::Input(0), what: format!("calls {}", word.0), fits: Fits::Unknown(OF_TRAIT.into()) };
+        // Not about an input: nobody who calls this function has to keep to anything
+        let limit = |word: &(Text, u32)| Limit { line: word.1, on: On::Answer, what: format!("calls {}", word.0), fits: Fits::Unknown(OF_TRAIT.into()) };
         one.limits.extend(all.into_iter().map(limit));
     }
 }
 
 /// If this crate doesn't compile. The error may stand in another file than the one that somebody has asked about.
 fn why_not(rounds: &Rounds<'_>, one: &Crate<'_>) -> Option<Text> {
-    let said = one.made.as_ref().err()?.first()?;
+    let Some(said) = one.made.as_ref().err()?.first() else { return Some("its crate doesn't compile".into()) };
+    if said.code == build::NOT_ITS_OWN {
+        return Some(said.what.as_str().into());
+    }
     let place = if said.file.as_os_str().is_empty() { String::new() } else { format!(" in line {} of `{}`", said.line, rounds.name(&said.file)) };
     Some(format!("its crate doesn't compile{place}: {}", said.what).into())
 }
@@ -100,7 +162,8 @@ fn why_not(rounds: &Rounds<'_>, one: &Crate<'_>) -> Option<Text> {
 type Elsewhere = (Vec<Arc<Unit>>, Vec<Arc<Heads>>, Places);
 
 fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, (debug, debug_heads, debug_places): (&[Arc<Unit>], &[Arc<Heads>], &Places), others: &[Elsewhere], left_out: &[(Arc<Read>, Text)], in_libraries: &FxHashSet<PathBuf>) {
-    let (why_not, is_bin) = (why_not(rounds, one), is_bin(&one.call.args));
+    // What's in a file that nobody could read can use anything with kinds of its own
+    let (why_not, is_bin) = (why_not(rounds, one), is_bin(&one.call.args) && one.reads.iter().all(|one| one.unread.is_none()));
     let elsewhere = if is_bin { used_elsewhere(one, left_out) } else { FxHashSet::default() };
     let bin = (is_bin && !rounds.limited.is_empty() && one.reads.iter().flat_map(|r| &r.functions).any(|f| f.has_body && f.is_generic && !f.in_trait))
         .then(|| BinIndex::new(one, debug, debug_places));
@@ -110,6 +173,7 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, (debug, 
     }).collect();
     let name = |units: &[Arc<Unit>], at: (usize, usize)| units[at.0].name(units[at.0].functions[at.1].symbol).clone();
     let mut taken: FxHashSet<Text> = FxHashSet::default();
+    let mut lost: Option<Vec<(String, Text)>> = None;
     let mut asked: FxHashMap<(usize, usize), Vec<&Asked>> = FxHashMap::default();
     one.asked.iter().for_each(|one| asked.entry((one.file, one.function)).or_default().push(one));
     for (file, read) in one.reads.iter().enumerate() {
@@ -131,6 +195,17 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, (debug, 
             // A macro can make a generic one from what looks like any other here
             let is_generic = of.is_generic || !of.in_trait && all_heads.iter().any(|one| one.1.is_some_and(|one| one.has_kinds));
             let asked = asked.remove(&(file, at)).unwrap_or_default();
+            // A macro may have written it anew, and nobody knows from which use. Whoever calls something with this name may then call this one
+            let has_limits = asked.iter().any(|one| matches!(one.line.on, On::Input(_)));
+            if found.is_empty() && has_limits && why_not.is_none() && read.why_left_out(of.at(), &*one.is_set).is_none() {
+                let bodies: Vec<Text> = lost.get_or_insert_with(|| bodies_of_nobody(one)).iter().filter(|one| one.0 == bare(&of.short)).map(|one| one.1.clone()).collect();
+                if !bodies.is_empty() {
+                    let limits = asked.iter().map(|one| Limit { line: one.line.line, on: one.line.on, what: one.line.what.clone(), fits: Fits::Unknown(WRITTEN_ANEW.into()) }).collect();
+                    taken.extend(bodies.iter().cloned());
+                    look.functions.push(Listed { gives_nothing: !of.gives && !of.is_async, file: read.file.clone(), name: of.name.clone(), first, last: of.last, uses: of.uses, limits, bodies, hidden: Some(WRITTEN_ANEW.into()), ..Listed::default() });
+                    continue;
+                }
+            }
             let spots: Vec<Where> = asked.iter().map(|asked| one.input_of(asked, &all_heads)).collect();
             drop(all_heads);
             let (mut limits, mut later) = (vec![], vec![]);
@@ -206,6 +281,21 @@ fn functions(look: &mut Look, rounds: &Rounds<'_>, one: &mut Crate<'_>, (debug, 
     }
 }
 
+const WRITTEN_ANEW: &str = "a macro has written it anew, and nobody can tell which function it is";
+
+/// What this crate has compiled of its own that belongs to no function in the text: its name, and its symbol.
+fn bodies_of_nobody(one: &Crate<'_>) -> Vec<(String, Text)> {
+    let known: FxHashSet<(usize, usize)> = one.reads.iter().flat_map(|read| read.functions.iter().filter(|of| of.has_body).flat_map(|of| one.places.of(&one.units, &read.file, of))).collect();
+    let each = one.units.iter().enumerate().flat_map(|(at, unit)| (0..unit.functions.len()).map(move |number| (at, number, unit.name(unit.functions[number].symbol))));
+    let named = each.filter(|one| !known.contains(&(one.0, one.1))).filter_map(|(_, _, symbol)| {
+        let path = library::path_of(symbol);
+        let (first, rest) = path.split_once("::")?;
+        let short = rest.strip_suffix("::{closure#0}").unwrap_or(rest).rsplit("::").next()?;
+        (first.trim_start_matches('<') == one.call.name).then(|| (short.to_string(), symbol.clone()))
+    });
+    named.collect()
+}
+
 /// A binary crate has no callers or trait implementations outside of itself.
 fn is_bin(args: &[String]) -> bool {
     let (mut has_bin, mut all) = (false, args.iter());
@@ -272,6 +362,10 @@ impl Index {
         self.functions.contains_key(function)
     }
 
+    pub fn defines(&self, one: &Text) -> bool {
+        self.has(one) || self.globals.contains_key(one)
+    }
+
     /// What this function or global names.
     pub fn names_in(&self, one: &Text) -> Vec<Text> {
         let mut found = vec![];
@@ -283,6 +377,33 @@ impl Index {
             unit.globals[at.1].parts.iter().for_each(|one| names_in(&one.1, &mut |name| found.push(name_among(at.0, unit, name))));
         }
         found
+    }
+
+    /// What somebody can call without saying its name: it stands in some global, such as a table for something `dyn`, or a function gives it to others.
+    pub fn handed(&self) -> FxHashSet<Text> {
+        let mut found: FxHashSet<Text> = self.globals.keys().flat_map(|one| self.names_in(one)).collect();
+        for (number, one) in self.functions.values() {
+            let unit = &self.units[*number];
+            let mut see = |val: &Val| names_in(val, &mut |name| _ = found.insert(name_among(*number, unit, name)));
+            for block in &unit.functions[*one].blocks[..] {
+                block.steps.iter().for_each(|step| vals_of(&step.what, &mut see));
+                vals_at_end(&block.end, &mut see);
+            }
+        }
+        found
+    }
+
+    /// Is this the library's own body, or has it none here?
+    pub fn is_std(&self, one: &Text) -> bool {
+        self.functions.get(one).is_none_or(|at| library::is_std_file(&self.units[at.0].files[self.units[at.0].functions[at.1].place.file as usize]))
+    }
+
+    pub fn functions(&self) -> impl Iterator<Item = &Text> {
+        self.functions.keys()
+    }
+
+    pub fn body(&self, one: &Text) -> Option<(&Unit, &crate::core::form::Function)> {
+        self.functions.get(one).map(|at| (&*self.units[at.0], &self.units[at.0].functions[at.1]))
     }
 
     pub fn naming(&self, one: &Text) -> &[Text] {
@@ -309,6 +430,14 @@ impl Index {
         }).map(|one| one.0)
     }
 
+    /// Functions outside of Rust's own library that ask it for room for a number of things that may be anything. If it's too big, that's a panic.
+    pub fn asking_for_room(&self, sizes: &Sizes) -> impl Iterator<Item = &Text> {
+        self.functions.iter().filter(move |(_, at)| {
+            let (unit, one) = (&self.units[at.0], &self.units[at.0].functions[at.1]);
+            !library::is_std_file(&unit.files[one.place.file as usize]) && sizes.asks_for_any(unit, one)
+        }).map(|one| one.0)
+    }
+
     /// Everything that names one of these, or something else that gets to one of them. `counts`: whether what the first one names, the second one, says anything about it.
     pub fn leading_to<'t>(&'t self, ends: impl Iterator<Item = &'t Text>, counts: impl Fn(&Text, &Text) -> bool) -> FxHashSet<&'t Text> {
         let (mut todo, mut found): (Vec<&Text>, _) = (ends.collect(), FxHashSet::default());
@@ -332,7 +461,8 @@ pub fn gets_to_unsafe(index: &Index, all: &[Listed], plan: &Plan, kept: &Path, s
     // One macro may use another one
     let mut macros: FxHashSet<String> = FxHashSet::default();
     let is_in = |macros: &FxHashSet<String>, text: &str| macros.iter().any(|one| text.contains(&format!("{one}!")) || text.contains(&format!("{one} as ")));
-    let mut texts: Vec<(PathBuf, String)> = crates.iter().flat_map(|one| rust_files(&one.package)).filter_map(|one| Some((one.clone(), std::fs::read_to_string(&one).ok()?))).collect();
+    let files: Vec<PathBuf> = crates.iter().flat_map(|one| rust_files(&one.package)).collect();
+    let mut texts: Vec<(PathBuf, String)> = files.iter().filter_map(|one| Some((one.clone(), build::text_of(one)?))).collect();
     while let Some(at) = texts.iter().position(|(file, text)| text.contains("macro_rules!") && (is_in(&macros, text) || !build::says_nothing_unsafe(file))) {
         let (_, text) = texts.swap_remove(at);
         macros.extend(text.split("macro_rules!").skip(1).filter_map(|one| one.split(|one: char| one.is_whitespace() || one == '{' || one == '(').find(|one| !one.is_empty())).map(String::from));
@@ -341,15 +471,15 @@ pub fn gets_to_unsafe(index: &Index, all: &[Listed], plan: &Plan, kept: &Path, s
     let mut lines: FxHashMap<&Text, (Vec<u32>, bool)> = FxHashMap::default();
     for one in all.iter().filter(|one| !safe.contains(&one.file) && !macros.is_empty()) {
         lines.entry(&one.file).or_insert_with(|| {
-            let text = std::fs::read_to_string(path(&one.file)).unwrap_or_default();
+            let text = build::text_of(&path(&one.file)).unwrap_or_default();
             let own: Vec<u32> = (1..).zip(text.lines()).filter(|one| is_in(&macros, one.1)).map(|one| one.0).collect();
             let is_outside = own.iter().any(|line| !all.iter().any(|other| other.file == one.file && (other.first..=other.last).contains(line)));
             (own, is_outside)
         });
     }
     let uses_macro = |one: &Listed| lines.get(&one.file).is_some_and(|(lines, is_outside)| *is_outside || lines.iter().any(|line| (one.first..=one.last).contains(line)));
-    // Nobody knows what a macro writes that's a program itself
-    let has_program = crates.iter().any(|one| one.is_macro());
+    // Nobody knows what a macro writes that's a program itself, or that stands where nobody can read it
+    let has_program = crates.iter().any(|one| one.is_macro()) || files.iter().any(|one| build::may_say(one, |_| false));
     all.iter().map(|one| has_program || bad.contains(&one.file) || uses_macro(one) || one.bodies.iter().any(|one| leading.contains(one))).collect()
 }
 
@@ -554,7 +684,9 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, (places
         }
         let mut names = path.rsplit("::");
         let short = names.next().unwrap_or("").to_string();
-        let name = if shown.starts_with('<') { format!("{}::{short}", names.next().unwrap_or("")) } else { short };
+        // With `#[export_name = "x"]`, the symbol says nothing about the name in the source
+        let own = heads[at.0].get(&at.1).filter(|_| !path.contains("::")).map(|one| one.name.clone());
+        let name = if shown.starts_with('<') { format!("{}::{short}", names.next().unwrap_or("")) } else { own.unwrap_or(short) };
         let one = found.entry((file.clone(), *line, name)).or_default();
         one.0 = one.0.max(last).max(*line);
         one.1.push(symbol.clone());

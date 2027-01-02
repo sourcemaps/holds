@@ -6,7 +6,6 @@ use crate::core::form::Text;
 use crate::core::lines::{self, Pattern, Said};
 use crate::core::words::Needs;
 use super::rounds::{NO_KIND, OF_TRAIT};
-use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
@@ -27,8 +26,27 @@ pub struct Token {
     pub to: usize,
 }
 
-/// Everything but spaces.
-pub fn tokens(text: &str) -> Vec<Token> {
+/// In 17,000 files of real packages, no bracket stands more than 45 deep in others. And the compiler itself breaks down at a few thousand.
+const DEEPEST: usize = 500;
+
+/// Everything but spaces. Whoever looks for what belongs together goes into each bracket, and looks at all that's in there. So if they lie deeper in each other
+/// than anybody writes them, nobody reads that text, and this says why.
+pub fn tokens(text: &str) -> Result<Vec<Token>, String> {
+    let (all, mut deep) = (all_tokens(text), 0usize);
+    for one in &all {
+        match &text[one.from..one.to] {
+            "(" | "[" | "{" => deep += 1,
+            ")" | "]" | "}" => deep = deep.saturating_sub(1),
+            _ => {}
+        }
+        if deep > DEEPEST {
+            return Err(format!("from line {} on, its brackets lie more than {DEEPEST} deep in each other", one.line));
+        }
+    }
+    Ok(all)
+}
+
+fn all_tokens(text: &str) -> Vec<Token> {
     let bytes = text.as_bytes();
     // Some editors put a mark in front of the first word
     let (mut found, mut at, mut line) = (vec![], if text.starts_with('\u{feff}') { 3 } else { 0 }, 1);
@@ -163,14 +181,18 @@ impl<'a> Code<'a> {
 
     /// The same in a type, where `<` is a bracket, too.
     pub fn next_in_type(self, from: usize, end: usize) -> usize {
-        if self.word(from) != "<" {
-            return self.next(from, end);
+        let (mut at, mut depth) = (from, 0);
+        while at < end {
+            match self.word(at) {
+                "<" => (at, depth) = (at + 1, depth + 1),
+                ">" if depth > 0 => (at, depth) = (at + 1, depth - 1),
+                _ => at = self.next(at, end),
+            }
+            if depth == 0 {
+                return at;
+            }
         }
-        let mut at = from + 1;
-        while at < end && self.word(at) != ">" {
-            at = self.next_in_type(at, end);
-        }
-        (at + 1).min(end)
+        end
     }
 
     /// The first of these words that stands in no brackets, or where the brackets around it all close, or the end.
@@ -194,6 +216,42 @@ impl<'a> Code<'a> {
     }
 
     /// Behind the item or the statement that begins here.
+    /// What the text of a macro has under a `#[cfg(..)]` or only for tests. If the condition is handed to the macro, nobody knows it here.
+    fn conditions_in(self, (from, to): Part) -> Vec<Condition> {
+        let one = |at: usize| {
+            let close = self.next(at + 1, to);
+            let is_test = ["test", "bench"].contains(&self.word(at + 2)) && at + 4 == close;
+            let is_cfg = self.word(at + 2) == "cfg" && self.word(at + 3) == "(" && !(at..close).any(|at| self.word(at) == "$");
+            let mut behind = close;
+            while self.word(behind) == "#" && self.word(behind + 1) == "[" {
+                behind = self.next(behind + 1, to);
+            }
+            (is_test || is_cfg).then(|| Condition { part: (close, self.behind_item(behind, to)), said: is_cfg.then_some((at + 4, close - 2)), is_else: false })
+        };
+        (from..to).filter(|at| self.word(*at) == "#" && self.word(at + 1) == "[").filter_map(one).collect()
+    }
+
+    /// The same for what may be an item. A comma ends none of them: `fn a<A, B>() where A: Copy, { .. }`
+    fn behind_item(self, from: usize, end: usize) -> usize {
+        const ITEMS: [&str; 15] = ["async", "const", "enum", "extern", "fn", "impl", "macro_rules", "mod", "pub", "static", "struct", "trait", "type", "unsafe", "use"];
+        // `$vis fn $name`, but not `$value,`
+        let first = if self.word(from) == "$" { from + 2 } else { from };
+        if !ITEMS.contains(&self.word(first)) || self.word(first + 1) == "{" {
+            return self.behind(from, end);
+        }
+        let (mut at, mut has_value, mut angles) = (first, false, 0);
+        while at < end && !self.closes(at) {
+            let (is_block, is_end) = (self.word(at) == "{", self.word(at) == ";");
+            angles += self.word(at).starts_with('<') as i32 - self.word(at).starts_with('>') as i32;
+            has_value |= self.word(at) == "=" && angles == 0; // not `Iterator<Item = u8>`
+            at = self.next(at, end);
+            if is_end || is_block && !has_value {
+                break;
+            }
+        }
+        at
+    }
+
     fn behind(self, mut at: usize, end: usize) -> usize {
         while at < end {
             let is_block = self.word(at) == "{";
@@ -225,8 +283,7 @@ impl<'a> Code<'a> {
 
 /// Can a macro around this function bring this name along by itself, and not only take it from the function? `reads`: all files of the crate.
 pub fn may_write(name: &str, read: &Read, of: &Function, reads: &[Arc<Read>]) -> bool {
-    let code = read.code();
-    let mut todo: Vec<&str> = read.uses_of((0, read.code.len())).filter(|one| of.macros_at.contains(&code.token(one.0).line)).map(|one| one.1).collect();
+    let mut todo: Vec<&str> = of.macros_at.iter().flat_map(|line| read.uses_of(read.line_part(*line))).map(|one| one.1).collect();
     let mut seen = FxHashSet::default();
     while let Some(one) = todo.pop() {
         if !seen.insert(one) {
@@ -251,6 +308,46 @@ pub fn may_write(name: &str, read: &Read, of: &Function, reads: &[Arc<Read>]) ->
 /// A name without the marks for one that would be a keyword otherwise.
 pub fn bare(name: &str) -> &str {
     name.trim_start_matches("r#")
+}
+
+/// Parts that can lie in each other, in the order in which they begin, and where each one and all in front of it have ended. With many of them in a file with
+/// many words, nobody has the time to ask each of them about each word.
+#[derive(Clone, Default)]
+struct Parts(Vec<(Part, usize, usize)>);
+
+impl Parts {
+    fn new(all: impl Iterator<Item = Part>) -> Self {
+        let mut all: Vec<_> = all.enumerate().map(|(number, part)| (part, 0, number)).collect();
+        all.sort();
+        let mut reach = 0;
+        for one in &mut all {
+            reach = reach.max(one.0.1);
+            one.1 = reach;
+        }
+        Parts(all)
+    }
+
+    /// The numbers of those that this one stands in, beginning with the innermost.
+    fn around(&self, at: usize) -> impl Iterator<Item = usize> {
+        let begun = &self.0[..self.0.partition_point(|one| one.0.0 <= at)];
+        begun.iter().rev().take_while(move |one| at < one.1).filter(move |one| at < one.0.1).map(|one| one.2)
+    }
+
+    /// The numbers of those that begin in here.
+    fn beginning_in(&self, (from, to): Part) -> impl Iterator<Item = usize> {
+        let of = |at: usize| self.0.partition_point(|one| one.0.0 < at);
+        self.0[of(from)..of(to)].iter().map(|one| one.2)
+    }
+}
+
+/// See the lists of `Read` with the same names. Those of `derives` are lines.
+#[derive(Clone, Default)]
+struct Places {
+    functions: Parts,
+    macros: Parts,
+    imports: Parts,
+    conditions: Parts,
+    derives: Parts,
 }
 
 fn in_part(part: Part, at: usize) -> bool {
@@ -400,7 +497,10 @@ pub struct Read {
     /// Words such as `debug_assert`: something may be another one there in a debug build.
     debug: Vec<usize>,
     pub troubles: Vec<Trouble>,
+    /// Why nobody can read it. Then there's nothing of it in here, and it may have anything in it.
+    pub unread: Option<String>,
     pub loose: Vec<Loose>,
+    places: Places,
 }
 
 /// Macros of the library that write no functions.
@@ -425,6 +525,14 @@ const KEEPS: [&str; 25] = [
     "link_section", "path", "macro_use", "macro_export", "rustfmt", "test", "feature",
 ];
 
+/// Does a macro leave out what it gets, but only in some builds? `Maybe`: it's somebody else's, for example.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Drops {
+    No,
+    Maybe,
+    Yes,
+}
+
 /// Something that not every build has: what stands behind `#[cfg(..)]`, and tests.
 #[derive(Clone)]
 struct Condition {
@@ -437,14 +545,6 @@ struct Condition {
 
 /// Is this set for `cfg(..)`? It gets `test`, `unix` or `feature="std"`.
 pub type IsSet<'a> = &'a (dyn Fn(&str) -> bool + Sync);
-
-/// Where somebody uses a macro. `names`: all that stand in there and around it. A function that the macro writes has some of them in its path.
-#[derive(Debug)]
-pub struct MacroUse<'a> {
-    pub name: &'a str,
-    pub line: u32,
-    pub names: BTreeSet<&'a str>,
-}
 
 /// What an iterator does only when somebody asks for the next one, and what asks for that.
 const LAZY: [&str; 20] = [
@@ -478,7 +578,10 @@ struct Scope {
 }
 
 pub fn read(file: &str, text: &str) -> Read {
-    let all = tokens(text);
+    let all = match tokens(text) {
+        Ok(all) => all,
+        Err(why) => return Read { file: file.into(), unread: Some(why), ..Read::default() },
+    };
     let code: Vec<Token> = all.iter().copied().filter(|one| one.is != Is::Comment).collect();
     let mut found = Read { file: file.into(), text: text.into(), ..Read::default() };
     found.items(Code { text, all: &code }, 0, code.len(), &Scope::default());
@@ -493,14 +596,23 @@ pub fn read(file: &str, text: &str) -> Read {
     }
     let is_debug = |at: &usize| ["debug_assert", "debug_assert_eq", "debug_assert_ne", "debug_assertions"].contains(&&text[code[*at].from..code[*at].to]);
     found.debug = (0..code.len()).filter(is_debug).collect();
+    found.places = Places {
+        functions: Parts::new(found.functions.iter().map(|one| (one.from, one.end))),
+        macros: Parts::new(found.macros.iter().map(|one| one.part)),
+        imports: Parts::new(found.imports.iter().copied()),
+        conditions: Parts::new(found.conditions.iter().map(|one| one.part)),
+        derives: Parts::new(found.derives.iter().map(|one| (one.0 as usize, one.1 as usize + 1))),
+    };
     found.code = code;
     if lines::may_be_in(text) {
         found.comments(&all);
     }
-    // `mod a { fn f() {} } mod b { fn f() {} }` in one line: what's around them tells them apart
-    let mut count: FxHashMap<(u32, &str), usize> = FxHashMap::default();
-    found.functions.iter().for_each(|one| *count.entry((one.first, &one.name)).or_default() += 1);
-    let twice: Vec<bool> = found.functions.iter().map(|one| count[&(one.first, &*one.name)] > 1).collect();
+    // `mod a { fn f() {} } mod b { fn f() {} }` in one line, or with only the second `pub` in it: what's around them tells them apart
+    let lines = |one: &Function| (one.top, if one.is_async { one.last } else { one.head });
+    let mut by_name: FxHashMap<&str, Vec<(u32, u32)>> = FxHashMap::default();
+    found.functions.iter().for_each(|one| by_name.entry(&one.name).or_default().push(lines(one)));
+    let is_twice = |one: &Function| by_name[&*one.name].iter().filter(|other| other.0 <= lines(one).1 && lines(one).0 <= other.1).count() > 1;
+    let twice: Vec<bool> = found.functions.iter().map(is_twice).collect();
     for (one, _) in std::iter::zip(&mut found.functions, twice).filter(|one| one.1) {
         let around = found.areas.iter().filter(|area| in_part(area.1, one.from)).map(|area| &*area.0);
         one.name = around.chain([bare(&one.short)]).collect::<Vec<_>>().join("::");
@@ -517,12 +629,13 @@ pub fn read(file: &str, text: &str) -> Read {
 
 /// None of these stands in this text, apart from comments and strings.
 pub fn has_no_word(text: &str, words: &[&str]) -> bool {
-    tokens(text).iter().all(|one| one.is != Is::Word || !words.contains(&bare(&text[one.from..one.to])))
+    tokens(text).is_ok_and(|all| all.iter().all(|one| one.is != Is::Word || !words.contains(&bare(&text[one.from..one.to]))))
 }
 
 /// What the compiled program may have more than once: what macros get, or everything if an attribute writes something.
 pub fn repeated(text: &str) -> Vec<Part> {
-    let all = tokens(text).into_iter().filter(|one| one.is != Is::Comment).collect::<Vec<_>>();
+    let Ok(all) = tokens(text) else { return vec![(0, text.len())] };
+    let all = all.into_iter().filter(|one| one.is != Is::Comment).collect::<Vec<_>>();
     let code = Code { text, all: &all };
     let is_odd = |at: usize| {
         let name = at + 2 + (code.word(at + 1) == "!") as usize;
@@ -562,19 +675,21 @@ impl Read {
 
     /// Why the build leaves out what stands here. Nothing if it's there.
     pub fn why_left_out(&self, at: usize, is_set: IsSet<'_>) -> Option<Text> {
-        self.conditions.iter().filter(|one| in_part(one.part, at)).find_map(|one| self.fails(one, is_set))
+        let failing = self.places.conditions.around(at).filter_map(|one| Some((one, self.fails(&self.conditions[one], is_set)?)));
+        failing.min_by_key(|one| one.0).map(|one| one.1)
     }
 
     /// Has `#[derive(..)]` made this one, on a type in this file, and the compiler itself has written it? `derive(serde::Serialize)` is somebody's own code.
     pub fn is_derived(&self, line: u32, shown: &str) -> bool {
         let of = shown.split(" as ").nth(1).and_then(|one| one.split(['<', '>']).next()?.rsplit("::").next()).unwrap_or("");
-        self.derives.iter().any(|(from, to, names)| (*from..=*to).contains(&line) && names.iter().any(|one| one == of))
+        self.places.derives.around(line as usize).any(|one| self.derives[one].2.iter().any(|one| one == of))
     }
 
     /// Is the only `static` in this line one that stays as it is? Not a `static mut`, nor one that some macro gets, because that can add the `mut`.
     pub fn is_fixed_static(&self, line: u32) -> bool {
         let code = self.code();
-        let mut all = (0..self.code.len()).filter(|at| code.word(*at) == "static" && code.token(*at).line == line);
+        let (from, to) = self.line_part(line);
+        let mut all = (from..to).filter(|at| code.word(*at) == "static");
         let (Some(at), None) = (all.next(), all.next()) else { return false };
         !matches!(code.word(at + 1), "mut" | "ref") && self.values.iter().any(|one| one.part.0 == at && !one.is_input)
     }
@@ -606,7 +721,7 @@ impl Read {
             (vec![bare(code.word(at + 1))], (at + 1, end))
         });
         // `use shelf::sum as total;`, and what a macro writes
-        let names = (0..self.code.len()).filter(|at| code.word(*at) == "as" && code.is_name(at + 1)).filter_map(|at| Some((vec![bare(code.word(at + 1))], *self.imports.iter().find(|one| in_part(**one, at))?)));
+        let names = (0..self.code.len()).filter(|at| code.word(*at) == "as" && code.is_name(at + 1)).filter_map(|at| Some((vec![bare(code.word(at + 1))], self.imports[self.places.imports.around(at).next()?])));
         let macros = self.macros.iter().map(|one| (vec![&*one.name], one.part));
         functions.chain(types).chain(names).chain(macros).collect()
     }
@@ -656,12 +771,17 @@ impl Read {
 
     /// Does this line, or everything that the macros in it write, stand in this crate as it is? Otherwise, the compiler gives all of that the same line.
     pub fn is_plain_line(&self, one: &Function, line: u32, macros: &FxHashSet<&str>) -> bool {
-        !one.macros_at.contains(&line) || !self.changed.contains(&line) && self.uses_of((0, self.code.len())).filter(|one| self.code().token(one.0).line == line).all(|one| macros.contains(one.1))
+        !one.macros_at.contains(&line) || !self.changed.contains(&line) && self.uses_of(self.line_part(line)).all(|one| macros.contains(one.1))
     }
 
-    /// A debug build may do something else than a release.
+    /// The words in this line.
+    fn line_part(&self, line: u32) -> Part {
+        (self.code.partition_point(|one| one.line < line), self.code.partition_point(|one| one.line <= line))
+    }
+
+    /// A debug build may do something else than a release. It may say so in a file that nobody can read, too.
     pub fn has_debug(&self, is_set: IsSet<'_>) -> bool {
-        self.debug.iter().any(|at| self.why_left_out(*at, is_set).is_none())
+        self.unread.is_some() || self.debug.iter().any(|at| self.why_left_out(*at, is_set).is_none())
     }
 
     fn items(&mut self, code: Code<'_>, mut at: usize, end: usize, scope: &Scope) {
@@ -734,6 +854,7 @@ impl Read {
                 "macro_rules" if next == "!" => {
                     let behind = code.next(at + 3, end);
                     self.macros.push(Item { name: bare(code.word(at + 2)).into(), ..item(behind) });
+                    self.conditions.extend(code.conditions_in((at + 3, behind)));
                     for from in (at + 3..behind).filter(|at| code.word(*at) == "derive" && code.word(at + 1) == "(") {
                         let close = code.next(from + 1, behind);
                         self.derives.push((code.token(from).line, code.token(code.find(from, behind, &["struct", "enum", "union"])).line, code.derived((from, close))));
@@ -997,7 +1118,7 @@ impl Read {
 
     /// The innermost function that this token stands in.
     pub fn around(&self, at: usize) -> Option<&Function> {
-        self.functions[..self.functions.partition_point(|one| one.from <= at)].iter().rev().find(|one| at < one.end)
+        self.places.functions.around(at).next().map(|one| &self.functions[one])
     }
 
     /// Where these names stand in the code, apart from imports, fields, modules, macros, and the places where they get their meaning.
@@ -1020,7 +1141,13 @@ impl Read {
     /// Each place that names one of these, and its line.
     pub fn naming<'a>(&'a self, names: &'a FxHashSet<String>) -> impl Iterator<Item = (&'a str, u32)> {
         let code = self.code();
-        (0..self.code.len()).filter(move |at| names.contains(bare(code.word(*at))) && !super::copy::WORDS.contains(&code.word(*at)) && (!self.is_import(*at) || code.word(at + 1) == "as")).map(move |at| (bare(code.word(at)), code.token(at).line))
+        // `Vec::new` isn't the project's own `new`, unless it has a `Vec` of its own that comes in somewhere here
+        let is_imported = |name: &str| self.imports.iter().any(|one| (one.0..one.1).any(|at| code.word(at) == name || code.word(at) == "*"));
+        let is_foreign = ["Vec", "String", "Box"].map(|name| (name, !names.contains(name) && !is_imported(name)));
+        // `shelf::Vec::new` is somebody else's than `std::vec::Vec::new`
+        let is_std = move |at: usize| at < 4 || code.word(at - 3) != "::" || at > 5 && ["std", "alloc"].contains(&code.word(at - 6)) && ["vec", "string", "boxed"].contains(&code.word(at - 4));
+        let is_of_others = move |at: usize| at > 1 && code.word(at - 1) == "::" && is_foreign.contains(&(code.word(at - 2), true)) && is_std(at);
+        (0..self.code.len()).filter(move |at| names.contains(bare(code.word(*at))) && !is_of_others(*at) && !super::copy::WORDS.contains(&code.word(*at)) && (!self.is_import(*at) || code.word(at + 1) == "as")).map(move |at| (bare(code.word(at)), code.token(at).line))
     }
 
     /// Does this function name one of them?
@@ -1028,17 +1155,39 @@ impl Read {
         self.has_one_of((one.body, one.end), names)
     }
 
-    /// Every place where somebody uses one of these macros, or any other one outside of a function, but not in the text of another macro.
-    pub fn uses_of_macros(&self, own: &FxHashSet<&str>, is_set: IsSet<'_>) -> Vec<MacroUse<'_>> {
+    /// Every macro that's used here, but not in the text of another one: the line, and the function around it. If a macro gets that function, it may be called
+    /// something else later.
+    pub fn uses_of_macros(&self) -> impl Iterator<Item = (&str, u32, Option<&str>)> {
+        let around = |at: usize| self.around(at).filter(|one| !one.is_input).map(|one| bare(&one.short));
+        self.uses_of((0, self.code.len())).map(move |(at, name)| (bare(name), self.code().token(at).line, around(at)))
+    }
+
+    /// Those that this build may use.
+    pub fn macros_used(&self, is_set: IsSet<'_>) -> impl Iterator<Item = &str> {
+        self.uses_of((0, self.code.len())).filter(move |one| self.why_left_out(one.0, is_set).is_none()).map(|one| bare(one.1))
+    }
+
+    /// Each macro in this file with those that its text uses.
+    pub fn macros_in_macros(&self) -> impl Iterator<Item = (&str, &str)> {
         let code = self.code();
-        let counts = |(at, name): &(usize, &str)| (own.contains(name) || self.around(*at).is_none()) && self.why_left_out(*at, is_set).is_none();
-        let of = |(at, name): (usize, _)| {
-            let inside = (at + 2..code.next(at + 2, self.code.len())).filter(|at| code.is_name(*at)).map(|at| bare(code.word(at)));
-            let around = self.areas.iter().filter(|one| in_part(one.1, at)).map(|one| &*one.0).chain(self.around(at).map(|one| bare(&one.short)));
-            let folders = self.file.strip_suffix(".rs").unwrap_or(&self.file).split('/');
-            MacroUse { name, line: code.token(at).line, names: inside.chain(around).chain(folders).collect() }
+        self.macros.iter().flat_map(move |one| (one.part.0..one.part.1).filter(move |at| code.uses_macro(*at)).map(move |at| (&*one.name, bare(code.word(at)))))
+    }
+
+    /// Can somebody use a macro here without a word about it? If nobody can read this file, or because a macro writes that.
+    pub fn hides_macros(&self) -> bool {
+        let code = self.code();
+        let in_macro = |at: usize| code.word(at) == "macro_rules" || code.word(at) == "$" && code.uses_macro(at + 1);
+        self.unread.is_some() || self.macros.iter().any(|one| (one.part.0 + 1..one.part.1).any(in_macro))
+    }
+
+    /// Those of these macros that are named here, but not used: they get another name, or another macro is told to use them.
+    pub fn hands_on_macros<'a>(&'a self, names: &'a FxHashSet<&str>) -> impl Iterator<Item = &'a str> {
+        let code = self.code();
+        let is_handed = move |at: usize| match (if at > 0 { code.word(at - 1) } else { "" }, code.word(at + 1)) {
+            ("!" | "fn", _) | (_, "!") => false,
+            (_, next) => next == "as" || !self.is_import(at),
         };
-        self.uses_of((0, self.code.len())).filter(counts).map(of).collect()
+        (0..self.code.len()).filter(move |at| code.is_name(*at)).map(move |at| (at, bare(code.word(at)))).filter(move |one| names.contains(one.1) && is_handed(one.0)).map(|one| one.1)
     }
 
     /// Whether each `impl` of this trait for this type is a generic one, as far as they stand here. `$name` can be both of them.
@@ -1069,8 +1218,8 @@ impl Read {
 
     /// Is this what the text of the function names in this line? If nothing there names it, a macro may have written it, and then it can be.
     pub fn may_name(&self, one: &Function, name: &str, line: u32) -> bool {
-        let first = self.code.partition_point(|one| one.line < line);
-        let mut all = (first..self.code.len()).take_while(|at| self.code[*at].line == line).filter(|at| bare(self.code().word(*at)) == name).peekable();
+        let (from, to) = self.line_part(line);
+        let mut all = (from..to).filter(|at| bare(self.code().word(*at)) == name).peekable();
         all.peek().is_none() || all.any(|at| (one.from..one.end).contains(&at) && self.around(at).is_none_or(|other| other.from == one.from))
     }
 
@@ -1133,13 +1282,62 @@ impl Read {
 
     /// The macro that this token stands in the text of.
     pub fn macro_at(&self, at: usize) -> Option<&str> {
-        self.macros.iter().find(|one| in_part(one.part, at)).map(|one| &*one.name)
+        self.places.macros.around(at).next().map(|one| &*self.macros[one].name)
     }
 
     /// From the name of a macro to its end, or from one of its patterns to the end of what that one writes.
     pub fn rest_of_macro(&self, at: usize) -> Part {
         let (code, end) = (self.code(), self.code.len());
         (at, if code.is_name(at) { code.next(at + 1, end) } else { code.find(at, end, &[";"]) })
+    }
+
+    /// The macros that get this one, from the outside to the inside. Each of them may drop it, and it needn't be a call: `m!(all.iter().map(days))`.
+    pub fn macros_with(&self, at: usize) -> impl Iterator<Item = &str> {
+        let code = self.code();
+        (0..at).filter(move |one| code.uses_macro(*one) && at < code.next(one + 2, self.code.len())).map(move |one| bare(code.word(one)))
+    }
+
+    /// The macros in this file: whether their text leaves something out in this build, and which other ones they use.
+    pub fn macros_that_drop(&self, is_set: IsSet<'_>) -> impl Iterator<Item = (&str, Drops, Vec<&str>)> {
+        let code = self.code();
+        self.macros.iter().map(move |one| {
+            // `#[cfg($when)]` and `#[cfg_attr(unix, cfg(..))]`: nobody knows it here
+            let is_given = |at: usize| code.word(at) == "#" && code.word(at + 1) == "[" && {
+                let mut inside = at + 2..code.next(at + 1, one.part.1);
+                match code.word(at + 2) {
+                    "cfg" => inside.any(|at| code.word(at) == "$"),
+                    "cfg_attr" => inside.any(|at| ["cfg", "$"].contains(&code.word(at))),
+                    _ => false,
+                }
+            };
+            let drops = if self.places.conditions.beginning_in(one.part).any(|when| self.fails(&self.conditions[when], is_set).is_some()) {
+                Drops::Yes
+            } else if (one.part.0..one.part.1).any(is_given) {
+                Drops::Maybe
+            } else {
+                Drops::No
+            };
+            (&*one.name, drops, (one.part.0..one.part.1).filter(|at| code.uses_macro(*at)).map(|at| bare(code.word(at))).collect())
+        })
+    }
+
+    /// From the beginning of the path that ends with this name: `$crate::units::days` or `<Plain as Has>::days`.
+    pub fn path_to(&self, at: usize) -> std::ops::RangeInclusive<usize> {
+        let (code, mut from) = (self.code(), at);
+        while from > 1 && code.word(from - 1) == "::" {
+            from -= 2;
+            if code.word(from).ends_with('>') {
+                let mut depth = 0;
+                while from > 0 {
+                    depth += code.word(from).matches('>').count() as i32 - code.word(from).matches('<').count() as i32;
+                    if depth <= 0 {
+                        break;
+                    }
+                    from -= 1;
+                }
+            }
+        }
+        from - (from > 0 && code.word(from - 1) == "$") as usize..=at
     }
 
     /// The calls of these in the text of macros: the token, the name, and the macro.
@@ -1160,9 +1358,37 @@ impl Read {
         all.map(move |at| (bare(code.word(at)), self.macro_at(at), code.token(at).line))
     }
 
-    /// The names of all macros, and their first and last lines.
-    pub fn lines_of_macros(&self) -> impl Iterator<Item = (&str, u32, u32)> {
-        self.macros.iter().map(|one| (&*one.name, self.code().token(one.part.0).line, self.code().token(one.part.1 - 1).line))
+    /// Is something in this line the text of a macro, in a function with kinds of its own, or of an `impl` or a trait that may have some?
+    pub fn is_generic_in_macro(&self, line: u32) -> bool {
+        let (from, to) = self.line_part(line);
+        (from..to).any(|at| self.is_generic_at(at))
+    }
+
+    fn is_generic_at(&self, at: usize) -> bool {
+        let (code, Some(one)) = (self.code(), self.places.macros.around(at).next().map(|one| &self.macros[one])) else { return false };
+        let has_kinds = |from: usize| {
+            let from = from + 1 + (code.word(from + 1) == "$") as usize;
+            code.word(from + 1) == "<" || (from..code.find(from, one.part.1, &["{", ";"])).any(|at| code.word(at) == "impl")
+        };
+        let of = (one.part.0..=at).rev().find(|at| code.word(*at) == "fn" && code.word(at + 1) != "(");
+        of.is_some_and(has_kinds) || (one.part.0..at).any(|at| code.word(at) == "trait" || code.word(at) == "impl" && code.word(at + 1) == "<")
+    }
+
+    /// Every name that this file may give to a module, a type or an import. A macro can only make one from what it gets, or from its own text. And whatever has
+    /// an `impl` here belongs to this project as well.
+    pub fn names_given(&self) -> impl Iterator<Item = &str> {
+        // `shop! { pub fn hours(x: Vec<u8>) }` gives nobody a `Vec` of their own
+        const EVERYWHERE: [&str; 22] = ["u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool", "char", "str", "Vec", "String", "Box", "Option", "Result"];
+        let (code, end) = (self.code(), self.code.len());
+        let is_new = move |at: usize| at > 0 && ["mod", "struct", "enum", "union", "trait", "type", "as"].contains(&code.word(at - 1));
+        let of_macros = (0..end).filter(move |at| code.uses_macro(*at) && code.word(*at) != "macro_rules" && self.around(*at).is_none()).flat_map(move |at| at + 2..code.next(at + 2, end)).filter(move |at| !EVERYWHERE.contains(&code.word(*at)));
+        let of_impls = (0..end).filter(move |at| code.word(*at) == "impl").flat_map(move |at| {
+            // `impl<T> From<u8> for shelf::Row<T> {`
+            let (head, open) = (if code.word(at + 1) == "<" { code.next_in_type(at + 1, end) } else { at + 1 }, code.find_in_type((at + 1, end), &["{", ";", "where"]));
+            let of = Some(code.find_in_type((head, open), &["for"])).filter(|one| *one < open).map_or(head, |one| one + 1);
+            of..(of..open).find(|at| code.word(*at) == "<" && *at > of).unwrap_or(open)
+        });
+        (0..end).filter(move |at| is_new(*at)).chain(of_macros).chain(of_impls).filter(move |at| code.is_name(*at)).map(move |at| bare(code.word(at)))
     }
 
     /// What the text of a macro is generic about: `T` in `fn first<T: Copy>(..)`. If the name comes from whoever uses the macro, that's `$`.
@@ -1234,10 +1460,13 @@ impl Read {
         [Some(one.lifetimes), one.own.map(|one| one.lifetimes)].into_iter().flatten().any(|part| (part.0..part.1).any(|at| code.word(at) == word && is_new(at)))
     }
 
-    /// Where this word stands, but not where a type gets this name.
-    pub fn places(&self, name: &str) -> impl Iterator<Item = usize> {
-        let code = self.code();
-        (0..self.code.len()).filter(move |&at| code.is_name(at) && bare(code.word(at)) == name && !(at > 0 && code.word(at - 1) == "type") && !self.is_import(at))
+    /// Where the names of aliases stand, and which one each of them means: one look at the words, however many aliases there are.
+    pub fn uses_of_aliases(&self) -> Vec<(usize, usize)> {
+        let (code, mut named) = (self.code(), FxHashMap::<&str, Vec<usize>>::default());
+        self.aliases.iter().enumerate().for_each(|(number, one)| named.entry(&one.name).or_default().push(number));
+        let is_use = |at: &usize| code.is_name(*at) && !(*at > 0 && code.word(at - 1) == "type");
+        let places = (0..self.code.len()).filter(is_use).filter_map(|at| Some((at, named.get(bare(code.word(at)))?))).filter(|one| !self.is_import(one.0));
+        places.flat_map(|(at, all)| all.iter().map(move |one| (at, *one))).collect()
     }
 
     /// All places that need an answer: the name of a function, and the line. `said`: where the compiler has seen one of them. `is_asked`: it would have said
@@ -1246,7 +1475,9 @@ impl Read {
         let code = self.code();
         // `let days = 3;` or `|days|` in the same function
         let is_variable = |at: usize, name: &str| {
-            let is_new = |one: usize| code.word(one) == name && ["let", "mut", "ref", "for", "|"].contains(&code.word(one.wrapping_sub(1)));
+            // `let (days, _) = ..` and `if let Some(days) = ..`
+            let in_pattern = |one: usize| (0..one).rev().take(30).find(|at| !code.is_name(*at) && !matches!(code.word(*at), "," | "(" | "[" | "&" | "::" | "_") || ["let", "for", "in", "match", "return"].contains(&code.word(*at))).is_some_and(|at| ["let", "for"].contains(&code.word(at)));
+            let is_new = |one: usize| code.word(one) == name && (["let", "mut", "ref", "for", "|"].contains(&code.word(one.wrapping_sub(1))) || in_pattern(one));
             !code.calls(at) && self.around(at).is_some_and(|one| one.inputs.iter().any(|one| one.name == name) || (one.open..one.end).any(is_new))
         };
         let others = renamed.keys().cloned().collect();
@@ -1275,8 +1506,8 @@ impl Read {
     /// `by(\n days,\n 3)` and `[\n days]` hand `days` over in a line of its own, but in the compiled program all of it happens where the call or the list begins.
     fn handed_at(&self, name: &str, line: u32) -> Option<u32> {
         let code = self.code();
-        let first = self.code.partition_point(|one| one.line < line);
-        let mut here = (first..self.code.len()).take_while(|at| code.token(*at).line == line).filter(|at| bare(code.word(*at)) == name);
+        let (from, to) = self.line_part(line);
+        let mut here = (from..to).filter(|at| bare(code.word(*at)) == name);
         let (at, None) = (here.next()?, here.next()) else { return None };
         let begin = |mut at: usize| {
             while at > 1 && code.word(at - 1) == "::" && code.is_name(at - 2) {
@@ -1332,7 +1563,7 @@ impl Read {
     }
 
     pub fn is_import(&self, at: usize) -> bool {
-        self.imports.iter().any(|one| in_part(*one, at))
+        self.places.imports.around(at).next().is_some()
     }
 
     /// Why a line on a type doesn't count where the type stands. Nothing if it does, or if nobody would expect that.
@@ -1355,7 +1586,9 @@ impl Code<'_> {
     }
 
     /// What it means for this type if something is said about the one that ends at `at` in it. Nothing if that would take more than a pattern.
-    pub fn around(self, (mut from, end): Part, at: usize, pattern: Pattern) -> Option<Pattern> {
+    /// `most`: so many types may lie around it.
+    pub fn around(self, (mut from, end): Part, at: usize, pattern: Pattern, most: usize) -> Option<Pattern> {
+        let most = most.checked_sub(1)?;
         while self.word(from) == "&" || self.word(from) == "mut" || self.word(from).starts_with('\'') {
             from += 1;
         }
@@ -1366,7 +1599,7 @@ impl Code<'_> {
             while one < end - 1 {
                 let comma = self.find_in_type((one, end - 1), &[","]);
                 is_tuple |= comma < end - 1;
-                all.push(if (one..comma).contains(&at) { self.around((one, comma), at, pattern.clone())? } else { Pattern::Any });
+                all.push(if (one..comma).contains(&at) { self.around((one, comma), at, pattern.clone(), most)? } else { Pattern::Any });
                 one = comma + 1;
             }
             return if is_tuple { Some(Pattern::Tuple(all)) } else { all.pop() };
@@ -1379,7 +1612,7 @@ impl Code<'_> {
         }
         let comma = self.find_in_type((angle + 1, end - 1), &[","]);
         let is_first = at < comma;
-        let inside = self.around(if is_first { (angle + 1, comma) } else { (comma + 1, end - 1) }, at, pattern)?;
+        let inside = self.around(if is_first { (angle + 1, comma) } else { (comma + 1, end - 1) }, at, pattern, most)?;
         match self.word(angle - 1) {
             "Option" if is_first => Some(Pattern::Or(vec![named("None", None), named("Some", Some(vec![inside]))])),
             "Result" if is_first => Some(Pattern::Or(vec![named("Ok", Some(vec![inside])), named("Err", Some(vec![Pattern::Any]))])),

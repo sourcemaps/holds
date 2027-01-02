@@ -123,6 +123,18 @@ pub fn in_comment(comment: &str) -> Vec<Found<'_>> {
     found
 }
 
+/// Every word in a text, with its line, for whoever has no reader of the language at hand. What stands behind `//` is left out: people write there. Other
+/// comments and texts aren't, because what looks like one may be none, and then a word would be missing.
+pub fn words_in(text: &str) -> impl Iterator<Item = (&str, u32)> {
+    let code = |line: &'_ str| {
+        // `"http://"` is no comment
+        let is_text = |before: &str| before.replace("\\\"", "").replace("'\"'", "").matches('"').count() % 2 == 1;
+        line.match_indices("//").map(|one| one.0).find(|at| !is_text(&line[..*at])).unwrap_or(line.len())
+    };
+    let is_in_word = |one: char| one.is_alphanumeric() || one == '_';
+    std::iter::zip(text.lines(), 1..).flat_map(move |(line, number)| line[..code(line)].split(move |one| !is_in_word(one)).filter(|one| !one.is_empty()).map(move |one| (one, number)))
+}
+
 /// Can there be such a line in this text at all?
 pub fn may_be_in(text: &str) -> bool {
     text.match_indices(':').any(|(at, _)| {

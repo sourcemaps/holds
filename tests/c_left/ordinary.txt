@@ -1,0 +1,40 @@
+  ordinary.c:22 days: needs []
+  ordinary.c:25 is_ready: needs [] | gives 0..=1: ok
+  ordinary.c:28 percent: needs [] | gives 0..=100: ok
+  ordinary.c:31 read_number: needs [] | gives 1..=100: ok
+  ordinary.c:38 read_pair: needs ['prints'] | gives 0..=1: ok
+  ordinary.c:45 read_word: needs [] | gives 0..=1: ok
+  ordinary.c:53 log_name: needs ['prints'] | gives 0..=1: ok
+  ordinary.c:61 fails: needs [] | gives 0..=1: ok
+  ordinary.c:67 sign_of_text: needs [] | gives -1..=1: ok
+  ordinary.c:70 same_text: needs [] | gives 0..=1: ok
+  ordinary.c:73 parse_color: needs [] | gives 0..=2: ok
+  ordinary.c:80 digit: needs [] | gives 0..=9: ok
+  ordinary.c:83 hex: needs [] | gives 0..=15: ok
+  ordinary.c:90 month_now: needs ['clock'] | gives 1..=12: unsure (follows an address that nobody knows)
+  ordinary.c:97 days_now: needs ['clock'] | calls days: unsure (follows an address that nobody knows)
+  ordinary.c:100 read_some: needs ['open'] | gives 0..=1: ok
+  ordinary.c:109 read_length: needs ['open'] | gives 0..=63: ok
+  ordinary.c:116 read_line: needs ['open'] | gives 0..=1: unsure (goes past the end of something)
+  ordinary.c:124 copy_name: needs [] | gives 0..=1: unsure (looks beside what an address leads to, and nobody knows what lies there)
+  ordinary.c:132 duplicate: needs [] | gives 0..=1: unsure (looks beside what an address leads to, and nobody knows what lies there)
+  ordinary.c:141 first_byte: needs [] | gives 0..=255: ok
+  ordinary.c:151 sum_of_list: needs [] | gives 6..=6: ok
+  ordinary.c:158 counts: needs ['prints'] | gives 1..=1: ok
+  ordinary.c:161 opens: needs ['files', 'prints'] | gives 0..=1: ok
+  ordinary.c:172 shows_address: needs [] | gives 0..=1: ok
+  ordinary.c:178 port_of: needs [] | gives 1..=65535: unsure (follows an address that nobody knows)
+  ordinary.c:186 locked: needs [] | gives 0..=1: ok
+  ordinary.c:195 adds: needs [] | gives 7..=7: ok
+  ordinary.c:198 cycle: needs [] | gives 0..=2: ok
+  ordinary.c:201 from_env: needs ['environment'] | gives 1..=31: ok; calls days: ok
+  ordinary.c:209 two_numbers: needs [] | gives 0..=1: unsure (looks beside what an address leads to, and nobody knows what lies there)
+  ordinary.c:215 seconds: needs ['clock'] | gives 0..=59: ok
+  ordinary.c:223 sends: needs ['open'] | gives 0..=1: ok
+  ordinary.c:234 by_size: needs []
+  ordinary.c:236 sorts: needs [] | gives 0..=1: ok
+  ordinary.c:243 text_length: needs [] | gives 8..=8: ok
+  ordinary.c:246 print_number: needs ['prints'] | gives 0..=11: ok
+  ordinary.c:254 joins: needs ['files'] | gives 0..=1: unsure (looks beside what an address leads to, and nobody knows what lies there)
+  ordinary.c:261 hostname: needs ['computer', 'prints'] | gives 1..=1: ok
+  ordinary.c:270 variable: needs [] | gives 0..=1: ok

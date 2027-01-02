@@ -22,7 +22,8 @@ Everything crosses the border as plain data (`lang::Look`). The core never calls
   exchanged for another one, is `Unit::steady`.
 - **`census`** and its neighbour: each place in the source that names a function with lines needs an answer, and so does each piece of compiled code that calls one. What nobody has answered is `unsure`.
 - **`serve`**, saved things, answers. The work is done in a second process (`alone`). If that one dies, it starts again without the piece that did it, and only that piece says so. It also ends
-  itself if one piece doesn't come to its end for about 20 seconds. That's only for a mistake in the program, where something forgets to count.
+  itself if one piece doesn't come to its end for about 20 seconds. That's only for a mistake in the program, where something forgets to count. And it ends with a
+  plain message if a project takes more memory than there may be (`HOLDS_MEMORY`, `src/core/NOTES.md`).
 - **What's quick comes first.** In `serve`, each proof gets a short turn (`work::QUICK`), and all answers that are complete then go out at once. The others follow, and `{"done": true}` comes when there's nothing left. The
   short turn never changes an answer: what doesn't end in it begins again with everything.
 

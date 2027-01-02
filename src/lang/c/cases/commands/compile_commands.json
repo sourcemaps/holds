@@ -1,0 +1,5 @@
+[
+  {"directory": ".", "file": "src/a.c", "arguments": ["ccache", "clang", "-D", "FILE_NAME=abc.c", "-c", "src/a.c", "-o", "a.o"]},
+  {"directory": ".", "file": "src/b.c", "command": "env LANG=C gcc -ftrapv -Wp,-w,-DMOST=7 -Wp,-DLEAST=1 -c src/b.c"},
+  {"directory": ".", "file": "src/c.c", "arguments": ["clang", "-fno-builtin", "-c", "src/c.c", "-o", "c.o"]}
+]

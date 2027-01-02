@@ -54,12 +54,12 @@ impl Answer {
         needs.without(allowed).without(if allowed.0 & Needs::OPENS.0 != 0 { Needs::OPEN } else { Needs::NOTHING })
     }
 
-    /// Why nobody can say whether it keeps its promise, if `open` doesn't say it.
+    /// What speaks against its promise, as far as anybody can say: something in there needs what its line doesn't allow. That has to be said whether it's `open` besides or not.
     fn why_open(&self) -> Option<String> {
-        if self.open.is_some() || self.promise() != Some("open") {
+        let words: Vec<&str> = self.not_allowed(self.needs).words().collect();
+        if words.is_empty() || self.promise() != Some("open") {
             return None;
         }
-        let words: Vec<&str> = self.not_allowed(self.needs).words().collect();
         let why = match &self.breaks {
             Some(Verdict::Unsure(why)) => format!("it may get to something that needs {}, but no input shows that: {why}", words.join(", ")),
             _ => format!("it names something that needs {}", words.join(", ")),
@@ -154,6 +154,25 @@ impl Question {
         };
         format!(r#""line": {}, "what": {}, "verdict": "{verdict}"{more}"#, self.line, text(&self.what))
     }
+}
+
+#[test]
+fn what_speaks_against_a_promise_is_said_next_to_open() {
+    let of = |word: &str| Needs::word(word).unwrap();
+    let why = |needs, open: bool, breaks: Option<Verdict>| {
+        let one = Answer { needs, allowed: Some(of("files")), open: open.then(|| "calls something".into()), breaks, ..Answer::default() };
+        let line: serde_json::Value = serde_json::from_str(&one.json()).unwrap();
+        (one.promise().unwrap(), line["open"].as_str().map(String::from), line["why"].as_str().map(String::from))
+    };
+    let (both, files) = (of("files") | of("environment"), of("files"));
+    let (open, unsure) = (Some("calls something".to_string()), || Some(Verdict::Unsure("w".into())));
+    let said = Some("it may get to something that needs environment, but no input shows that: w".to_string());
+    assert_eq!(why(both, true, unsure()), ("open", open.clone(), said.clone()));
+    assert_eq!(why(both, false, unsure()), ("open", None, said));
+    assert_eq!(why(both, true, None), ("open", open.clone(), Some("it names something that needs environment".into())));
+    // Nothing that it needs is forbidden, or it's sure already
+    assert_eq!(why(files, true, None), ("open", open.clone(), None));
+    assert_eq!(why(both, true, Some(Verdict::Mistake("x = 0".into()))), ("broken", open, None));
 }
 
 /// For what's kept until the next call.

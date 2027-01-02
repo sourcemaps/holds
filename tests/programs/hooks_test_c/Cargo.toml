@@ -1,0 +1,8 @@
+[package]
+name = "hooks_test_c"
+version = "0.1.0"
+edition = "2021"
+[dev-dependencies]
+devc = { path = "devc" }
+[workspace]
+exclude = ["devc"]

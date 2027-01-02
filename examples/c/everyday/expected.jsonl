@@ -1,0 +1,28 @@
+{"file": "src/ring.c", "function": "ring_count_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/ring.c", "function": "ring_peek_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/ring.c", "function": "ring_peek_null_bug", "types": "mistake"}
+{"file": "src/ring.c", "function": "ring_push_oob_bug", "types": "mistake"}
+{"file": "src/ring.c", "function": "ring_swap_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/ring.c", "function": "ring_alias_bug", "types": "mistake"}
+{"file": "src/ring.c", "function": "bitfield_priority_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/ring.c", "function": "ring_mask_bug", "types": "mistake"}
+{"file": "src/parse.c", "function": "day_of_year_approx", "types": "ok"}
+{"file": "src/parse.c", "function": "call_date_ok", "types": "ok"}
+{"file": "src/parse.c", "function": "call_date_bad", "types": "mistake"}
+{"file": "src/parse.c", "function": "parse_hex_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/parse.c", "function": "parse_digit_signed_bug", "types": "mistake"}
+{"file": "src/parse.c", "function": "parse_port_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/parse.c", "function": "midpoint_safe_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/parse.c", "function": "midpoint_overflow_bug", "types": "mistake"}
+{"file": "src/parse.c", "function": "vla_last_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/parse.c", "function": "vla_dangling_bug", "types": "mistake"}
+{"file": "src/format.c", "function": "fmt_int_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/format.c", "function": "fmt_short_buf_bug", "types": "mistake"}
+{"file": "src/format.c", "function": "copy_str_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/format.c", "function": "copy_overlap_bug", "types": "mistake"}
+{"file": "src/format.c", "function": "read_chunk_ok", "needs": ["open"], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/format.c", "function": "read_chunk_broken", "needs": ["open"], "open": false, "promise": "broken"}
+{"file": "src/format.c", "function": "heap_box_ok", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "src/format.c", "function": "heap_uaf_bug", "types": "mistake"}
+{"file": "src/format.c", "function": "log_code_ok", "needs": ["prints"], "open": false, "promise": "kept"}
+{"file": "src/format.c", "function": "debug_env_ok", "needs": ["environment"], "open": false, "promise": "kept"}

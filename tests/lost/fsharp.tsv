@@ -1,0 +1,106 @@
+test	function	right	today	lost	number
+a_tuple_of_another_class_is_named	within	kept	open	proof	75
+a_tuple_of_another_class_is_named	mapped	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library with a comparer sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library with a comparer from outside sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library of its own viaOwn	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library of its own viaSeq	kept	open	proof	75
+handed_collections_in_programs_and_libraries	library of its own each	kept	open	proof	75
+handed_collections_in_programs_and_libraries	script sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	script col_obj_cmp sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	script col_from_fn sumList	kept	open	proof	75
+handed_collections_in_programs_and_libraries	script col_eq_create sumList	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (Array.create 2 p).[1]	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (List.replicate 2 p).[0]	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through Seq.head (Seq.replicate 2 p)	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (Map.add 1 p Map.empty).[1]	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through ValueOption.get (ValueSome p)	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = List<TY>() in all.Add p; all.[0])	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = List<TY>() in all.Insert(0, p); Seq.head all)	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = Queue<TY>() in all.Enqueue p; all.Dequeue())	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = Stack<TY>() in all.Push p; all.Pop())	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = Array.zeroCreate<TY> 3 in Array.Fill(all, p); all.[1])	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = Array.zeroCreate<TY> 3 in Array.fill all 0 2 p; all.[1])	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through Enumerable.First(Enumerable.Repeat(p, 2))	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through Enumerable.Last(Enumerable.Append([], p))	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through ImmutableList.Create<TY>(p).[0]	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (let all = PriorityQueue<TY, int>() in all.Enqueue(p, 1); all.Dequeue())	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through unbox<TY> (box p)	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through List.head (List.rev [ p ])	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through Seq.head (seq { yield p })	kept	open	proof	75
+a_struct_goes_through_the_library	Plain through (lazy p).Value	kept	open	proof	75
+a_struct_goes_through_the_library	KeyValuePair<string, int> through (Map.add 1 p Map.empty).[1]	kept	open	proof	75
+orders_that_nobody_sees_in_the_type	(Seq.head (Seq.sort (ImmutableHashSet.Create<Row>({ Name = "a"; N = 1 }, { Name = "b"; N = 2 })))).N	kept	open	proof	75
+hashes_are_told_right	ofTree	kept	open	proof	75
+hashes_are_told_right	lookedUp	kept	open	proof	75
+hashes_are_told_right	cached	kept	open	proof	75
+hashes_are_told_right	frozen	kept	open	proof	75
+hashes_are_told_right	inDictionary	kept	open	proof	75
+hashes_are_told_right	inMap	kept	open	proof	75
+hashes_are_told_right	inDict	kept	open	proof	75
+hashes_are_told_right	distinct	kept	open	proof	75
+hashes_are_told_right	inSorted	kept	open	proof	75
+hashes_are_told_right	textsInFrozen	kept	open	proof	75
+hashes_are_told_right	sortedKeys	kept	open	proof	75
+hashes_are_told_right	sortedLater	kept	open	proof	75
+hashes_are_told_right	sortedInALoop	kept	open	proof	75
+hashes_are_told_right	sortedByLinq	kept	open	proof	90
+hashes_are_told_right	counted	kept	open	proof	75
+hashes_are_told_right	hasOne	kept	open	proof	75
+hashes_are_told_right	onlyCounted	kept	open	proof	75
+words_for_the_machine_and_the_thread	RuntimeHelpers.GetHashCode place with random	kept	open	proof	75
+words_for_the_machine_and_the_thread	[| 1 |].GetHashCode() with random	kept	open	proof	75
+whatever_gets_called_behind_your_back_counts	c6	needs files	open	proof	75
+whatever_gets_called_behind_your_back_counts	e6	needs files	open	proof	75
+whatever_gets_called_behind_your_back_counts	h2	needs files threads waits	open	proof	75
+everyday_functions_stay_kept	caught	kept	open	proof	75
+everyday_functions_stay_kept	handedDictionary3	kept	open	proof	75
+everyday_functions_stay_kept	handedList4	kept	open	proof	75
+everyday_functions_stay_kept	handedMap	kept	open	proof	75
+everyday_functions_stay_kept	handedSet	kept	open	proof	75
+everyday_functions_stay_kept	hello3	kept	open	proof	75
+everyday_functions_stay_kept	mapped	kept	open	proof	75
+everyday_functions_stay_kept	mapped2	kept	open	proof	75
+everyday_functions_stay_kept	shownObject	kept	open	proof	75
+everyday_functions_stay_kept	streamed3	kept	open	proof	75
+samples_are_told_right	threads.fs awaited	needs threads	open	proof	75
+samples_are_told_right	threads.fs awaitedInLoop	needs threads	open	proof	75
+samples_are_told_right	threads.fs stops	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs stopsAfterwards	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs stopsWithin	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs stopsConfigured	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs stopsForValue	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs asksAgent	needs threads waits	open	proof	75
+samples_are_told_right	threads.fs tellsAgent	needs threads	open	proof	75
+samples_are_told_right	ends.fs runsElsewhere	needs threads waits	open	proof	75
+samples_are_told_right	ends.fs races	needs threads	open	proof	75
+samples_are_told_right	library.fs hashOfPoint	kept	open	proof	75
+samples_are_told_right	library.fs inATable	kept	open	proof	75
+samples_are_told_right	library.fs Greeter.Printed	kept	open	proof	75
+samples_are_told_right	library.fs dictLookup	kept	open	proof	75
+samples_are_told_right	library.fs setHasOne	kept	open	proof	75
+samples_are_told_right	library.fs listConcat	kept	open	proof	75
+samples_are_told_right	library.fs intoText	kept	open	proof	75
+samples_are_told_right	library.fs goesOn	kept	open	proof	75
+samples_are_told_right	library.fs goesOnLoud	needs prints	open	proof	75
+samples_are_told_right	library.fs holderSays	needs clock	open	proof	75
+samples_are_told_right	library.fs awaited	needs waits	open	proof	75
+samples_are_told_right	library.fs inMemory	kept	open	proof	75
+samples_are_told_right	library.fs watchesAndTells	needs files prints waits	open	proof	75
+samples_are_told_right	errors.fs b16	kept	open	proof	75
+samples_are_told_right	errors.fs b17	kept	open	proof	75
+samples_are_told_right	handed.fs viaQuiet	kept	open	proof	75
+samples_are_told_right	handed.fs ordinary	kept	open	proof	75
+samples_are_told_right	handed.fs background	needs threads	open	proof	75
+samples_are_told_right	handed.fs namesOnly	kept	open	proof	75
+samples_are_told_right	asked.fs bornText	kept	open	proof	75
+samples_are_told_right	asked.fs startsQuiet	kept	open	proof	75
+samples_are_told_right	asked.fs listens	needs process	open	proof	75
+samples_are_told_right	asked.fs nobodyListens	needs process	open	proof	75
+samples_are_told_right	library.fs hashOfCombined	needs random	open	proof	104
+samples_are_told_right	library.fs hashOfTuple	needs random	open	proof	104
+samples_are_told_right	library.fs hashOfId	kept	open	proof	104
+samples_are_told_right	library.fs makesThem	kept	open	proof	104
+samples_are_told_right	library.fs setsForAll	needs process	open	proof	104
+samples_are_told_right	library.fs watches	needs files	open	proof	104

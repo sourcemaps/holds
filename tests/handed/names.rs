@@ -52,6 +52,9 @@ pub fn n_match(v: Option<u8>) -> u8 {
 
 // Two with one name in one line
 pub mod left { pub fn r_same() -> u8 /* holds: 1 */ { 1 } } pub mod right { pub mod deep { pub fn r_same() -> u8 /* holds: 2 */ { 2 } } }
+// The second one begins in the line of the first one
+pub mod one { pub fn r_split() -> u8 /* holds: 1 */ { 1 } } pub mod two { pub mod deep { pub
+fn r_split() -> u8 /* holds: 2 */ { 2 } } }
 pub fn r_both() -> u8 /* holds: 3 */ { left::r_same() + right::deep::r_same() }
 
 // Functions that are called like the one that they call

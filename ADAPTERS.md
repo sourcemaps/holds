@@ -18,7 +18,7 @@ dist/holds check examples/java/first/src/Shelf.java
 python3 judge.py "$PWD/dist/holds" examples/java     # compares with expected.jsonl
 ```
 - The solver lies in `toolchain/libz3.so`, which isn't in git. `./get-z3.sh` fetches it, or set `HOLDS_Z3=FILE`. Without it, less gets decided and a few tests fail.
-- `HOLDS_CACHE=folder` says where things are saved between two calls. `HOLDS_WHY=1` prints where a proof gave up.
+- `HOLDS_CACHE=folder` says where things are saved between two calls. It has to be yours, and nobody else may write into it. If there are other things in it, `holds` takes a folder `holds` in there. `HOLDS_WHY=1` prints where a proof gave up.
 - **Read `src/lang/toy.rs` first.** It's a whole language part with a reader for a made-up language, with nothing from LLVM in it, and with tests. Copy what you need. `src/lang/rust/` is one for a real language, thin so far.
 - For Rust, there's more in `src/lang/rust/NOTES.md` and in `DESIGN.md`.
 
@@ -51,9 +51,17 @@ The core answers `{"file": "a.x", "function": "half", .., "needs": [], "open": n
 - `named`: the files that somebody asked about. Empty: the whole project. You may hand over more than that; what nobody asked about isn't shown.
 - `changed`: these files aren't the same as at the last look, **whatever their times and sizes say**.
 - After any number of changes the `Look` has to be the same as if the project had just been opened. If a file doesn't compile right now, old answers must not stay.
+- What you remember about folders and files that no `look` hands you, such as which manifests link a file, has to go in `Language::forget`. `serve` calls it whenever a file is new or gone, or isn't a source file.
+- You needn't look for files that no build takes along. `check` and `serve` both do that for all languages (`src/asked.rs`): for whatever has a `holds:` and isn't in the `Look`, they ask once by name, and then say that nobody has read it. The same goes for a file without a `holds:` that names
+  a function with a limit on its inputs. If a file of your language can be used on its own and still call another one, say in `Language::borrows` which names it may have from elsewhere, and in which line. `vec![]`, the default, means that this can't be.
+  For that, `Language::notation` says how your language writes comments and texts (`src/lang/plain.rs`), because names in there are no calls. What has no end counts as code.
+- If you find out by yourself that nobody builds a file that calls something with a limit, say it with `asked::nobodys`: that's one line for a file, and not one for each call. And which folders a build makes is in one place for all, `plain::is_made`.
+- A file's name can have anything in it, also a line break. In JSON that's fine. If you print one yourself (to `stderr`, for instance), or write one into a text that gets split into lines, it can pretend to be another line.
 - Hand over the same `Arc` for units and sources that haven't changed. The core knows them by their address and doesn't look at them again.
-- Proofs are kept between two calls, under a number for everything that they lean on. What you put into units, `Outside`, `Listed` counts by itself. For `bodies` see `Bodies::mark`.
+- Proofs are kept between two calls, under a number for everything that they lean on. What you put into units, `Outside`, `Listed` counts by itself. For `bodies` see `Bodies::mark`: once `find` couldn't
+  read something that should be there, it has to say `None`. What you write into the cache yourself goes through `keep_text` and `kept_text` (`src/core/saved.rs`), or a file that was only half written counts for ever.
 - If your part breaks down or runs out of stack, the program begins again, and after the second time it says so for the whole project. So it's better to catch what you can (`std::panic::catch_unwind`) and to give a function `hidden`.
+- If `holds` gets ended, by whatever it may be, `src/below.rs` ends whatever you have started, and what that has started. So don't give a compiler a session of its own (`setsid`). If your part ends by itself, it still has to end its resident compiler.
 - A project's own scripts never run outside of what the compiler itself needs. Write only into the folder `kept`, and there into one with your language's name.
 
 **`Look`**, part by part:
@@ -67,6 +75,7 @@ The core answers `{"file": "a.x", "function": "half", .., "needs": [], "open": n
 | `loose` | Lines with `holds:` about something that belongs to no function. They end as errors with a reason |
 | `sources` | For each source file all names in it with their lines, see *census* |
 | `troubles` | What doesn't compile, and lines that can't be read, with file and line. `is_note`: only something to know |
+| `is_helpless` | Nothing of your language works here, because the compiler is missing. The core says that once for all projects, and opens this one anew the next time |
 | `shown` | If your names are made for a linker: how people write them. Only for reasons |
 
 **`Listed`**: `name` as people say it (`Shelf::half`, `Shelf.half`), unique in its file; `first` and `last` line; `bodies`, the names of its functions in the units.
@@ -127,9 +136,14 @@ bytes from the beginning of the value (`Loaded`), or the address of the whole va
   `open` means: it works with something that somebody else has opened, and nobody can say what that is.
 - **`open`**: a reason why it may need more. Say it also if its answer can have a function inside that wasn't handed to it in this call.
 - **`calls_handed`**: it may call functions that it gets, or that lie in what it gets. **`true` is the safe choice.** With `true`, `list.forEach(print)` needs `prints`, and a function that hands on something from its own inputs is open.
-- **`does`**, for proofs. `Anything` is always right. `Answers`: it changes nothing. `Crashes`: always, and then its needs don't count, because what a crash does on its way isn't what the function does. `Ends`, `Room`, `Frees`,
+- **`does`**, for proofs. `Anything` is always right. `Answers`: it changes nothing. `Crashes`: always, and it does nothing else on its way. If you say `needs`, `open` or `calls_handed` as well, it counts as
+  `Anything`, because somebody may catch the crash. `Ends`, `Room`, `Frees`,
   `Resizes`, `ComparesBytes`, `Nothing`, `Undefined` as they stand there.
+- **`does_no_more`**: with `open` or `calls_handed`, code may run that nobody knows, and that can change everything. So the core takes `Answers` and `Nothing` for `Anything` then. If nothing runs there, or only what it needs isn't
+  clear, as with .NET's `FileInfo.FullName`, say `does_no_more: true`. `false` is the safe choice.
 - An `Outside` counts more than a body with the same name, unless that body is `is_ours`.
+- **If two of these contradict each other, the more careful one counts** (`is_consistent` in `src/core/program.rs`): the core takes such a function for `Anything`. `Room` and `Frees` are only for what does nothing else. An allocator that calls what
+  it's handed, or that runs code of others, isn't one of those.
 
 **Decide by whole names, never by how one begins.** `panic_log` isn't `panic`, and a project may have its own `System`. This was the most frequent way to a wrong "fine" in the two older versions.
 

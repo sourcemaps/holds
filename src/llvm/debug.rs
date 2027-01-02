@@ -18,6 +18,11 @@ impl<'a> Metadata<'a> {
         Parts(self.lines.get(id as usize).copied().unwrap_or(""))
     }
 
+    /// From there to what it stands in (`scope`), and on. In a right text that comes to an end long before the limit.
+    fn chain(&self, from: Option<u32>, up: &str) -> impl Iterator<Item = Parts<'a>> {
+        std::iter::successors(from.map(|one| self.get(one)), move |one| one.id(up).map(|one| self.get(one))).take(10_000)
+    }
+
     /// The numbers in `!{!1, !2, null}`
     pub fn list(&self, id: Option<u32>) -> Vec<Option<u32>> {
         let Some(id) = id else { return vec![] };
@@ -114,15 +119,8 @@ impl<'a, 'd> Types<'a, 'd> {
 
     /// `core::option` for something in there.
     pub fn scope(&self, id: Option<u32>) -> String {
-        let (mut names, mut at) = (vec![], id);
-        while let Some(id) = at.filter(|_| names.len() < 40) {
-            let one = self.metadata.get(id);
-            if one.is("DIFile") || one.is("DICompileUnit") {
-                break;
-            }
-            names.push(one.text("name"));
-            at = one.id("scope");
-        }
+        let within = self.metadata.chain(id, "scope").take_while(|one| !one.is("DIFile") && !one.is("DICompileUnit"));
+        let mut names: Vec<&str> = within.take(40).map(|one| one.text("name")).collect();
         names.reverse();
         names.join("::")
     }
@@ -135,7 +133,15 @@ impl<'a, 'd> Types<'a, 'd> {
         // It may have itself inside, so it gets its number first
         let number = self.unknown(0, "");
         self.known.insert(id, number);
-        let one = self.make(id);
+        let mut one = self.make(id);
+        // Nobody can look into this, but its name says which closures are in there, and nothing else does: `MaybeUninit<main::{closure_env#0}>`
+        let name = self.metadata.get(id).text("name");
+        if let Type::Unknown { size, .. } = one
+            && ["{closure", "{async_", "{gen_", "{coroutine"].iter().any(|one| name.contains(one))
+        {
+            let ty = self.add(one);
+            one = Type::Struct { name: name.into(), size, fields: vec![Field { name: "".into(), at: 0, ty }] };
+        }
         self.all[number as usize] = one;
         number
     }
@@ -408,17 +414,38 @@ impl<'a, 'd> Places<'a, 'd> {
         at as u32
     }
 
+    /// Does Rust's own library make a number of an address here (`addr()`, a `transmute`, `offset_from`)? By Rust's rules, nobody may get back to the address by that. Only `expose_provenance` says that one may, and
+    /// so does every `as usize` in the project. Whoever asks for `addr()` in the project's own text has the number as well. Rust's documentation says that he can't get back by it, but without optimizing he does, as with two
+    /// addresses that get compared (core-found 95), so that counts. Whoever hashes an address hands its number to a hasher, and that may be anybody's: nothing in Rust's documentation says that he can't get back by it, so that counts too.
+    /// For the number behind `!dbg`.
+    pub fn only_looks(&self, id: u32) -> bool {
+        let Some((file, name)) = self.in_library(self.metadata.get(id).id("scope")) else { return false };
+        // Who has asked for the number: the first one that doesn't just hand it on. `None` at the end: `addr` stands there by itself, and anybody may call that
+        let mut hands_on = self.metadata.chain(Some(id), "inlinedAt").map(|one| self.in_library(one.id("scope"))).skip_while(|one| one.is_some_and(|one| ["addr", "map_addr"].contains(&one.1.split('<').next().unwrap_or(""))));
+        if hands_on.next().flatten().is_none() {
+            return false;
+        }
+        // It was put into a function that was put into another one
+        let hashes = self.metadata.chain(Some(id), "inlinedAt").any(|one| self.in_library(one.id("scope")).is_some_and(|one| one.0.starts_with("library/core/src/hash/")));
+        file.starts_with("library/") && !name.is_empty() && !name.starts_with("expose_") && !hashes
+    }
+
+    /// The file and the name of the function that this stands in, if it's one of Rust's own library. Until 1.86, the whole path stands in the name of the file, `/rustc/HASH/library/core/src/ptr/mod.rs`.
+    fn in_library(&self, scope: Option<u32>) -> Option<(&'a str, &'a str)> {
+        let function = self.metadata.chain(scope, "scope").find(|one| one.is("DISubprogram"))?;
+        let file = self.metadata.get(function.id("file")?);
+        let (folder, name) = (file.text("directory"), file.text("filename"));
+        let (compiler, name) = match name.strip_prefix("/rustc/") {
+            Some(rest) => rest.split_once('/')?,
+            None => (folder.strip_prefix("/rustc/")?, name),
+        };
+        (compiler.len() == 40 && compiler.bytes().all(|one| one.is_ascii_hexdigit())).then(|| (name, function.text("name")))
+    }
+
     /// The file that a block or a function stands in.
     fn file_of_scope(&mut self, id: Option<u32>) -> u32 {
-        let mut at = id;
-        while let Some(id) = at {
-            let one = self.metadata.get(id);
-            if let Some(file) = one.id("file") {
-                return self.file(Some(file));
-            }
-            at = one.id("scope");
-        }
-        0
+        let file = self.metadata.chain(id, "scope").find_map(|one| one.id("file"));
+        self.file(file)
     }
 
     /// For the number behind `!dbg`: of a place, or of a function.
@@ -426,11 +453,8 @@ impl<'a, 'd> Places<'a, 'd> {
         if let Some(&known) = self.known.get(&id) {
             return known;
         }
-        let mut one = self.metadata.get(id);
         // Something that was put into this function stands where it was put in
-        while let Some(outer) = one.id("inlinedAt") {
-            one = self.metadata.get(outer);
-        }
+        let one = self.metadata.chain(Some(id), "inlinedAt").last().unwrap_or(Parts(""));
         let file = if one.is("DILocation") { self.file_of_scope(one.id("scope")) } else { self.file(one.id("file")) };
         let place = Place { file, line: one.number("line") as u32 };
         self.known.insert(id, place);

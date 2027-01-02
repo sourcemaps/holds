@@ -1,0 +1,370 @@
+clock | DateTime.Now
+clock | DateTime.UtcNow.Ticks
+clock | DateTimeOffset.Now
+clock | DateTime.Today
+clock | Stopwatch.StartNew()
+clock | Environment.TickCount64
+clock | TimeProvider.System.GetUtcNow()
+clock | (let t = TimeProvider.System in t.GetTimestamp())
+clock | DateOnly.FromDateTime(DateTime.Now)
+clock | Stopwatch.GetTimestamp()
+clock | (let s = Stopwatch() in s.Start(); s.ElapsedMilliseconds)
+ | DateTime(2020, 1, 1).AddDays 3.0
+ | DateTime(2020, 1, 1).DayOfWeek
+ | DateTime(2020, 1, 1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+ | TimeSpan.FromDays 3.0
+ | (DateTime(2020, 1, 1) - DateTime(2019, 1, 1)).TotalDays
+clock | DateTime(2020, 1, 1).ToLocalTime()
+clock | TimeZoneInfo.Local
+clock | DateTime(2020, 1, 1).ToUniversalTime()
+clock | DateTimeOffset(DateTime(2020, 1, 1))
+clock | DateTime.FromFileTime 100L
+clock | DateTime(2020, 1, 1).ToString("o")
+ | DateTime(2020, 1, 1).ToString("s")
+ | DateTime(2020, 1, 1).ToString("yyyy")
+clock | DateTime(2020, 1, 1).ToString("zzz")
+clock | DateTime(2020, 1, 1).ToString("K")
+clock | DateTime.Parse "2020-01-01"
+clock | DateTime.Parse("2020-01-01", CultureInfo.InvariantCulture)
+clock | DateTime.ParseExact("2020-01-01+01", "yyyy-MM-ddzz", CultureInfo.InvariantCulture)
+clock | DateTimeOffset(DateTime(2020, 1, 1)).ToLocalTime()
+clock | DateTime(2020, 1, 1).ToFileTime()
+clock | TimeZone.CurrentTimeZone
+clock | DateTime(2020, 1, 1).IsDaylightSavingTime()
+clock | $"{DateTime(2020, 1, 1):o}"
+clock | String.Format("{0:zzz}", DateTime(2020, 1, 1))
+clock | (DateTime(2020, 1, 1) : IFormattable).ToString("zzz", null)
+clock | (box (DateTime(2020, 1, 1)) :?> IFormattable).ToString("zzz", null)
+clock | StringBuilder().AppendFormat("{0:o}", DateTime(2020, 1, 1))
+clock | sprintf "%s" (DateTime(2020, 1, 1).ToString("O"))
+clock | (let f = "o" in DateTime(2020, 1, 1).ToString(f))
+clock | DateTime(2020, 1, 1).ToString("\\o K")
+ | DateTime(2020, 1, 1).ToString("\\K")
+ | DateTime(2020, 1, 1).ToString("yyyy 'K'")
+clock | DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Local).ToString("yyyy-MM-ddTHH:mm:ssK")
+random | Random().Next()
+random | Random.Shared.Next()
+random | Guid.NewGuid()
+random | Security.Cryptography.RandomNumberGenerator.GetInt32 5
+random | Path.GetRandomFileName()
+random | "abc".GetHashCode()
+random | hash "abc"
+random | HashCode.Combine(1, 2)
+random | (let h = HashCode() in h.ToHashCode())
+random | Guid.CreateVersion7()
+clock | Guid.CreateVersion7()
+random | (List<int>([ 1; 2 ])).OrderBy(fun _ -> Guid.NewGuid()).First()
+random | Random.Shared.GetItems([| 1; 2 |], 3)
+random | List.randomShuffle [ 1; 2 ]
+random | (Security.Cryptography.Aes.Create()).Key
+random | Security.Cryptography.RSA.Create(2048)
+ | Random(3).Next()
+ | hash 5
+environment | Environment.GetEnvironmentVariable "A"
+environment | Environment.GetEnvironmentVariables()
+environment | Environment.ExpandEnvironmentVariables "%A%"
+arguments | Environment.GetCommandLineArgs()
+arguments | Environment.CommandLine
+folder | Environment.CurrentDirectory
+folder | Directory.GetCurrentDirectory()
+folder | Path.GetFullPath "a"
+folder | FileInfo("a").FullName
+folder | DirectoryInfo("a").Parent
+user | Environment.UserName
+computer | Environment.MachineName
+computer | Dns.GetHostName()
+computer | Environment.ProcessorCount
+computer | Environment.OSVersion
+environment | Path.GetTempPath()
+environment files random | Path.GetTempFileName()
+files user | Environment.GetFolderPath Environment.SpecialFolder.UserProfile
+files | File.Exists "a"
+files | File.ReadAllLines("a").Length
+files | File.ReadLines("a")
+files | File.WriteAllText("a", "b")
+files | File.AppendAllText("a", "b")
+files | File.Delete "a"
+files | Directory.CreateDirectory "a"
+files | Directory.EnumerateFiles "a"
+files | FileInfo("a").Length
+files | FileInfo("a").Exists
+clock files | (FileInfo "a").LastWriteTime
+files | new FileStream("a", FileMode.Open)
+files | new StreamReader("a")
+files | new StreamWriter("a")
+files | File.OpenRead("a")
+files | DriveInfo.GetDrives()
+files | new FileSystemWatcher("a")
+files | Xml.Linq.XDocument.Load("a.xml")
+files | IO.Compression.ZipFile.OpenRead("a.zip")
+files | Reflection.Assembly.LoadFrom("a.dll")
+files | MemoryMappedFiles.MemoryMappedFile.CreateFromFile("a")
+files | File.ReadAllTextAsync("a")
+files | Security.Cryptography.X509Certificates.X509Certificate2("a.pfx", "x")
+files | Process.GetProcesses()
+files | Diagnostics.FileVersionInfo.GetVersionInfo("a")
+files | (new Xml.XmlDocument()).Load("a.xml")
+files | Xml.XmlReader.Create("a.xml")
+network | (new HttpClient()).GetStringAsync("http://a").Result
+network | (new WebClient()).DownloadString("http://a")
+network | (new Sockets.TcpClient()).Connect("a", 80)
+network | new Sockets.Socket(Sockets.SocketType.Stream, Sockets.ProtocolType.Tcp)
+network | Dns.GetHostEntry("a")
+network | (new HttpListener()).Start()
+network | (new NetworkInformation.Ping()).Send("a")
+network | NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+network | new Net.Mail.SmtpClient("a")
+programs | Process.Start("a")
+programs | Process.GetCurrentProcess().Kill()
+programs | (let p = new Process() in p.Start())
+threads | Thread(fun () -> ()).Start()
+threads | Task.Run(fun () -> 1)
+threads | ThreadPool.QueueUserWorkItem(fun _ -> ())
+threads | Parallel.For(0, 3, fun i -> ())
+threads | Async.Start(async { return () })
+threads | new Timer((fun _ -> ()), null, 0, 10)
+threads | [| 1 |].AsParallel().Sum()
+threads | Array.Parallel.iter ignore [| 1 |]
+threads | new Timers.Timer(10.0)
+threads | MailboxProcessor.Start(fun (_: MailboxProcessor<int>) -> async { return () })
+waits | Thread.Sleep 1
+waits | Task.Delay(1).Wait()
+waits | Async.RunSynchronously(Async.Sleep 1)
+waits | (new ManualResetEvent(false)).WaitOne()
+waits | (new SemaphoreSlim(1)).Wait()
+waits | SpinWait.SpinUntil(fun () -> true)
+waits | (let o = obj () in Monitor.Enter o)
+waits | (let o = obj () in lock o (fun () -> 1))
+waits | (new Threading.Barrier(1)).SignalAndWait()
+waits | (new Mutex()).WaitOne()
+keyboard | Console.ReadLine()
+keyboard | stdin.ReadLine()
+keyboard | Console.In.ReadToEnd()
+keyboard | Console.OpenStandardInput()
+keyboard | Console.ReadKey()
+prints | Console.Error.WriteLine "a"
+prints | eprintfn "a"
+prints | stdout.Write "a"
+prints | Console.OpenStandardOutput()
+prints | Debug.WriteLine "a"
+prints | Trace.WriteLine "a"
+prints | printf "%d" 3
+prints | Console.Out.Flush()
+prints | Console.Beep()
+terminal | Console.WindowWidth
+terminal | Console.CursorLeft
+terminal | Console.ForegroundColor <- ConsoleColor.Red
+terminal | Console.Clear()
+terminal | Console.IsOutputRedirected
+process | Environment.CurrentDirectory <- "a"
+process | Environment.SetEnvironmentVariable("a", "b")
+process | Console.SetOut(TextWriter.Null)
+process | CultureInfo.CurrentCulture <- CultureInfo.InvariantCulture
+process | CultureInfo.DefaultThreadCurrentCulture <- CultureInfo.InvariantCulture
+process | AppDomain.CurrentDomain.ProcessExit.Add ignore
+process | Console.CancelKeyPress.Add ignore
+process | Environment.ExitCode <- 3
+exit | exit 3
+exit | Environment.Exit 3
+exit | Environment.FailFast "a"
+ | (3.5).ToString()
+ | (3).ToString("N")
+environment | CultureInfo.CurrentCulture.Name
+ | (3).ToString(CultureInfo.InvariantCulture)
+ | string 3.5
+ | "a".ToUpperInvariant()
+ | "a".ToUpper()
+ | String.Compare("a", "b")
+ | "a".CompareTo "b"
+ | "a".StartsWith "b"
+ | "a".StartsWith("b", StringComparison.Ordinal)
+ | Double.Parse "3.5"
+ | Double.Parse("3.5", CultureInfo.InvariantCulture)
+ | (3.5M).ToString()
+ | (bigint 3).ToString("N")
+ | Comparer<string>.Default.Compare("a", "b")
+ | [| "a"; "b" |].OrderBy(fun x -> x).ToArray()
+ | Array.Sort [| "a"; "b" |]
+ | (List<string>([ "a"; "b" ])).Sort()
+ | SortedDictionary<string, int>().Add("a", 1)
+ | SortedSet<string>([ "a"; "b" ])
+environment | StringComparer.CurrentCulture.Compare("a", "b")
+ | compare "a" "b"
+ | List.sort [ "a"; "b" ]
+ | Array.sort [| "a"; "b" |]
+clock | $"{DateTime.Now:yyyy}"
+ | $"{DateTime(2020, 1, 1):yyyy}"
+ | String.Format("{0:yyyy-MM-dd}", DateTime(2020, 1, 1))
+ | sprintf "%s" (DateTime(2020, 1, 1).ToString("yyyy"))
+ | DateOnly(2020, 1, 1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+ | DateOnly(2020, 1, 1).AddDays 3
+ | TimeOnly(1, 2).ToString()
+ | DateTime.ParseExact("2020-01-01", "yyyy-MM-dd", CultureInfo.InvariantCulture)
+ | TimeSpan.Parse "1:00"
+ | TimeSpan(1, 2, 3).ToString()
+files | TimeZoneInfo.FindSystemTimeZoneById "Europe/Berlin"
+ | TimeZoneInfo.Utc.Id
+ | TimeZoneInfo.ConvertTimeToUtc(DateTime(2020, 1, 1), TimeZoneInfo.Utc)
+clock | DateTime.Now - DateTime(2020, 1, 1)
+clock | PeriodicTimer(TimeSpan.FromSeconds 1.0)
+waits | PeriodicTimer(TimeSpan.FromSeconds 1.0).WaitForNextTickAsync().AsTask().Wait()
+clock | CancellationTokenSource(100)
+ | CancellationTokenSource().Cancel()
+ | Text.Json.JsonDocument.Parse "[1]"
+ | Text.RegularExpressions.Regex.IsMatch("a", "b")
+ | Text.RegularExpressions.Regex("a").Replace("b", "c")
+ | Convert.ToBase64String [| 1uy |]
+ | BitConverter.GetBytes 3
+ | Security.Cryptography.SHA256.HashData [| 1uy |]
+ | Convert.ToInt32 "3"
+ | Uri("http://a/b").Host
+ | WebUtility.UrlEncode "a b"
+ | IPAddress.Parse "1.2.3.4"
+ | (Queue<int>([ 1; 2 ])).Dequeue()
+ | (Stack<int>([ 1; 2 ])).Pop()
+ | (LinkedList<int>([ 1; 2 ])).Count
+ | (PriorityQueue<int, int>()).Count
+ | (Collections.Concurrent.ConcurrentDictionary<int, int>()).GetOrAdd(1, 2)
+ | (Collections.Immutable.ImmutableList.Create(1, 2)).Add 3
+ | (Collections.BitArray 3).Count
+ | Path.Combine("a", "b")
+ | Path.GetExtension "a.b"
+ | Path.GetFileNameWithoutExtension "a.b"
+ | Path.GetRelativePath("/a", "/b")
+folder | Path.GetRelativePath("a", "b")
+ | String.Join(",", [ 1; 2 ])
+ | "a b".Split(' ').Length
+ | Encoding.UTF8.GetString [| 65uy |]
+ | (3).ToString()
+ | Int32.Parse "3"
+ | Enum.Parse(typeof<DayOfWeek>, "Monday")
+ | DayOfWeek.Monday.ToString()
+ | Enum.GetValues(typeof<DayOfWeek>).Length
+ | Math.Round 3.5
+ | Numerics.Complex(1.0, 2.0).Magnitude
+ | Version("1.2").Major
+ | Guid.Empty.ToString()
+ | Guid.Parse "00000000-0000-0000-0000-000000000000"
+ | (new MemoryStream()).Length
+ | (new StringWriter()).Write "a"
+ | (new StreamReader(new MemoryStream([| 65uy |]))).ReadToEnd()
+files | (new StreamWriter(new FileStream("a", FileMode.Create))).Write "a"
+ | Lazy<int>(fun () -> 3).Value
+clock | Lazy<int64>(fun () -> DateTime.Now.Ticks).Value
+prints | (lazy (printfn "a")).Value
+prints | [ 1 ].Select(fun x -> printfn "a"; x).ToList()
+prints | (List<int>([ 1 ])).ForEach(fun x -> printfn "a")
+prints | Array.ConvertAll([| 1 |], fun x -> printfn "a"; x)
+prints | Seq.iter (printfn "%d") [ 1 ]
+prints | Option.iter (printfn "%d") (Some 1)
+prints | Array.Sort([| 2; 1 |], Comparison(fun a b -> printfn "a"; compare a b))
+prints | Text.RegularExpressions.Regex.Replace("a", "a", Text.RegularExpressions.MatchEvaluator(fun m -> printfn "a"; "b"))
+prints | String.Join(",", seq { printfn "a"; yield 1 })
+prints | (Seq.initInfinite (fun x -> printfn "a"; x)) |> Seq.take 2 |> Seq.toList
+prints | (Seq.cache (seq { printfn "a"; yield 1 })) |> Seq.length
+prints | Async.RunSynchronously(async { printfn "a" })
+prints | (task { printfn "a" }).Wait()
+prints | Task.Run(fun () -> printfn "a").Wait()
+prints | (Collections.Concurrent.ConcurrentDictionary<int, int>()).GetOrAdd(1, fun x -> printfn "a"; x)
+prints | (Event<int>() |> fun e -> e.Publish.Add(printfn "%d"); e.Trigger 3)
+prints | (Collections.ObjectModel.ObservableCollection<int>() |> fun c -> c.CollectionChanged.Add(fun _ -> printfn "a"); c.Add 1)
+prints | (let c = new CancellationTokenSource() in c.Token.Register(fun () -> printfn "a") |> ignore; c.Cancel())
+prints | TextWriter.Synchronized(Console.Out).Write "a"
+prints | (use w = new StreamWriter(Console.OpenStandardOutput()) in w.Write "a")
+prints | fprintf stdout "a"
+prints | Console.Out.WriteAsync("a").Wait()
+prints | (ThreadLocal<int>(fun () -> printfn "a"; 3)).Value
+prints | (Dynamic.ExpandoObject() |> fun e -> (e :> ComponentModel.INotifyPropertyChanged).PropertyChanged.Add(fun _ -> printfn "a"); (e :> IDictionary<string, obj>).["a"] <- 3)
+prints | (Linq.Expressions.Expression.Lambda<Action>(Linq.Expressions.Expression.Call(typeof<Console>.GetMethod("WriteLine", [||])))).Compile().Invoke()
+prints | typeof<Console>.GetMethod("WriteLine", [||]).Invoke(null, [||])
+prints | Delegate.Combine(Action(fun () -> printfn "a"), Action(fun () -> ())).DynamicInvoke()
+prints | (Action(fun () -> printfn "a")).Invoke()
+prints | (Action(fun () -> printfn "a")).BeginInvoke(null, null)
+prints | Console.WriteLine(3)
+prints | (Console.Error : TextWriter).Write 'c'
+prints | (Console.WriteLine : string -> unit) "a"
+prints | stdout.Flush()
+prints | Console.Write("{0}", 3)
+prints | (new ConsoleTraceListener()).Write "a"
+waits | (let t = Task.Delay 5 in t.Wait())
+waits | (task { do! Task.Delay 5 }).Wait()
+waits | Task.WhenAll([| Task.Delay 5 |]).Wait()
+waits | Task.WaitAll(Task.Delay 5)
+waits | Task.WaitAny(Task.Delay 5)
+waits | (let t = Thread(fun () -> ()) in t.Start(); t.Join())
+waits | (new Collections.Concurrent.BlockingCollection<int>()).Take()
+waits | (new CountdownEvent(1)).Wait()
+waits | (new EventWaitHandle(false, EventResetMode.AutoReset)).WaitOne 5
+waits | Async.Sleep 5 |> Async.RunSynchronously
+computer | Runtime.InteropServices.RuntimeInformation.OSDescription
+computer | Process.GetCurrentProcess().Id
+computer | Environment.WorkingSet
+computer | GC.GetTotalMemory false
+computer | Environment.ProcessId
+computer | (Environment.GetEnvironmentVariables().Count; Environment.Version)
+environment | CultureInfo.CurrentUICulture.Name
+environment | RegionInfo.CurrentRegion
+process | Thread.CurrentThread.CurrentCulture <- CultureInfo.InvariantCulture
+process | Console.OutputEncoding <- Encoding.UTF8
+process | Console.Title <- "a"
+process | Thread.CurrentThread.Priority <- ThreadPriority.Highest
+process | GC.Collect()
+process | Runtime.GCSettings.LatencyMode <- Runtime.GCLatencyMode.Batch
+process | Trace.Listeners.Clear()
+process | Text.RegularExpressions.Regex.CacheSize <- 3
+network | (new HttpClient()).GetAsync("http://a")
+network | (new HttpClient()).Send(new HttpRequestMessage())
+network | WebRequest.Create("http://a").GetResponse()
+network | (new Sockets.UdpClient()).Send([| 1uy |], 1, "a", 3)
+network | (new Sockets.TcpListener(IPAddress.Any, 3)).Start()
+network | (new Net.WebSockets.ClientWebSocket()).ConnectAsync(Uri "ws://a", CancellationToken.None)
+network | Dns.GetHostAddresses "a"
+files | (File.OpenWrite "a").WriteByte 3uy
+files | File.Open("a", FileMode.Open).Length
+files | Directory.GetFiles(".", "*.fs").Length
+files | (DirectoryInfo "a").GetFiles()
+clock files | File.SetLastWriteTime("a", DateTime(2020, 1, 1))
+files | File.GetLastWriteTimeUtc "a"
+files | (FileInfo "a").Delete()
+files | (FileInfo "a").OpenText()
+files | (DirectoryInfo "a").Exists
+clock files | Directory.GetLastWriteTime "a"
+files | Directory.SetCurrentDirectory "a"
+process | Directory.SetCurrentDirectory "a"
+files | Directory.GetParent("a").Exists
+environment files random | Directory.CreateTempSubdirectory()
+files | Path.Exists "a"
+files | File.ReadLinesAsync "a"
+files | File.OpenHandle "a"
+files | File.CreateSymbolicLink("a", "b")
+files | File.ReadAllText("a", Encoding.UTF8)
+files | (new Diagnostics.TextWriterTraceListener("a")).Write "b"
+files | Formats.Tar.TarFile.ExtractToDirectory("a", "b", true)
+files | (new Data.DataSet()).ReadXml("a")
+files | Text.Json.JsonSerializer.Deserialize<int>(File.OpenRead "a")
+programs | Process.Start("a", "b").WaitForExit()
+programs | Process.Start(ProcessStartInfo "a")
+network | (new Net.WebSockets.ClientWebSocket()).ConnectAsync(Uri "ws://a", CancellationToken.None).Wait()
+network | (new Net.WebSockets.ClientWebSocket()).SendAsync(ArraySegment<byte>(), Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None)
+network | (new HttpMessageInvoker(new SocketsHttpHandler())).SendAsync(new HttpRequestMessage(), CancellationToken.None)
+network | (new HttpMessageInvoker(new SocketsHttpHandler())).Send(new HttpRequestMessage(), CancellationToken.None)
+network | Quic.QuicConnection.ConnectAsync(new Quic.QuicClientConnectionOptions())
+network | (new Mail.SmtpClient("a")).Send("a", "b", "c", "d")
+network | (new Mail.SmtpClient("a")).SendMailAsync("a", "b", "c", "d")
+network | (new Security.SslStream(new Sockets.NetworkStream(null))).AuthenticateAsClient("a")
+network | (new Sockets.TcpClient()).ConnectAsync("a", 80)
+network | (new Sockets.TcpClient("a", 80)).GetStream()
+network | (null: Sockets.NetworkStream).ReadByte()
+network | (null: Sockets.Socket).Receive([| 1uy |])
+network | (new Sockets.Socket(Sockets.SocketType.Stream, Sockets.ProtocolType.Tcp)).ConnectAsync("a", 80)
+network | (new HttpClientHandler())
+network | (new HttpClient()).DeleteAsync "http://a"
+network | FtpWebRequest.Create("ftp://a").GetRequestStream()
+network | (new WebClient()).DownloadFile("http://a", "b")
+network | Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<int>(new HttpClient(), "http://a")
+network | (new HttpListener()).GetContext()
+network | (null: HttpListenerContext).Response.OutputStream.WriteByte 3uy
+network | (new Xml.XmlUrlResolver()).GetEntity(Uri "http://a", null, null)
+files | File.ReadAllLinesAsync "a"
+files | File.WriteAllLinesAsync("a", [ "b" ])
+files | File.AppendAllTextAsync("a", "b")

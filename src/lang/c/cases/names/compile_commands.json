@@ -1,0 +1,3 @@
+[{"directory": ".", "file": "src/a.c", "arguments": ["cc", "-fcommon", "-c", "src/a.c"]},
+ {"directory": ".", "file": "src/b.c", "arguments": ["cc", "-fcommon", "-c", "src/b.c"]},
+ {"directory": ".", "file": "src/c.c", "arguments": ["cc", "-fcommon", "-c", "src/c.c"]}]

@@ -76,7 +76,8 @@ with moment.folder("text") as top:
                 if name not in theirs: bad.append(f"{name}: no answer"); continue
                 # `pub \n static` hides from `LazyLock` that nobody changes it, and a blank line can come between a line of ours and its function
                 is_careful = [plain(one) for one in what[:2]] == [plain(one) for one in theirs[name][0][:2]] and is_blank or str(theirs[name][0][1]).startswith("calls a function from a place")
-                if plain(theirs[name][0]) != plain(what) and not is_careful: bad.append(f"{name}: {what} -> {theirs[name][0]}")
+                # Which of several reasons is said for being open may hang on the lines
+                if plain(theirs[name][0]) != plain(what) and not is_careful and not (theirs[name][0][1] and what[1] and [plain(one) for one in theirs[name][0][::2]] == [plain(one) for one in what[::2]]): bad.append(f"{name}: {what} -> {theirs[name][0]}")
                 left = list(theirs[name][1])
                 for line, about, verdict in calls:
                     mine = [each for each in left if each[0] in where[line] and each[1] == about]
@@ -84,7 +85,7 @@ with moment.folder("text") as top:
                     if verdict == "unsure" and any(each[2] == "mistake" for each in mine): continue  # in lines of their own, more gets decided
                     if mine and verdict != "unsure" and min(WORST.index(each[2]) for each in mine) == 1: careful += 1; continue
                     # Two constants in one line give whoever uses them an `ok`, too. In lines of their own they only answer for themselves, and there it's still said
-                    if not mine and verdict == "ok" and any(f" {about}, and nobody knows" in str(each[3]) for name, each, _ in new if name[0].startswith("value ")): careful += 1; continue
+                    if not mine and verdict == "ok" and any(each[1] == about and each[2] != "ok" for name, _, its in new if name[0].startswith("value ") for each in its): careful += 1; continue
                     if not mine and is_blank and about.startswith("gives") or is_value and any(each[2] == verdict for each in mine): continue
                     if not mine or min(WORST.index(each[2]) for each in mine) != WORST.index(verdict): bad.append(f"{name} line {line} {about}: {verdict} -> {mine}, at {sorted(where[line])}")
             new, old = ([one for one in all if one[0][0] != "_::inner" and not one[0][0].startswith("value ")] for all in (new, old))

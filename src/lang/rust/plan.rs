@@ -1,7 +1,10 @@
 //! What there is to compile, and how. Cargo knows that, so it runs once, in a folder of ours, and a script in the place of the compiler writes down what
 //! it gets called with. After that, nobody needs cargo until something changes that it cares about.
 
-use super::build::{sources_in, stamp};
+use super::build::{may_say, sources_in, stamp, text_of};
+use super::settings::{self, Settings};
+use super::watch::{Watched, tool};
+use crate::lang::walk;
 use rustc_hash::FxHashSet;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,7 +16,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// One crate, and what cargo tells the compiler about it.
 #[derive(Clone, Default, Debug)]
@@ -45,6 +48,11 @@ impl Call {
     pub fn is_macro(&self) -> bool {
         self.args.windows(2).any(|two| two == ["--crate-type", "proc-macro"])
     }
+
+    /// Does nothing else ever get to what's in there? Then it's a program of its own: a `main`, an example or a test.
+    pub fn is_program(&self) -> bool {
+        self.args.iter().any(|one| one == "--test") || self.args.windows(2).any(|two| two == ["--crate-type", "bin"]) || self.args.iter().any(|one| one == "--crate-type=bin")
+    }
 }
 
 #[derive(Clone, Default)]
@@ -68,41 +76,75 @@ pub struct Plan {
     pub only_debug_unwinds: bool,
     /// The stems of macros that may write something else for a debug build.
     pub debug_macros: Vec<String>,
+    /// Variables that the project's settings have for the compiler, and that it doesn't get here. Who reads one of them would become something else.
+    pub left_out: Vec<String>,
+    /// The stems of macros that look at variables whose names they get from others.
+    pub asking_macros: Vec<String>,
     /// Why cargo hasn't come to its end.
     pub trouble: Option<String>,
     /// The stems of those that are only here for the others to use, see `Plan::on_top_of`.
     pub known: FxHashSet<String>,
 }
 
+/// Everything that cargo hands to a compiler goes through here, also what it only runs to ask something. `@name` is a file with more options for the
+/// compiler, wherever it stands, and `-name` is an option. So neither gets through as a name, and what isn't an ordinary file isn't a source.
+/// Build scripts and macros have this program from cargo as well. What those ask the compiler is their own, and it gets its real answer.
 const SCRIPT: &str = r#"#!/bin/sh
 rustc="$1"; shift
 unset RUSTC_BOOTSTRAP
-crate=""; emit=""; mark=""; folder=""; src=""; prev=""
+# Not out of a variable: the project's `.cargo/config.toml` can set each of them
+plan="${0%/*}/calls"
+# Nobody hears what cargo says about a program that doesn't work, and so it's written down
+refuse() { printf '%s\0%s\0' "$1" "$2" >> "$plan/refused"; echo "holds: $2" >&2; exit 1; }
+crate=""; src=""; has=""; held=""
+for a in "$@"; do
+    shift
+    # What `run_cargo` forbids cargo, cargo forbids the compiler, and that one doesn't know the word if it's no nightly
+    case "$a" in -Zallow-features=*) continue ;; esac
+    if [ -n "$has" ]; then
+        [ "$held" != --crate-name ] || crate="${crate:-$a}"
+        # Right before this, cargo puts the source, whatever that's called
+        case "$a" in --error-format=*)
+            if [ -z "$src" ] && [ -n "$crate" ] && [ "$crate" = "${CARGO_CRATE_NAME:-}" ] && { [ "$held" = "${held#-}" ] || [ -e "$held" ]; }; then
+                case "$held" in [-@]*) held="./$held" ;; esac
+                src="$held"
+            fi ;;
+        esac
+        set -- "$@" "$held"
+    fi
+    has=1; held="$a"
+done
+set -- "$@" "$held"
+# Cargo says twice which crate it compiles, and it calls it `___` if it only asks for something. It's the only one that does
+case "$crate" in "${CARGO_CRATE_NAME:-___}" | ___) ;; *) exec "$rustc" "$@" ;; esac
+emit=""; mark=""; folder=""; prev=""
 for a in "$@"; do
     case "$prev" in
-        --crate-name) crate="$a" ;;
         -C) case "$a" in extra-filename=*) mark="${a#extra-filename=}" ;; esac ;;
         --out-dir) case "$a" in */out) folder="${a%/out}" ;; esac ;;
     esac
-    case "$a" in
-        --emit=*) emit="${a#--emit=}" ;;
-        -*) ;;
-        *.rs) src="$a" ;;
-    esac
+    case "$a" in @*) refuse name "$a" ;; --emit=*) emit="${a#--emit=}" ;; esac
     prev="$a"
 done
-if [ "${crate:-___}" = "___" ] || [ -z "$emit" ] || [ -z "$src" ]; then
+if [ "$crate" = "___" ] || [ -z "$emit" ]; then
     exec "$rustc" "$@"
 fi
+[ -n "$src" ] || for a in "$@"; do case "$a" in -*) ;; *.rs) src="$a" ;; esac; done
+[ -n "$src" ] || refuse source "$crate"
+case "$src" in *"
+"*) refuse name "$src" ;; esac
+[ ! -e "$src" ] || [ -f "$src" ] || refuse file "$src"
 # Since 1.100, all build scripts have the same name, and only the folder's says which one it is
 [ -n "$mark" ] || [ -z "$folder" ] || mark="-${folder##*/}"
+# A name can be anything, such as `../../x`. The compiler says what's wrong with that one, and nothing gets written anywhere else
+case "$crate$mark" in */*) exec "$rustc" "$@" ;; esac
 # Only what cargo runs itself (build scripts, macros, and what they need) has to be there. `holds` compiles all the others, and cargo takes our word for
 # it. Nothing comes out, so it asks for all of them every time
-case "$emit" in *link*) into="$HOLDS_PLAN" ;; *) into="$HOLDS_PLAN/now" ;; esac
-{ printf '%s\0%s\0' "$rustc" "$PWD"; for a in "$@"; do printf '%s\0' "$a"; done; } > "$into/$crate$mark.call"
+case "$emit" in *link*) into="$plan" ;; *) into="$plan/now" ;; esac
+{ printf '%s\0%s\0%s\0' "$rustc" "$PWD" "$src" && for a in "$@"; do printf '%s\0' "$a" || exit 1; done; } > "$into/$crate$mark.call" || exit 1
 # A shell forgets the variables that it has no name for, such as `CARGO_BIN_EXE_with-dash`
-cat "/proc/$$/environ" > "$into/$crate$mark.env"
-[ "$into" = "$HOLDS_PLAN" ] || exit 0
+PATH="/usr/bin:/bin:$PATH" cat "/proc/$$/environ" > "$into/$crate$mark.env" || [ ! -e "/proc/$$/environ" ] || exit 1
+[ "$into" = "$plan" ] || exit 0
 exec "$rustc" "$@"
 "#;
 
@@ -123,14 +165,18 @@ fn age(one: &Path) -> Option<Duration> {
 /// A folder for this project. Nobody else throws away what's left of projects that are gone, or that nobody has worked on for a month.
 pub fn begin_in(kept: &Path, root: &Path) {
     let all = kept.parent().map(std::fs::read_dir).into_iter().flatten().flatten().flatten().map(|one| one.path());
-    for one in all.filter(|one| one != kept && one.file_name().is_some_and(|name| name.as_bytes().starts_with(b"rust-"))) {
-        let is_gone = std::fs::read(one.join(OF)).is_ok_and(|root| !root.is_empty() && !Path::new(OsStr::from_bytes(&root)).try_exists().unwrap_or(true));
+    // `HOLDS_CACHE` can be any folder, and somebody's `rust-book` in there isn't ours
+    let is_ours = |name: &str| name.strip_prefix("rust-").map(|one| one.strip_suffix(".gone").unwrap_or(one)).is_some_and(|one| one.len() == 16 && one.bytes().all(|one| one.is_ascii_hexdigit()));
+    for one in all.filter(|one| one != kept && !one.is_symlink() && one.file_name().and_then(OsStr::to_str).is_some_and(is_ours)) {
+        let is_gone = walk::read(&one.join(OF)).is_ok_and(|root| !root.is_empty() && !Path::new(OsStr::from_bytes(&root)).try_exists().unwrap_or(true));
         // Without a name in it, somebody may have begun it just now
         if is_gone || [&one, &one.join(OF), &one.join("ir")].into_iter().filter_map(|one| age(one)).all(|one| one > MONTH) {
             throw_away(&one);
         }
     }
-    let _ = std::fs::create_dir_all(kept).and_then(|_| std::fs::write(kept.join(OF), root.as_os_str().as_bytes()));
+    // What the compiler gets called with has all variables in it, and some of them may be secret
+    let for_us = || std::fs::set_permissions(kept, std::fs::Permissions::from_mode(0o700));
+    let _ = std::fs::create_dir_all(kept).and_then(|_| for_us()).and_then(|_| std::fs::write(kept.join(OF), root.as_os_str().as_bytes()));
 }
 
 /// Waits until nobody else works in this folder. Two at the same time would take away from each other what they've just written.
@@ -183,12 +229,18 @@ pub fn hash_of_env() -> u64 {
     hash(all.into_iter().collect::<String>().as_bytes())
 }
 
-/// Cargo or the compiler. The ones in the PATH may be rustup's, and those would first get whatever the project's `rust-toolchain.toml` asks for, such as
-/// the sources of the library, and bring the whole toolchain up to date for it. Asking changes nothing on this machine.
-pub fn tool(program: impl AsRef<OsStr>, folder: &Path) -> Command {
-    let mut command = Command::new(program);
-    command.current_dir(folder).env("RUSTUP_AUTO_INSTALL", "0");
+/// Cargo, in a place where it only sees what the project may say: `None` if there are no settings.
+fn cargo(root: &Path, settings: Option<&(Settings, String)>) -> Command {
+    let Some((_, toolchain)) = settings else { return tool("cargo", root) };
+    let mut command = tool("cargo", Path::new("/"));
+    command.env("RUSTUP_TOOLCHAIN", toolchain);
     command
+}
+
+/// What rustup calls it, or where it lies.
+fn name_of_toolchain(sysroot: &Path) -> String {
+    let is_rustups = sysroot.parent().and_then(Path::file_name).is_some_and(|one| one == "toolchains");
+    sysroot.file_name().filter(|_| is_rustups).unwrap_or(sysroot.as_os_str()).to_string_lossy().into_owned()
 }
 
 /// `what`: a program that doesn't start.
@@ -199,7 +251,8 @@ fn missing(what: &str, why: std::io::Error) -> String {
 /// The compiler, where it lies, and where its library is. `rustc` in the PATH may be the one of rustup, which takes its time to find the real one.
 fn toolchain(folder: &Path, rustc: &Path, target: Option<&str>) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let mut command = tool(rustc, folder);
-    let out = command.args(["--print", "sysroot", "--print", "target-libdir"]).args(target.iter().flat_map(|one| ["--target", one])).output().map_err(|why| missing("rustc", why))?;
+    let command = command.args(["--print", "sysroot", "--print", "target-libdir"]).args(target.iter().flat_map(|one| ["--target", one]));
+    let out = Watched::default().output(command).map_err(|why| missing("rustc", why))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let [sysroot, libdir] = text.lines().collect::<Vec<_>>()[..] else { return Err(format!("rustc doesn't work: {}", String::from_utf8_lossy(&out.stderr).trim())) };
     let rustc = if rustc.is_absolute() { rustc.into() } else { Path::new(sysroot).join("bin/rustc") };
@@ -228,30 +281,37 @@ impl Plan {
     }
 
     pub fn of(root: &Path, kept: &Kept, has_extra: bool, changed: &[PathBuf]) -> Result<Plan, String> {
+        if let Some(why) = settings::strange_toolchain(if root.is_file() { root.parent().unwrap_or(root) } else { root }) {
+            return Err(why);
+        }
         if root.is_file() {
             return of_file(root);
         }
-        if let Some(old) = Plan::saved(root, kept).filter(|one| one.is_right(changed) && (one.has_extra || !has_extra)) {
+        let (saved, own) = (Plan::saved(root, kept), kept.join("plan.json"));
+        // Nothing has run since this was written. So if the calls are different ones now, they're damaged, and cargo wouldn't make each of them again
+        let is_damaged = own.is_file() && !saved.as_ref().is_some_and(|one| one.marks.iter().all(|(what, old)| !Path::new(what).starts_with(&**kept) || mark(what) == *old));
+        if let Some(old) = saved.filter(|one| one.is_right(changed) && (one.has_extra || !has_extra)) {
             return Ok(old);
         }
         // Crates that have another version now, or another toolchain, have left something, too. So it all begins anew from time to time
-        if age(&kept.join(OF)) > Some(MONTH) {
+        if is_damaged || age(&kept.join(OF)) > Some(MONTH) {
             throw_away(kept);
             begin_in(kept, root);
         }
+        let _ = std::fs::remove_file(&own);
         let new = of_project(root, kept, has_extra)?;
         if new.trouble.is_none() {
             let all = json!({
                 "rustc": new.rustc, "sysroot": new.sysroot, "libdir": new.libdir, "marks": new.marks, "always": new.always, "has_extra": has_extra,
-                "only_debug_unwinds": new.only_debug_unwinds, "debug_macros": new.debug_macros, "stems": new.calls.iter().map(|one| &one.stem).collect::<Vec<_>>(),
+                "only_debug_unwinds": new.only_debug_unwinds, "debug_macros": new.debug_macros, "left_out": new.left_out, "asking_macros": new.asking_macros, "stems": new.calls.iter().map(|one| &one.stem).collect::<Vec<_>>(),
             });
-            let _ = std::fs::write(kept.join("plan.json"), all.to_string());
+            let _ = std::fs::write(own, all.to_string());
         }
         Ok(new)
     }
 
     fn saved(root: &Path, kept: &Path) -> Option<Plan> {
-        let all: Value = serde_json::from_slice(&std::fs::read(kept.join("plan.json")).ok()?).ok()?;
+        let all: Value = serde_json::from_slice(&walk::read(&kept.join("plan.json")).ok()?).ok()?;
         let path = |what: &str| all[what].as_str().map(PathBuf::from);
         let is = |what: &str| all[what].as_bool();
         let texts = |what: &str| Some(all[what].as_array()?.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>());
@@ -261,19 +321,20 @@ impl Plan {
         (calls.len() == stems.len()).then_some(())?;
         Some(Plan {
             base: root.into(), rustc: path("rustc")?, sysroot: path("sysroot")?, libdir: path("libdir")?, foreign: foreign(root, kept, &calls), calls, marks,
-            always: is("always")?, has_extra: is("has_extra")?, only_debug_unwinds: is("only_debug_unwinds")?, debug_macros: texts("debug_macros")?, trouble: None, known: FxHashSet::default(),
+            always: is("always")?, has_extra: is("has_extra")?, only_debug_unwinds: is("only_debug_unwinds")?, debug_macros: texts("debug_macros")?,
+            left_out: texts("left_out")?, asking_macros: texts("asking_macros")?, trouble: None, known: FxHashSet::default(),
         })
     }
 }
 
 fn of_file(file: &Path) -> Result<Plan, String> {
     let base = file.parent().unwrap_or(Path::new("/")).to_path_buf();
-    let version = std::thread::spawn({
+    let version = crate::threads::start({
         let base = base.clone();
         move || version_of("rustc", &base)
     });
     let found = toolchain(&base, Path::new("rustc"), None);
-    version.join().unwrap_or(Ok((0, 0)))?;
+    version.join().unwrap_or(Ok(((0, 0), false)))?;
     let (rustc, sysroot, libdir) = found?;
     let stem: String = file.file_stem().unwrap_or_default().to_string_lossy().chars().map(|one| if one.is_ascii_alphanumeric() { one } else { '_' }).collect();
     let name = if stem.starts_with(|one: char| one.is_ascii_alphabetic()) { stem } else { format!("lone_{stem}") };
@@ -302,39 +363,49 @@ struct How {
 }
 
 /// `manifest`: the project's own, or the one of `without_unused`.
-fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How) -> Result<Ran, String> {
+fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How, settings: Option<&(Settings, String)>) -> Result<Ran, String> {
     let (calls, target, script) = (kept.join("calls"), kept.join("target"), kept.join("wrap.sh"));
     let fail = |what: &Path, why: std::io::Error| format!("{}: {why}", what.display());
     let _ = std::fs::remove_dir_all(calls.join("now"));
+    let _ = std::fs::remove_file(calls.join("refused"));
     std::fs::create_dir_all(calls.join("now")).map_err(|why| fail(&calls, why))?;
-    if std::fs::read_to_string(&script).ok().as_deref() != Some(SCRIPT) {
+    if walk::read(&script).ok().as_deref() != Some(SCRIPT.as_bytes()) {
         std::fs::write(&script, SCRIPT).and_then(|_| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))).map_err(|why| fail(&script, why))?;
     }
-    let mut command = tool("cargo", root);
+    let mut command = cargo(root, settings);
     command.args(["check", "--offline", "--message-format=json", "--keep-going", "--manifest-path"]).arg(manifest).arg("--target-dir").arg(&target);
     command.args(how.release.then_some("--release")).args(how.workspace.then_some("--workspace")).args(how.extra.then_some("--all-targets"));
     // Cargo writes a `Cargo.lock`, and nothing may change in the project. So it gets a copy
     let lock = kept.join("Cargo.lock");
-    match root.ancestors().map(|one| one.join("Cargo.lock")).find(|one| one.is_file()) {
-        Some(own) => drop(std::fs::copy(own, &lock)),
+    match root.ancestors().map(|one| one.join("Cargo.lock")).find(|one| one.exists()) {
+        Some(own) => walk::read(&own).and_then(|text| std::fs::write(&lock, text)).map_err(|why| fail(&own, why))?,
         None => drop(std::fs::remove_file(&lock)),
     }
-    let (version, place) = (version_of("cargo", root)?, format!("resolver.lockfile-path={}", json!(lock)));
+    for one in settings.iter().flat_map(|one| &one.0.files) {
+        command.arg("--config").arg(one);
+    }
+    let ((version, is_nightly), place) = (version_of("cargo", root)?, format!("resolver.lockfile-path={}", json!(lock)));
+    // With a nightly, or for a user who says that it counts as one, a manifest can unlock more words for itself, and some of them bring options along for the
+    // compiler, such as `rustflags` in a profile. Cargo knows what stands in there
+    let mut allowed: Vec<&str> = if is_nightly || std::env::var_os("RUSTC_BOOTSTRAP").is_some_and(|one| one == "1") { settings::FEATURES.to_vec() } else { vec![] };
     if version >= (1, 97) {
         command.args(["--config", &place]);
     } else {
         // It could do that before, but only said so with this. No compiler gets to see it: the script takes it away, and -1 means the opposite.
         // 1.95 and 1.96 don't have the word for it any more, and without the `-Z` they only warn, and write into the project
         command.env("RUSTC_BOOTSTRAP", "1").args(["--config", "env.RUSTC_BOOTSTRAP.value=\"-1\"", "--config", "env.RUSTC_BOOTSTRAP.force=true"]);
+        // No manifest may use the rest of what that unlocks
+        allowed.extend(["unstable-options", "lockfile-path"]);
         if version >= (1, 95) { command.args(["-Zlockfile-path", "--config", &place]) } else { command.args(["-Zunstable-options", "--lockfile-path"]).arg(&lock) };
     }
-    command.envs([("RUSTC_WRAPPER", &script), ("HOLDS_PLAN", &calls), ("CARGO_BUILD_BUILD_DIR", &target)]).env("RUSTC_WORKSPACE_WRAPPER", "");
-    let out = command.env("CARGO_TERM_COLOR", "never").env_remove("RUST_MIN_STACK").stdin(kept.held()).output().map_err(|why| missing("cargo", why))?;
+    command.args((!allowed.is_empty()).then(|| format!("-Zallow-features={}", allowed.join(","))));
+    command.envs([("RUSTC_WRAPPER", &script), ("CARGO_BUILD_BUILD_DIR", &target)]).env("RUSTC_WORKSPACE_WRAPPER", "");
+    let out = Watched::of_cargo().output(command.env("CARGO_TERM_COLOR", "never").env_remove("RUST_MIN_STACK").stdin(kept.held())).map_err(|why| missing("cargo", why))?;
     let mut ran = Ran { is_done: out.status.success(), error: String::new(), files: String::new(), sources: vec![], said: vec![] };
     for one in String::from_utf8_lossy(&out.stdout).lines().filter_map(|one| serde_json::from_str::<Value>(one).ok()) {
         match one["reason"].as_str() {
             // `run/stdout`: since 1.100
-            Some("build-script-executed") => ran.said.extend(one["out_dir"].as_str().and_then(|one| Path::new(one).parent()).map(|one| ["output", "run/stdout"].iter().find_map(|name| std::fs::read_to_string(one.join(name)).ok()).unwrap_or_default())),
+            Some("build-script-executed") => ran.said.extend(one["out_dir"].as_str().and_then(|one| Path::new(one).parent()).map(|one| ["output", "run/stdout"].iter().find_map(|name| text_of(&one.join(name))).unwrap_or_default())),
             Some("compiler-artifact") => {
                 ran.files += &one["filenames"].to_string();
                 if let Some(src) = one["target"]["src_path"].as_str() {
@@ -345,36 +416,65 @@ fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How) -> Result<Ran
             _ => {}
         }
     }
+    if let Some(why) = refused(&calls.join("refused")) {
+        (ran.is_done, ran.error) = (false, why);
+    }
     if !ran.is_done && ran.error.is_empty() {
-        ran.error = String::from_utf8_lossy(&out.stderr).trim().into();
+        // `Blocking waiting for file lock on package cache` only says that another cargo runs as well. The next time it isn't there
+        let said = String::from_utf8_lossy(&out.stderr);
+        let lines: Vec<&str> = said.lines().filter(|one| !one.trim_start().starts_with("Blocking waiting for file lock")).collect();
+        // Before the error, it says what it's working on
+        let from = lines.iter().position(|one| one.starts_with("error")).unwrap_or(0);
+        ran.error = lines[from..].join("\n").trim().into();
     }
     Ok(ran)
 }
 
-/// Of cargo or the compiler. If it doesn't say one, whoever uses it hears why. Error: too old.
-fn version_of(program: &str, folder: &Path) -> Result<(u32, u32), String> {
-    let out = tool(program, folder).arg("--version").output();
+/// What `SCRIPT` didn't give to the compiler.
+fn refused(file: &Path) -> Option<String> {
+    let text = text_of(file)?;
+    let (kind, name) = text.split_once('\0')?;
+    let name = name.split('\0').next().unwrap_or("");
+    Some(match kind {
+        "file" => format!("`{name}` isn't an ordinary file"),
+        "source" => format!("cargo doesn't say what `{name}` is made from"),
+        _ => format!("`holds` doesn't give {name:?} to the compiler: a name with a line break or with `@` in front could mean something else there"),
+    })
+}
+
+/// Of cargo or the compiler, and whether that's a nightly. If it doesn't say one, whoever uses it hears why. Error: too old.
+fn version_of(program: &str, folder: &Path) -> Result<((u32, u32), bool), String> {
+    let out = Watched::default().output(tool(program, folder).arg("--version"));
     let text = out.map(|one| String::from_utf8_lossy(&one.stdout).into_owned()).unwrap_or_default();
     let mut parts = text.split([' ', '.']).skip(1).map_while(|one| one.parse().ok());
     let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    if version == (0, 0) || version >= (1, 85) { Ok(version) } else { Err(format!("`holds` needs Rust 1.85 or later, and this is {}", text.trim())) }
+    let is_nightly = ["-nightly", "-dev"].iter().any(|one| text.contains(one));
+    if version == (0, 0) || version >= (1, 85) { Ok((version, is_nightly)) } else { Err(format!("`holds` needs Rust 1.85 or later, and this is {}", text.trim())) }
 }
 
 fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String> {
     let manifest = root.join("Cargo.toml");
+    settings::strange_files(root)?;
     let workspace = has_workspace(root);
+    let mut name = String::new();
+    let of_toolchain = || {
+        name = name_of_toolchain(&toolchain(root, Path::new("rustc"), None)?.1);
+        Ok(name.clone())
+    };
+    let settings = settings::of(root, kept, of_toolchain)?.map(|one| (one, name));
+    let settings = settings.as_ref();
     // Nearly always it's the usual one, and asking it takes as long as cargo does
-    let usual = std::thread::spawn({
+    let usual = crate::threads::start({
         let root = root.to_path_buf();
         move || toolchain(&root, Path::new("rustc"), None)
     });
     let mut how = How { release: true, workspace, extra: has_extra };
     let mut used = manifest.clone();
-    let mut ran = run_cargo(&manifest, root, kept, &how)?;
+    let mut ran = run_cargo(&manifest, root, kept, &how, settings)?;
     let is_missing = ["no matching package", "offline", "failed to select a version", "lock file"].iter().any(|one| ran.error.contains(one));
-    if !ran.is_done && is_missing && let Some(other) = without_unused(root, kept) {
+    if !ran.is_done && is_missing && let Some(other) = without_unused(root, kept, settings) {
         used = other;
-        let second = run_cargo(&used, root, kept, &how)?;
+        let second = run_cargo(&used, root, kept, &how, settings)?;
         if second.is_done || second.files.len() > ran.files.len() {
             ran = second;
         }
@@ -386,6 +486,16 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
     let all = calls(kept, |stem| kept.join("calls/now").join(format!("{stem}.call")).is_file() || stem.rsplit_once('-').is_some_and(|one| ran.files.contains(one.1)));
     if all.is_empty() && !ran.is_done {
         return Err(if ran.error.is_empty() { "cargo can't plan this project".into() } else { ran.error });
+    }
+    let (left_out, has_more) = settings.map_or((vec![], false), |one| (one.0.left_out.clone(), one.0.has_more));
+    // A build script or a macro can read it in any way while it runs. Build scripts tell cargo about it, also if they've put the name together: `cc` does that
+    // with `CFLAGS_x86_64-unknown-linux-gnu`. What others read, the compiler says when it has compiled them, see `How::run`
+    let told = |name: &str| ran.said.iter().flat_map(|one| one.lines()).any(|one| one.split_once("rerun-if-env-changed=").is_some_and(|one| one.1 == name));
+    for name in &left_out {
+        let reads = |call: &&Call| read_by_cargo(call).iter().any(|one| says(one, &format!("\"{name}\"")) || call.is_ours && says(one, "env::vars"));
+        if let Some(by) = all.iter().find(reads).map(|one| &*one.name).or(told(name).then_some("build.rs")) {
+            return Err(reads_left_out(name, by));
+        }
     }
     let missing = missing_sources(&ran.sources, &all);
     if !missing.is_empty() && ran.error.is_empty() {
@@ -400,25 +510,21 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
         _ => toolchain(root, &rustc, target)?,
     };
     let aborts = |all: &[Call]| all.iter().filter(|one| !one.is_linked).flat_map(|one| &one.args).any(|one| one.ends_with("panic=abort"));
-    let mut plan = Plan { base: root.into(), rustc, sysroot, libdir, foreign: foreign(root, kept, &all), has_extra, trouble: (!ran.is_done).then_some(ran.error), ..Plan::default() };
+    let mut plan = Plan { base: root.into(), rustc, sysroot, libdir, foreign: foreign(root, kept, &all), always: has_more, has_extra, left_out, trouble: (!ran.is_done).then_some(ran.error), ..Plan::default() };
     if aborts(&all) {
         // Only cargo knows whether a debug build does that, too. Its calls aren't needed for anything else
         let _ = std::fs::rename(kept.join("calls/now"), kept.join("calls/release"));
         how.release = false;
-        run_cargo(&used, root, kept, &how)?;
+        run_cargo(&used, root, kept, &how, settings)?;
         plan.only_debug_unwinds = !aborts(&calls(kept, |stem| kept.join("calls/now").join(format!("{stem}.call")).is_file()));
         let _ = std::fs::remove_dir_all(kept.join("calls/now"));
         let _ = std::fs::rename(kept.join("calls/release"), kept.join("calls/now"));
     }
     plan.calls = all;
-    // Whatever a macro is made with may have written that word
-    let mut has_debug: FxHashSet<&str> = FxHashSet::default();
-    for one in &plan.calls {
-        if one.uses.iter().any(|one| has_debug.contains(&**one)) || read_by_cargo(one).iter().any(|one| super::build::says_debug(one)) {
-            has_debug.insert(&one.stem);
-        }
+    plan.debug_macros = macros_with(&plan.calls, super::build::says_debug);
+    if !plan.left_out.is_empty() {
+        plan.asking_macros = macros_with(&plan.calls, asks_for_any);
     }
-    plan.debug_macros = plan.calls.iter().filter(|one| one.is_macro() && has_debug.contains(&*one.stem)).map(|one| one.stem.clone()).collect();
     let mut watched = vec![];
     for text in &ran.said {
         plan.always |= !text.contains("rerun-if-");
@@ -430,9 +536,78 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
             }
         }
     }
-    let watched: BTreeSet<String> = watched.into_iter().chain(watched_of(&plan)).collect();
+    let ours = plan.calls.iter().flat_map(|one| ["now/", ""].map(|folder| kept.join("calls").join(format!("{folder}{}.call", one.stem)))).filter(|one| one.is_file()).flat_map(|one| [one.with_extension("env"), one]);
+    let watched: BTreeSet<String> = watched.into_iter().chain(watched_of(&plan)).chain(ours.map(|one| one.display().to_string())).collect();
     plan.marks = watched.into_iter().map(|one| { let now = mark(&one); (one, now) }).collect();
     Ok(plan)
+}
+
+/// The stems of the macros that are made from such a file, or with something that is.
+fn macros_with(calls: &[Call], is_such: impl Fn(&Path) -> bool) -> Vec<String> {
+    let mut found: FxHashSet<&str> = FxHashSet::default();
+    for one in calls {
+        if one.uses.iter().any(|one| found.contains(&**one)) || read_by_cargo(one).iter().any(|one| is_such(one)) {
+            found.insert(&one.stem);
+        }
+    }
+    calls.iter().filter(|one| one.is_macro() && found.contains(&*one.stem)).map(|one| one.stem.clone()).collect()
+}
+
+impl Plan {
+    /// Does this crate get to a macro that looks at variables whose names it gets from others? Another crate may have handed the macro on.
+    pub fn uses_asking(&self, call: &Call) -> bool {
+        let mut all: FxHashSet<&str> = self.asking_macros.iter().map(String::as_str).collect();
+        for one in &self.calls {
+            let is_user = one.uses.iter().any(|one| all.contains(&**one));
+            if std::ptr::eq(one, call) || one.stem == call.stem {
+                return is_user;
+            }
+            all.extend(is_user.then_some(&*one.stem));
+        }
+        false
+    }
+}
+
+/// Why there's no answer about this crate.
+pub fn reads_left_out(name: &str, by: &str) -> String {
+    format!("`.cargo/config.toml` sets `{name}`, and `{by}` reads that while it's compiled. `holds` doesn't let a project set variables for the compiler")
+}
+
+fn says(file: &Path, text: &str) -> bool {
+    may_say(file, |one| memchr::memmem::find(one, text.as_bytes()).is_some())
+}
+
+/// This file without the one place where `clap_derive` looks at a variable by a name that it gets from others. `None`: it isn't that file, or something about it is different.
+///
+/// The name only comes from three calls in the same file, and there it's written out: `Method::from_env(attr.name.clone(), "CARGO_PKG_VERSION")`. So whoever looks for the name of a variable finds it there
+/// (`says`). Read in 4.5.40, 4.6.4 and 4.6.9. It goes by the text and not by the name of the crate, since anybody can call theirs like that. If a later version does it another way, it's again somebody who may
+/// ask for any.
+fn rest_of_clap(text: &str) -> Option<String> {
+    const ASKS: &str = "\n    fn from_env(ident: Ident, env_var: &str) -> Result<Option<Self>, syn::Error> {\n        let mut lit = match env::var(env_var) {\n";
+    const CALLS: &str = "from_env(attr.name.clone(), \"";
+    // That shows the name, or puts it into an `env!` in the code that it makes. The compiler says itself that it has read that one
+    const SHOWS: [&str; 2] = ["`{env_var}`", "LitStr::new(env_var, ident.span())"];
+    let is_written_out = |call: &str| call.split_once('"').is_some_and(|(name, rest)| name.bytes().all(|one| one.is_ascii_uppercase() || one == b'_') && rest.starts_with(')'));
+    // It's private. So if nothing of this module stands anywhere else, all calls are in here
+    let is_alone = !["mod ", "include", "macro_rules"].iter().any(|one| text.contains(one));
+    let has_all = text.matches(ASKS).count() == 1 && text.matches("from_env").count() == text.matches(CALLS).count() + 1;
+    (is_alone && has_all && text.split(CALLS).skip(1).all(is_written_out)).then(|| SHOWS.iter().fold(text.replace(ASKS, "\n"), |rest, one| rest.replace(one, "")))
+}
+
+/// Does somebody look at a variable here whose name doesn't stand there? `env::var(name)`, `.map(env::var_os)`, `env::{self, var}`: everything but `env::var("NAME")`.
+/// In C that's `getenv`, and the system has all of them in `environ`.
+fn asks_for_any(file: &Path) -> bool {
+    let after = |bytes: &[u8], what: &str, asks: &dyn Fn(&[u8]) -> bool| memchr::memmem::find_iter(bytes, what).any(|at| asks(&bytes[at + what.len()..]));
+    let has_no_name = |rest: &[u8]| match rest {
+        [one, ..] if one.is_ascii_alphanumeric() || *one == b'_' => false,
+        _ => rest.trim_ascii_start().strip_prefix(b"(").map_or(!rest.is_empty(), |rest| !rest.trim_ascii_start().starts_with(b"\"")),
+    };
+    let brings_one = |rest: &[u8]| rest.split(|one| *one == b'}').next().unwrap_or(rest).split(|one| b"{, \n".contains(one)).any(|one| one == b"*" || one == b"as" || one.starts_with(b"var"));
+    may_say(file, |bytes| {
+        let rest = rest_of_clap(&String::from_utf8_lossy(bytes));
+        let bytes = rest.as_ref().map_or(bytes, String::as_bytes);
+        ["env::var", "env::var_os", "env::vars", "env::vars_os", "env::*", "env as", "env_var", "getenv", "environ"].iter().any(|what| after(bytes, what, &has_no_name)) || after(bytes, "env::{", &brings_one)
+    })
 }
 
 /// All that were written down, in the order in which they have to be compiled.
@@ -464,14 +639,14 @@ pub fn stem_of(extern_: &str) -> Option<&str> {
 }
 
 fn call(path: &Path, stem: String) -> Option<Call> {
-    let read = |path: &Path| Some(std::fs::read(path).ok()?.split(|one| *one == 0).map(|one| String::from_utf8_lossy(one).into_owned()).collect::<Vec<_>>());
+    let read = |path: &Path| Some(walk::read(path).ok()?.split(|one| *one == 0).map(|one| String::from_utf8_lossy(one).into_owned()).collect::<Vec<_>>());
     let mut parts = read(path)?.into_iter();
-    let (rustc, mut folder) = (PathBuf::from(parts.next()?), PathBuf::from(parts.next()?));
+    let (rustc, mut folder, source) = (PathBuf::from(parts.next()?), PathBuf::from(parts.next()?), parts.next()?);
     let mut args: Vec<String> = parts.collect();
     args.pop();
     // Cargo sets some, and so do build scripts
     let is_new = |name: &str, value: &str| {
-        let is_own = ["HOLDS_PLAN", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTC_BOOTSTRAP", "PWD", "OLDPWD", "SHLVL", "_", "CARGO_MAKEFLAGS", "MAKEFLAGS", "CARGO_BUILD_BUILD_DIR", "CARGO_TERM_COLOR", "RUSTUP_AUTO_INSTALL"].contains(&name);
+        let is_own = ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTC_BOOTSTRAP", "PWD", "OLDPWD", "SHLVL", "_", "CARGO_MAKEFLAGS", "MAKEFLAGS", "CARGO_BUILD_BUILD_DIR", "CARGO_TERM_COLOR", "RUSTUP_AUTO_INSTALL", "RUSTC_ICE"].contains(&name);
         !is_own && std::env::var(name).ok().as_deref() != Some(value)
     };
     let mut env: Vec<(String, String)> = read(&path.with_extension("env"))?.iter().filter_map(|one| one.split_once('=')).filter(|one| is_new(one.0, one.1)).map(|one| (one.0.into(), one.1.into())).collect();
@@ -482,8 +657,8 @@ fn call(path: &Path, stem: String) -> Option<Call> {
             *value = value.strip_prefix("placeholder:").map_or(value.clone(), |name| target.join(name).display().to_string());
         }
     }
-    // `without_unused` stood in for the real one
-    if let Ok(real) = std::fs::read_to_string(package.join("instead-of")) {
+    // `without_unused` stood in for the real one. Anybody can call a file like that, but only ours lies beside the calls
+    if path.starts_with(package.with_file_name("calls")) && let Some(real) = text_of(&package.join("instead-of")) {
         folder = if folder == package { real.clone().into() } else { folder };
         for (name, value) in env.iter_mut().filter(|one| one.0.starts_with("CARGO_MANIFEST_")) {
             *value = if name.ends_with("_PATH") { format!("{real}/Cargo.toml") } else { real.clone() };
@@ -493,7 +668,8 @@ fn call(path: &Path, stem: String) -> Option<Call> {
     let behind = |what: &'static str| std::iter::zip(&args, args.iter().skip(1)).filter(move |one| one.0 == what).map(|one| one.1.as_str());
     Some(Call {
         name: behind("--crate-name").next()?.into(),
-        source: folder.join(args.iter().find(|one| one.ends_with(".rs") && !one.starts_with('-'))?),
+        // `SCRIPT` has put that in front of a name that could be something else
+        source: folder.join(source.strip_prefix("./").unwrap_or(&source)),
         is_linked: args.iter().any(|one| one.starts_with("--emit=") && one.contains("link")),
         uses: behind("--extern").filter_map(stem_of).map(String::from).collect(),
         is_ours: !is_fetched(&package),
@@ -503,7 +679,7 @@ fn call(path: &Path, stem: String) -> Option<Call> {
     })
 }
 
-fn home_of_cargo() -> PathBuf {
+pub fn home_of_cargo() -> PathBuf {
     std::env::var_os("CARGO_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cargo"), PathBuf::from)
 }
 
@@ -518,7 +694,7 @@ fn mark(what: &str) -> u64 {
     let (first, rest) = what.split_at(what.len().min(1));
     match first {
         "?" => Path::new(rest).exists() as u64,
-        "+" => stamp_of_all(Path::new(rest), 0),
+        "+" => stamp_of_all(Path::new(rest)),
         "$" => std::env::var(rest).map_or(0, |one| hash(one.as_bytes()) | 1),
         "*" => {
             let all = std::fs::read_dir(rest).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| one.join("Cargo.toml").is_file());
@@ -528,11 +704,19 @@ fn mark(what: &str) -> u64 {
     }
 }
 
-/// Cargo goes through a folder like that, too, if a build script names one. `links`: how many lead here, because one can lead into the folder that it's in.
-fn stamp_of_all(path: &Path, links: u32) -> u64 {
-    let below = std::fs::read_dir(path).into_iter().filter(|_| links < 4).flatten().flatten();
-    let is_link = |one: &std::fs::DirEntry| one.file_type().is_ok_and(|one| one.is_symlink());
-    below.fold(stamp(path), |all, one| all.wrapping_add(hash(&stamp_of_all(&one.path(), links + is_link(&one) as u32).to_ne_bytes())))
+/// Cargo goes through a folder like that, too, if a build script names one. A link can lead into the folder that it's in, so each one counts only once.
+fn stamp_of_all(path: &Path) -> u64 {
+    let (mut seen, mut todo, mut sum) = (FxHashSet::default(), vec![path.to_path_buf()], 0u64);
+    while let Some(path) = todo.pop() {
+        sum = sum.wrapping_add(hash(&stamp(&path).to_ne_bytes()));
+        let is_new = std::fs::metadata(&path).is_ok_and(|one| one.is_dir() && seen.insert((one.dev(), one.ino())));
+        todo.extend(std::fs::read_dir(&path).into_iter().filter(|_| is_new).flatten().flatten().map(|one| one.path()));
+        // With `/`, nobody would ever come to an end. Then it's never the same, and cargo has to say whether something has to be done
+        if seen.len() + todo.len() > 200_000 {
+            return SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |one| one.as_nanos() as u64);
+        }
+    }
+    sum
 }
 
 fn toolchain_files(root: &Path) -> impl Iterator<Item = String> {
@@ -595,8 +779,9 @@ fn foreign(root: &Path, kept: &Path, calls: &[Call]) -> Vec<PathBuf> {
 
 /// A manifest without what only tests need and without features that nobody uses. Packages from a registry often name things there that aren't on this
 /// machine, and cargo wants to know everything about them.
-fn without_unused(root: &Path, kept: &Path) -> Option<PathBuf> {
-    let out = tool("cargo", root).args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).output().ok()?;
+fn without_unused(root: &Path, kept: &Path, settings: Option<&(Settings, String)>) -> Option<PathBuf> {
+    let mut command = cargo(root, settings);
+    let out = Watched::default().output(command.args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"]).arg(root.join("Cargo.toml"))).ok()?;
     let said: Value = serde_json::from_slice(&out.stdout).ok()?;
     let manifest = std::fs::canonicalize(root.join("Cargo.toml")).ok()?;
     let [package] = &said["packages"].as_array()?[..] else { return None };
@@ -653,11 +838,7 @@ fn without_unused(root: &Path, kept: &Path) -> Option<PathBuf> {
             json!(name_of(one)), one["name"], one["optional"], one["uses_default_features"], one["features"]
         );
     }
-    let mut is_profile = false;
-    for line in std::fs::read_to_string(&manifest).unwrap_or_default().lines() {
-        is_profile = if line.trim_start().starts_with('[') { line.trim_start().starts_with("[profile") } else { is_profile };
-        text += &if is_profile { format!("{line}\n") } else { String::new() };
-    }
+    text += &profiles_in(&text_of(&manifest)?)?;
     let folder = kept.join("instead");
     std::fs::create_dir_all(&folder).ok()?;
     std::fs::write(folder.join("Cargo.toml"), text).ok()?;
@@ -665,34 +846,94 @@ fn without_unused(root: &Path, kept: &Path) -> Option<PathBuf> {
     Some(folder.join("Cargo.toml"))
 }
 
+/// What a manifest says about how a release gets built, and cargo doesn't tell that. Nothing: it stands there in a way that nobody here knows.
+fn profiles_in(manifest: &str) -> Option<String> {
+    let is_profile = |line: &str| line.trim_start_matches(['[', ' ', '\t', '"', '\'']).strip_prefix("profile").is_some_and(|one| one.starts_with(['.', ']', ' ', '\t', '=', '"', '\'']));
+    let (mut found, mut is_one, mut is_top, mut text) = (String::new(), false, true, None);
+    for line in manifest.lines() {
+        // A `[profile.release]` in the middle of a long description is none
+        if text.is_none() && line.trim_start().starts_with('[') {
+            (is_one, is_top) = (is_profile(line), false);
+        } else if text.is_none() && is_top && is_profile(line) {
+            return None;
+        }
+        text = open_behind(line, text);
+        found.extend(is_one.then_some([line, "\n"]).into_iter().flatten());
+    }
+    Some(found)
+}
+
+/// The quotes of a text in TOML that goes on in the next line. `open`: those of the one that this line begins in.
+fn open_behind(line: &str, mut open: Option<&'static str>) -> Option<&'static str> {
+    let mut rest = line;
+    while let Some(one) = rest.chars().next() {
+        let begins = || ["\"\"\"", "'''", "\"", "'"].into_iter().find(|quotes| rest.starts_with(quotes));
+        match open {
+            // The last ones close it, and one or two before that belong to the text
+            Some(quotes) if rest.starts_with(quotes) => (open, rest) = (None, if quotes.len() == 3 { rest.trim_start_matches(one) } else { &rest[1..] }),
+            Some(quotes) if one == '\\' && quotes.starts_with('"') => rest = rest[1..].strip_prefix(|_: char| true).unwrap_or(""),
+            None if one == '#' => break,
+            None if begins().is_some() => {
+                open = begins();
+                rest = &rest[open.map_or(0, str::len)..];
+            }
+            _ => rest = &rest[one.len_utf8()..],
+        }
+    }
+    open.filter(|one| one.len() == 3)
+}
+
+/// What cargo has said about each package.
+static WORKSPACES: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+
+pub fn forget_workspaces() {
+    WORKSPACES.lock().unwrap_or_else(PoisonError::into_inner).clear();
+}
+
 /// The folder with the workspace of this package, or its own. Cargo also counts the packages that a member uses by their path, and only the root says how
 /// a release gets built.
 pub fn workspace_of(package: &Path) -> PathBuf {
-    let has = |folder: &Path, word: &str| std::fs::read_to_string(folder.join("Cargo.toml")).is_ok_and(|text| text.contains(word));
+    let has = |folder: &Path, word: &str| manifest_of(folder).contains(word);
     // Asking takes some milliseconds
     if has_workspace(package) || !has(package, "workspace") && !package.ancestors().skip(1).any(|one| has(one, "workspace")) {
         return package.into();
     }
-    static KNOWN: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
-    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut known = WORKSPACES.lock().unwrap_or_else(PoisonError::into_inner);
     let ask = || {
-        let out = tool("cargo", package).args(["locate-project", "--workspace", "--message-format", "plain"]).output().ok()?;
+        if settings::is_strange(package) {
+            return None;
+        }
+        let out = Watched::default().output(tool("cargo", package).args(["locate-project", "--workspace", "--message-format", "plain"])).ok()?;
         Path::new(String::from_utf8(out.stdout).ok()?.trim()).parent().filter(|one| one.is_absolute()).map(PathBuf::from)
     };
     known.entry(package.into()).or_insert_with(|| ask().unwrap_or(package.into())).clone()
 }
 
-fn has_workspace(package: &Path) -> bool {
-    let is_it = |line: &str| line.trim().strip_prefix('[').is_some_and(|one| one.trim_start().strip_prefix("workspace").is_some_and(|one| one.trim_start().starts_with([']', '.'])));
-    std::fs::read_to_string(package.join("Cargo.toml")).unwrap_or_default().lines().any(is_it)
+pub fn manifest_of(package: &Path) -> String {
+    text_of(&package.join("Cargo.toml")).unwrap_or_default()
 }
 
-/// All files of a project that could be Rust's.
+fn has_workspace(package: &Path) -> bool {
+    let is_it = |line: &str| line.trim().strip_prefix('[').is_some_and(|one| one.trim_start().strip_prefix("workspace").is_some_and(|one| one.trim_start().starts_with([']', '.'])));
+    manifest_of(package).lines().any(is_it)
+}
+
+/// All files of a project that could be Rust's, without those that only a link out of it has. If something gets built from one of these, the compiler says so.
 pub fn rust_files(folder: &Path) -> Vec<PathBuf> {
+    // A package can have a link into another one of the same project
+    let project = folder.ancestors().filter(|one| one.join("Cargo.toml").is_file()).last().unwrap_or(folder);
+    let project = std::fs::canonicalize(project).unwrap_or(project.into());
+    let is_inside = |one: &PathBuf| !one.is_symlink() || std::fs::canonicalize(one).is_ok_and(|one| one.starts_with(&project));
+    let mut all = rust_files_in(folder);
+    all.retain(is_inside);
+    all
+}
+
+fn rust_files_in(folder: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|one| one.path()).collect();
     all.sort();
     let is_near = |one: &PathBuf| one.is_dir() && !one.is_symlink() && !one.file_name().is_some_and(|one| one == "target" || one.to_string_lossy().starts_with('.'));
-    let inner: Vec<PathBuf> = all.iter().filter(|one| is_near(one)).flat_map(|one| rust_files(one)).collect();
+    let inner: Vec<PathBuf> = all.iter().filter(|one| is_near(one)).flat_map(|one| rust_files_in(one)).collect();
     all.retain(|one| one.is_file() && one.extension().is_some_and(|one| one == "rs"));
     all.into_iter().chain(inner).collect()
 }
@@ -713,6 +954,7 @@ fn missing_sources(reported: &[PathBuf], all: &[Call]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Passing;
 
     #[test]
     fn a_missing_cargo_call_is_noticed() {
@@ -721,5 +963,148 @@ mod tests {
         let build = Call { source: PathBuf::from("/p/build.rs"), ..Call::default() };
         assert!(missing_sources(&reported, &[lib.clone(), build]).is_empty());
         assert_eq!(missing_sources(&reported, &[lib]), vec![PathBuf::from("/p/build.rs")]);
+    }
+
+    /// What gets through to the compiler, whatever cargo puts in front of it. The last word is the one that could be something else.
+    #[test]
+    fn no_name_is_an_option_for_the_compiler() {
+        let made = Passing::new(&std::env::temp_dir().join("holds-tests"));
+        // One folder further in, so that what gets written beside it goes as well
+        let at = made.0.canonicalize().unwrap().join("in");
+        std::fs::create_dir_all(at.join("calls/now")).unwrap();
+        for (file, text) in [("wrap.sh", SCRIPT), ("rustc", "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"${0%/*}/got\"\n")] {
+            std::fs::write(at.join(file), text).unwrap();
+            std::fs::set_permissions(at.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let files = ["a.rs", "@a.rs", "-a.rs", "-", "-V", "--test", "@a", "a b", "a\nb.rs", "x.rs"];
+        files.iter().for_each(|one| std::fs::write(at.join(one), "").unwrap());
+        assert!(Command::new("mkfifo").arg(at.join("pipe")).status().unwrap().success());
+        // `who`: the crate that cargo compiles, as it says that itself. Nothing: it doesn't compile any
+        let run_for = |who: &str, args: &[&str]| {
+            for one in ["got", "calls/refused", "calls/one-1.call", "calls/now/one-1.call"] {
+                let _ = std::fs::remove_file(at.join(one));
+            }
+            let is_done = tool(at.join("wrap.sh"), &at).arg(at.join("rustc")).args(args).env("CARGO_CRATE_NAME", who).stderr(Stdio::null()).status().unwrap().success();
+            let all = |file: &str| text_of(&at.join(file)).map(|one| one.split_terminator('\0').map(String::from).collect::<Vec<_>>());
+            (is_done, all("got"), all("calls/now/one-1.call").or(all("calls/one-1.call")), refused(&at.join("calls/refused")))
+        };
+        let run = |args: &[&str]| run_for(args.iter().skip_while(|one| **one != "--crate-name").nth(1).filter(|one| **one != "___").unwrap_or(&""), args);
+        let (rustc, folder) = (at.join("rustc").display().to_string(), at.display().to_string());
+        // As cargo does it: for a library that only `holds` compiles, and for a macro, where the compiler runs now
+        for kind in ["metadata", "link"] {
+            for (source, wanted) in files.iter().filter(|one| !one.contains('\n')).map(|one| (*one, if one.starts_with(['-', '@']) { format!("./{one}") } else { one.to_string() })) {
+                let emit = format!("--emit=dep-info,{kind}");
+                let args = ["--crate-name", "one", source, "--error-format=json", &emit, "-C", "extra-filename=-1", "--cfg", "feature=\"a @b\""];
+                let (is_done, got, call, no) = run(&args);
+                let args: Vec<String> = args.iter().map(|one| if *one == source { wanted.clone() } else { one.to_string() }).collect();
+                let wanted = [vec![rustc.clone(), folder.clone(), wanted], args.clone()].concat();
+                assert!(is_done && no.is_none() && call.as_ref() == Some(&wanted) && got == (kind == "link").then_some(args), "{source}: {got:?} {call:?} {no:?}");
+            }
+        }
+        let about = ["--emit=metadata", "-C", "extra-filename=-1"];
+        for (args, why) in [
+            (vec!["--crate-name", "one", "a\nb.rs", "--error-format=json"], "a\\nb.rs"), (vec!["--crate-name", "one", "pipe", "--error-format=json"], "pipe` isn't an ordinary file"), (vec!["--crate-name", "one", "--edition", "--error-format=json"], "doesn't say what `one`"),
+            (vec!["--crate-name", "one", "a.rs", "--error-format=json", "--cfg", "@a"], "\"@a\""), (vec!["--crate-name", "one", "a.rs", "--error-format=json", "@a", "--test"], "\"@a\""), (vec!["--crate-name", "@a", "a.rs", "--error-format=json"], "\"@a\""),
+            (vec!["@a", "--crate-name", "one", "a.rs", "--error-format=json"], "\"@a\""), (vec!["--crate-name", "___", "--print=cfg", "@a"], "\"@a\""), (vec!["--crate-name", "___", "@a", "--error-format=json", "@a"], "\"@a\""),
+            // Cargo says the name first. Another one further back is somebody else's
+            (vec!["--crate-name", "one", "a.rs", "--error-format=json", "--cfg", "--crate-name", "--cfg", "@a"], "\"@a\""),
+        ] {
+            let (is_done, got, call, no) = run(&[&args[..], &about].concat());
+            assert!(!is_done && got.is_none() && call.is_none() && no.as_ref().is_some_and(|no| no.contains(why)), "{args:?}: {got:?} {call:?} {no:?}");
+        }
+        // It only asks for something, or the name leads out of the folder, and nothing may be written there
+        for args in [&["-vV"][..], &["-", "--crate-name", "___", "--print=file-names"], &["--crate-name", "../one", "a.rs", "--error-format=json", "--emit=link"], &["--crate-name", "../../one", "a.rs", "--error-format=json", "--emit=metadata"], &["--crate-name", "one", "a b"]] {
+            let (is_done, got, call, no) = run(args);
+            assert!(is_done && call.is_none() && no.is_none() && got.is_some_and(|got| got == args), "{args:?}");
+        }
+        // Build scripts and macros have this program from cargo, too. What they ask the compiler gets its real answer, whatever it looks like
+        for args in [
+            &["--crate-name", "one", "--crate-type=lib", "--out-dir", ".", "--emit=llvm-ir", "-"][..], &["--crate-name", "one", "--emit=metadata", "a.rs"], &["--crate-name", "one", "-", "--error-format=json", "--emit=link"],
+            &["--crate-name", "one", "pipe", "--emit=metadata", "-C", "extra-filename=-1"], &["@a", "--crate-name", "one", "--emit=metadata"], &["@a"],
+            &["@a", "--error-format=json"], &["-", "--error-format=json", "--emit=metadata"],
+        ] {
+            for who in ["", "two"] {
+                let (is_done, got, call, no) = run_for(who, args);
+                assert!(is_done && call.is_none() && no.is_none() && got.as_ref().is_some_and(|got| got == args), "{who} {args:?}: {got:?} {call:?} {no:?}");
+            }
+        }
+        assert!(["calls/one.call", "calls/now/one.call", "one.call", "../one.call"].iter().all(|one| !at.join(one).exists()));
+        let (_, got, ..) = run(&["-Zallow-features=more", "-vV"]);
+        assert_eq!(got, Some(vec!["-vV".to_string()]));
+    }
+
+    #[test]
+    fn only_real_profiles_count() {
+        let all = "[package]\ndescription = \"\"\"\n[profile.release]\npanic = \"abort\"\n\"\"\"\"\n[profile.release] # \"\"\"\nlto = true\n[lib]\nname = \"'''\"\n[profile.dev]\nopt-level = 1\n";
+        assert_eq!(profiles_in(all).as_deref(), Some("[profile.release] # \"\"\"\nlto = true\n[profile.dev]\nopt-level = 1\n"));
+        for none in [
+            "a = \"\"\" '''\n[profile.release]\n''' \\\"\"\"\n[profile.dev]\n\"\"\"\n", "a = '''\n[profile.release]\n\\\"\"\"\n[profile.dev]\n'''\n", "a = '\\' # '\nb = \"\"\"\"\"\"\nc = \"\"\"\"\"\n[profile]\n\"\"\"\n", "profiles = 1\n[profile-x]\n",
+            "a = \"\"\"x\"\"\"\" # \"\"\"\nb = \"\\\"\"\nc = \"\"\"\n[profile.x]\n\"\"\"\n",
+        ] {
+            assert_eq!(profiles_in(none).as_deref(), Some(""), "{none}");
+        }
+        for ours in ["[ profile . release ]\npanic = \"abort\"\n", "  [\"profile\".release]\n", "[profile]\nrelease.lto = true\n"] {
+            assert_eq!(profiles_in(ours).as_deref(), Some(ours));
+        }
+        // Here it's whatever comes first, and then nobody gets an answer
+        assert_eq!([profiles_in("profile.release.lto = true\n[package]\n"), profiles_in("\"profile\" = { release = { lto = true } }\n")], [None, None]);
+        assert_eq!(profiles_in("[package]\nprofile.release.lto = true\n").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn who_looks_at_any_variable_is_noticed() {
+        let made = Passing::new(&std::env::temp_dir().join("holds-tests"));
+        let asks = |text: &str| {
+            std::fs::write(made.0.join("a.rs"), text).unwrap();
+            asks_for_any(&made.0.join("a.rs"))
+        };
+        for text in ["std::env::var(name)", "env::var_os (\n  &name)", "all.map(env::var)", "all.map(std::env::var_os);", "tracked::env_var(name)", "env::var(format!(\"{a}\"))", "use std::env::{self, var};",
+            "use std::{fmt, env::{\n    current_dir,\n    var_os as of,\n}};", "use std::env::var as of;", "use std::env::*;", "use std::env as e;", "use std::{env::{self as e}};", "getenv(name.as_ptr())", "fn getenv(name: *const c_char)", "read(\"/proc/self/environ\")", "env::vars().find(is_its)", "env::var::<&str>(name)"] {
+            assert!(asks(text), "{text}");
+        }
+        for text in ["env::var(\"A\")", "env::var_os( \"A\" )", "std::env::vars_of(x)", "", "env::var", "use std::env::{self, current_dir, VarError}; env::var(\"A\")", "use std::env;", "env::args()", "// the environment"] {
+            assert!(!asks(text), "{text}");
+        }
+    }
+
+    /// `clap_derive` has the name in a variable, and it only gets there from calls that have it written out. Everybody with `clap` and `[env]` in cargo's settings got no answer because of that.
+    #[test]
+    fn clap_only_asks_for_what_stands_there() {
+        let made = Passing::new(&std::env::temp_dir().join("holds-tests"));
+        let asks = |text: &str| {
+            std::fs::write(made.0.join("a.rs"), text).unwrap();
+            asks_for_any(&made.0.join("a.rs"))
+        };
+        let clap = r#"use std::env;
+impl Item {
+    fn push(&mut self) {
+        Method::from_env(attr.name.clone(), "CARGO_PKG_DESCRIPTION")?;
+        if let Some(method) = Method::from_env(attr.name.clone(), "CARGO_PKG_VERSION")? {}
+    }
+}
+impl Method {
+    fn from_env(ident: Ident, env_var: &str) -> Result<Option<Self>, syn::Error> {
+        let mut lit = match env::var(env_var) {
+            Ok(val) => LitStr::new(&val, ident.span()),
+            Err(_) => abort!(ident, "{note}", note = format_args!("`{env_var}` environment variable is not set")),
+        };
+        let env_var_lit = LitStr::new(env_var, ident.span());
+        Ok(Some(Self::new(ident, quote!({ let _ = ::core::env!(#env_var_lit); #lit }))))
+    }
+}
+"#;
+        assert!(!asks(clap));
+        let second = "Method::from_env(attr.name.clone(), \"CARGO_PKG_VERSION\")?";
+        for (old, new) in [
+            // Somebody hands in a name that isn't written out
+            (second, "Method::from_env(attr.name.clone(), &attr.text)?"), (second, "Method::from_env(attr.name.clone(), \"A\".max(&attr.text))?"), (second, "attr.all().map(Method::from_env)"), (second, "Method::from_env(name, \"A\")?"),
+            // Others may call it
+            ("    fn from_env", "    pub(crate) fn from_env"), ("use std::env;", "use std::env;\nmod more;"), ("use std::env;", "use std::env;\ninclude!(\"more.rs\");"),
+            // It looks at more than that
+            ("use std::env;", "use std::env;\nfn more(name: &str) { env::var(name); }"), ("let env_var_lit", "env::var_os(ident); let env_var_lit"), ("let env_var_lit", "tracked::env_var(ident); let env_var_lit"),
+            ("match env::var(env_var)", "match env::var(env_var.to_uppercase())"),
+        ] {
+            assert!(clap.contains(old) && asks(&clap.replace(old, new)), "{new}");
+        }
     }
 }

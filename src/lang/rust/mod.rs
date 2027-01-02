@@ -6,23 +6,31 @@ mod bodies;
 mod build;
 mod calls;
 mod copy;
+mod fails;
 mod library;
 mod list;
 mod memory;
+mod origin;
 mod plan;
 mod read;
+mod room;
+mod share;
 mod rounds;
+mod settings;
 mod system;
+mod told;
 mod types;
 mod units;
+mod watch;
 
 use super::*;
-use crate::core::check::Clock;
-use crate::core::lines::may_be_in;
+use crate::core::check::{Clock, in_parallel};
+use crate::core::form::Is;
+use crate::core::lines::{may_be_in, words_in};
 use bodies::StdBodies;
 use plan::{Kept, Plan};
 use rustc_hash::FxHashSet;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use rounds::{Compiled, Rounds};
 
@@ -41,7 +49,27 @@ impl Language for Rust {
         file.ancestors().skip(1).find(|one| one.join("Cargo.toml").is_file()).map(plan::workspace_of)
     }
 
+    fn notation(&self) -> plain::Notation {
+        use plain::{Inside, Notation};
+        Notation { comment: ("/*", "*/"), is_nested: true, texts: &[("\"", Inside::LinesOrRaw)], has_primes: false, goes_on: false }
+    }
+
+    fn borrows(&self, text: &str) -> Vec<(Text, u32)> {
+        let brings_some = words_in(text).any(|one| one.0 == "mod" || one.0 == "include");
+        if brings_some { words_in(text).map(|one| (one.0.into(), one.1)).collect() } else { vec![] }
+    }
+
+    fn forget(&self) {
+        plan::forget_workspaces();
+    }
+
     fn open(&self, root: &Path, kept: &Path) -> Box<dyn Project> {
+        Box::new(Rusty::new(root, kept))
+    }
+}
+
+impl Rusty {
+    fn new(root: &Path, kept: &Path) -> Self {
         // Another version of this program may plan and compile it in another way
         let program = std::env::current_exe().map_or(0, |one| build::stamp(&one));
         let mark = plan::hash(format!("{} {program} {:016x}", root.display(), plan::hash_of_env()).as_bytes());
@@ -52,7 +80,7 @@ impl Language for Rust {
             plan::begin_in(&kept, root);
         }
         let part = |kept: PathBuf, has_extra| Part { root: root.into(), kept, has_extra, plan: Err(String::new()), library: None, known: units::Known::default(), reads: FxHashMap::default(), names: FxHashSet::default(), missed: vec![] };
-        Box::new(Rusty { usual: part(kept.clone(), false), extra: part(kept.join("extra"), true), had_extra: false })
+        Rusty { usual: part(kept.clone(), false), extra: part(kept.join("extra"), true), had_extra: false }
     }
 }
 
@@ -91,6 +119,21 @@ struct Library {
 
 impl Project for Rusty {
     fn look(&mut self, named: &[PathBuf], changed: &[PathBuf]) -> Look {
+        let (mut look, is_extra) = self.look_at(named, changed);
+        if is_extra { &self.extra } else { &self.usual }.with_own_code(&mut look);
+        // The compiler has read these, and we haven't. What they call is known, but not what their lines say. Whoever asks about another file of this project has
+        // to hear that, too: it may call something in there that has limits
+        let sources: FxHashSet<&Text> = look.sources.iter().map(|one| &one.file).collect();
+        let unread = |one: &Arc<read::Read>| Some((one.file.clone(), one.unread.clone().filter(|_| sources.contains(&one.file))?));
+        let unread: BTreeMap<Text, String> = self.usual.reads.values().chain(self.extra.reads.values()).filter_map(unread).collect();
+        look.troubles.extend(unread.into_iter().map(|(file, why)| Trouble { file, line: 0, what: format!("this file wasn't read: {why}"), is_note: false }));
+        look
+    }
+}
+
+impl Rusty {
+    /// `true`: it's all from `extra`, and nothing from `usual`.
+    fn look_at(&mut self, named: &[PathBuf], changed: &[PathBuf]) -> (Look, bool) {
         let lock = plan::lock(&self.usual.kept);
         self.extra.missed.extend_from_slice(changed);
         self.usual.prepare(&lock, changed);
@@ -102,57 +145,143 @@ impl Project for Rusty {
             let new = extra.plan.as_ref().ok().zip(plan.as_ref()).and_then(|(own, usual)| own.on_top_of(usual));
             (new.is_some(), extra.look(&lock, named, new))
         };
-        let (look, early) = std::thread::scope(|scope| {
+        let (mut look, early) = std::thread::scope(|scope| {
             let early = (named.is_empty() && *had_extra).then(|| scope.spawn(|| more(extra)));
             (usual.look(&lock, named, None), early.and_then(|one| one.join().ok()))
         });
+        usual.leave_shared(&mut look);
         let has = |look: &Look, file: &PathBuf| look.sources.iter().any(|one| usual.root.join(&*one.file) == *file);
         if !usual.root.is_dir() || look.troubles.iter().any(|one| !one.is_note && one.line == 0) || !named.is_empty() && named.iter().all(|one| has(&look, one)) {
-            return look;
+            return (look, false);
         }
         let wanted = if named.is_empty() { usual.wanted(&look) } else { vec![] };
         if named.is_empty() {
             *had_extra = !wanted.is_empty();
             if wanted.is_empty() {
-                return look;
+                return (look, false);
             }
         }
         let (is_on_top, more) = early.unwrap_or_else(|| more(extra));
         if !named.is_empty() {
             let is_better = named.iter().any(|one| !has(&look, one) && has(&more, one));
-            return if !is_better { look } else if is_on_top { usual.joined(look, more, extra, |_| true) } else { more };
+            return if !is_better { (look, false) } else if is_on_top { (usual.joined(look, more, extra, |_| true), false) } else { (more, true) };
         }
         let is_known = |one: &Trouble| one.is_note || look.troubles.iter().any(|other| (&other.file, other.line, &other.what) == (&one.file, one.line, &one.what));
         let why = more.troubles.iter().find(|one| !is_known(one)).map(|one| format!("the examples and tests don't get built: {}", one.what.lines().next().unwrap_or("")));
         let why = why.or_else(|| (!is_on_top).then(|| "with the examples and tests, cargo builds the project with other features".into()));
-        let Some(why) = why else { return usual.joined(look, more, extra, |file| wanted.iter().any(|one| &*one.file == file)) };
-        let (built, mut look): (FxHashSet<&Text>, Look) = (more.sources.iter().map(|one| &one.file).collect(), look);
-        // Whoever asks about the whole project asks about each file with a line once more
-        for read in wanted.iter().filter(|one| built.contains(&one.file) && !may_be_in(&one.text)) {
-            look.loose.extend(read.naming(&usual.names).map(|(name, line)| Loose { file: read.file.clone(), line, name: None, what: format!("calls {name}"), why: why.as_str().into() }));
-        }
-        look
+        let built: FxHashSet<Text> = more.sources.iter().map(|one| one.file.clone()).collect();
+        let of_targets = if wanted.iter().all(|one| built.contains(&one.file)) { FxHashSet::default() } else { usual.of_targets() };
+        let calls = |is_built: bool, why: &str| -> Vec<Loose> {
+            // Whoever asks about the whole project asks about each file with a line once more
+            let quiet = wanted.iter().filter(|one| !may_be_in(&one.text) && built.contains(&one.file) == is_built && (is_built || of_targets.contains(&build::direct(&usual.root.join(&*one.file)))));
+            let named = quiet.map(|read| (&read.file, read.naming(&usual.names).map(|(name, line)| (Text::from(name), line)).collect::<Vec<_>>()));
+            named.filter(|one| !one.1.is_empty()).map(|(file, places)| crate::asked::nobodys(file, &places, why)).collect()
+        };
+        // Cargo may have been told not to build it, or only with some feature
+        let left = calls(false, "cargo doesn't build this file here");
+        // `check` says that itself, but `serve` doesn't
+        // With its line, only those hear about it who ask about this file
+        let line = |one: &read::Read| (1..).zip(one.text.lines()).find(|one| may_be_in(one.1)).map_or(1, |one| one.0);
+        let why_unread = |one: &read::Read| one.unread.clone().unwrap_or("it belongs to nothing that gets built here".into());
+        let unread = |one: &Arc<read::Read>| Trouble { file: one.file.clone(), line: line(one), what: format!("this file wasn't read: {}", why_unread(one)), is_note: false };
+        let is_unread = |one: &&Arc<read::Read>| (may_be_in(&one.text) || one.unread.is_some()) && !built.contains(&one.file) && !is_made(&usual.root, Path::new(&*one.file));
+        let unread: Vec<Trouble> = wanted.iter().filter(is_unread).map(unread).collect();
+        let mut look = match why {
+            None => usual.joined(look, more, extra, |file| wanted.iter().any(|one| &*one.file == file)),
+            Some(why) => Look { loose: look.loose.iter().cloned().chain(calls(true, &why)).collect(), ..look },
+        };
+        look.loose.extend(left);
+        look.troubles.extend(unread);
+        (look, false)
     }
 }
 
+/// `check` doesn't go through links and what tools have made either, see `Commented` in `asked.rs`.
+fn is_made(root: &Path, file: &Path) -> bool {
+    let is_folder = |one: &Path| super::plain::is_made(&root.join(one));
+    root.join(file).is_symlink() || file.ancestors().skip(1).filter(|one| !one.as_os_str().is_empty()).any(is_folder)
+}
+
+/// Every file from which cargo builds something in this package, with some feature or on some machine. That's what its `Cargo.toml` names, and what lies in
+/// the right places: `tests/all.rs`, `tests/all/main.rs`, `src/bin/all.rs`.
+fn targets(package: &Path) -> Vec<PathBuf> {
+    let text = plan::manifest_of(package);
+    let named = text.split(['"', '\'', '\n']).filter(|one| one.ends_with(".rs")).map(|one| package.join(one));
+    let inside = |folder: &str| -> Vec<PathBuf> { std::fs::read_dir(package.join(folder)).into_iter().flatten().flatten().map(|one| one.path()).collect() };
+    let lying = ["examples", "tests", "benches", "src/bin"].into_iter().flat_map(inside).map(|one| if one.is_dir() { one.join("main.rs") } else { one });
+    let usual = ["src/lib.rs", "src/main.rs", "build.rs"].map(|one| package.join(one));
+    named.chain(lying).chain(usual).map(|one| build::direct(&one)).filter(|one| one.extension().is_some_and(|one| one == "rs") && one.is_file()).collect()
+}
+
 impl Part {
-    /// The files of our packages that the build doesn't have, and that have a line or name something with one.
-    fn wanted(&self, look: &Look) -> Vec<Arc<read::Read>> {
+    /// The files that something in our packages gets built from, now or with some feature.
+    fn of_targets(&self) -> FxHashSet<PathBuf> {
+        let packages: BTreeSet<&PathBuf> = self.plan.iter().flat_map(|plan| &plan.calls).filter(|one| one.is_ours && one.is_member).map(|one| &one.package).collect();
+        packages.into_iter().flat_map(|package| targets(package).into_iter().flat_map(|one| share::may_have(&one, package))).collect()
+    }
+
+    /// The files of our packages that the build doesn't have.
+    fn unbuilt(&self, look: &Look) -> Vec<PathBuf> {
         let Some(plan) = self.plan.as_ref().ok().filter(|_| self.root.is_dir()) else { return vec![] };
         let seen: FxHashSet<PathBuf> = look.sources.iter().map(|one| plan.base.join(&*one.file)).collect();
         let packages: BTreeSet<&PathBuf> = plan.calls.iter().filter(|one| one.is_ours && one.is_member).map(|one| &one.package).collect();
+        let is_its = |folder: &PathBuf, one: &PathBuf| one.ancestors().skip(1).find(|one| one.join("Cargo.toml").is_file()) == Some(folder);
+        packages.into_iter().flat_map(|folder| plan::rust_files(folder).into_iter().filter(|one| !seen.contains(one) && is_its(folder, one)).collect::<Vec<_>>()).collect()
+    }
+
+    /// Those of them that have a line or name something with one. One that nobody can read may have it.
+    fn wanted(&self, look: &Look) -> Vec<Arc<read::Read>> {
+        let Ok(plan) = &self.plan else { return vec![] };
         let mut found = vec![];
-        for folder in packages {
-            let is_its = |one: &PathBuf| one.ancestors().skip(1).find(|one| one.join("Cargo.toml").is_file()) == Some(folder);
-            for path in plan::rust_files(folder).into_iter().filter(|one| !seen.contains(one) && is_its(one)) {
-                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
-                if may_be_in(&text) || self.names.iter().any(|one| text.contains(one)) {
-                    let read = read::read(&path.strip_prefix(&plan.base).unwrap_or(&path).display().to_string(), &text);
-                    found.extend((may_be_in(&text) || read.naming(&self.names).next().is_some()).then(|| Arc::new(read)));
-                }
+        for path in self.unbuilt(look) {
+            let (text, unread) = build::text_or_why(&path);
+            if unread.is_some() || may_be_in(&text) || self.names.iter().any(|one| text.contains(one)) {
+                let mut read = read::read(&path.strip_prefix(&plan.base).unwrap_or(&path).display().to_string(), &text);
+                read.unread = unread.or(read.unread);
+                found.extend((read.unread.is_some() || may_be_in(&text) || read.naming(&self.names).next().is_some()).then(|| Arc::new(read)));
             }
         }
         found
+    }
+
+    /// `#[path = "../src/shelf.rs"] mod shelf;` in a test: there, `crate::hook` is another one than here. `joined` never changes what's said about our files,
+    /// so whatever may be different there is open.
+    fn leave_shared(&self, look: &mut Look) {
+        let Ok(plan) = &self.plan else { return };
+        // A link has another name for the same file
+        let real = |file: &Path| std::fs::canonicalize(file).unwrap_or_else(|_| build::direct(file));
+        let mut ours: FxHashMap<PathBuf, Vec<Text>> = FxHashMap::default();
+        look.sources.iter().for_each(|one| ours.entry(real(&plan.base.join(&*one.file))).or_default().push(one.file.clone()));
+        let package = |file: &Path| file.ancestors().skip(1).find(|one| one.join("Cargo.toml").is_file()).unwrap_or(&plan.base).to_path_buf();
+        let unbuilt = self.unbuilt(look);
+        let brought: Vec<(PathBuf, &PathBuf, bool)> = unbuilt.iter().flat_map(|path| share::brings_in(path, &package(path)).into_iter().filter(|one| ours.contains_key(&real(&one.0))).map(move |one| (one.0, path, one.1))).collect();
+        // One that several of our crates have under different names. Each name has its own answer, and none of them knows about the other
+        let twice: Vec<PathBuf> = ours.values().filter(|one| one.len() > 1).flatten().map(|one| plan.base.join(&**one)).collect();
+        if brought.is_empty() && twice.is_empty() {
+            return;
+        }
+        let texts: Vec<(String, Option<String>)> = unbuilt.iter().map(|one| build::text_or_why(one)).collect();
+        // Those of this look: what's gone since the last one doesn't count
+        let built = look.sources.iter().map(|one| plan.base.join(&*one.file)).filter_map(|one| self.reads.get_key_value(&one)).map(|one| (one.0, &one.1.text[..]));
+        let all = built.chain(std::iter::zip(&unbuilt, texts.iter().map(|one| &one.0[..])));
+        let macros: Vec<(PathBuf, String)> = all.flat_map(|(file, text)| share::macros_in(text).into_iter().map(|one| (real(file), one))).collect();
+        // One that nobody can read may have macros with any name
+        let is_unread = texts.iter().any(|one| one.1.is_some()) || self.reads.values().any(|one| one.unread.is_some());
+        let gives_names = is_unread || texts.iter().any(|one| share::gives_names(&one.0));
+        // Up to 2015, `use hook::a;` begins at the crate
+        let is_old = plan.calls.iter().any(|one| one.is_ours && !one.args.iter().any(|one| one.starts_with("--edition=20") && one != "--edition=2015"));
+        let mut shared: FxHashSet<Text> = FxHashSet::default();
+        let near = |file: &Path, by: &Path| package(file) == package(by);
+        let brought = brought.into_iter().map(|(file, by, is_included)| (near(&file, by), file, is_included));
+        for (is_near, file, is_included) in brought.chain(twice.into_iter().map(|one| (near(&real(&one), &one), one, false))) {
+            let one = share::shared(&real(&file), &package(&file), &macros, is_near, real(&file) != file);
+            if is_included || gives_names || is_old || one.relies {
+                shared.extend(one.files.iter().filter_map(|one| ours.get(&real(one))).flatten().cloned());
+            }
+        }
+        for one in look.functions.iter_mut().filter(|one| shared.contains(&one.file)) {
+            one.hidden.get_or_insert_with(|| "another crate has this file as well, and it may do something else there".into());
+        }
     }
 
     /// What's in `more` about other files than those in `look` comes in, too. Nothing that's said about these changes.
@@ -186,10 +315,13 @@ impl Part {
         let with_tests: FxHashSet<&PathBuf> = extra.plan.iter().flat_map(|plan| &plan.calls).filter(|one| one.args.iter().any(|one| one == "--test")).map(|one| &one.source).collect();
         let is_harness = |file: &Text, name: &Text| with_tests.contains(&self.root.join(&**file)) && !listed.contains(name) && library::path_of(name).split("::").skip(1).eq(["main"]);
         let mut units = more.units;
-        if let (Some(library), Ok(plan)) = (&self.library, &self.plan) {
-            // Those of the tests have been told about their own ones already
-            let own: Vec<Text> = look.units.iter().flat_map(|unit| unit.functions.iter().map(|one| unit.name(one.symbol))).filter(|one| memory::is_own(one)).cloned().collect();
-            memory::hand_on(&mut units, &library.ways, &library::foreign_defined(&plan.foreign), own);
+        if let Some(library) = &self.library {
+            memory::hand_on_beside(&mut units, &look.units, &library.ways);
+            // What the examples bring along in C belongs to them alone. The project gets to it as well when they call it, and that's done by now
+            let in_c = |plan: &Result<Plan, String>| plan.as_ref().map_or_else(|_| FxHashSet::default(), |one| library::foreign_defined(&one.foreign));
+            let (mut theirs, usual) = (in_c(&extra.plan), in_c(&self.plan));
+            theirs.retain(|one| !usual.contains(one));
+            units::call_theirs(&mut units, &theirs);
         }
         for unit in &mut units {
             let is_quiet = |unit: &Unit, one: &crate::core::form::Function| {
@@ -218,7 +350,12 @@ impl Part {
         look.sources.extend(more.sources.into_iter().filter(|one| is_new(&one.file)));
         look.units.extend(units);
         if let (Some(library), Ok(plan)) = (&self.library, &self.plan) {
-            look.outside = library.outside_of(&look.units, &plan.foreign);
+            let sizes = || {
+                let mut all = self.known.sizes();
+                all.add(&extra.known.sizes());
+                all
+            };
+            look.outside = library.outside_of(&mut look.units, &plan.foreign, sizes);
             memory::tell(&mut look);
         }
         look
@@ -253,7 +390,7 @@ impl Part {
         let of = (plan.libdir.clone(), build::stamp(&plan.rustc));
         let begun = self.library.as_ref().is_none_or(|one| one.of != of).then(|| {
             let folder = plan.libdir.clone();
-            std::thread::spawn(move || library::read(&folder))
+            crate::threads::start(move || library::read(&folder))
         });
         let mut clock = Clock::new();
         let mut rounds = Rounds::new(&plan, &kept, changed, &self.known, &mut self.reads);
@@ -262,18 +399,21 @@ impl Part {
         self.names = rounds.names_with_lines(&crates);
         list::list(&mut look, &rounds, &mut crates, &debug, &left_out);
         list::list_unbuilt(&mut look, &rounds, &left_out);
+        let broken: String = crates.iter().filter(|one| !one.is_built()).flat_map(|one| &one.reads).flat_map(|one| [&*one.text, "\n"]).collect();
         clock.say("  what people see");
         self.known.forget();
         let debug = std::iter::zip(debug.0, debug.2).filter(|one| !one.1).map(|one| one.0);
         look.units = crates.into_iter().filter(|one| !plan.known.contains(&one.call.stem)).flat_map(|one| one.units).chain(others).chain(debug).collect();
         if let Some((outside, ways, index)) = begun.and_then(|one| one.join().ok()).filter(|one| !one.0.is_empty()) {
-            self.library = Some(Library { of: of.clone(), outside, ways, bodies: Arc::new(StdBodies::new(plan.sysroot.clone(), index)) });
+            let bodies = StdBodies::new(plan.sysroot.clone(), index);
+            if let Some(to) = std::env::var_os("HOLDS_STD_CALLS") { bodies.measure(Path::new(&to), &outside); }
+            self.library = Some(Library { of: of.clone(), outside, ways, bodies: Arc::new(bodies) });
         }
         match self.library.as_ref().filter(|one| one.of == of) {
             Some(library) => {
-                memory::hand_on(&mut look.units, &library.ways, &library::foreign_defined(&plan.foreign), vec![]);
-                look.outside = library.outside_of(&look.units, &plan.foreign);
-            memory::tell(&mut look);
+                memory::hand_on(&mut look.units, &library.ways, &plan.foreign, &broken, if self.has_extra { "x" } else { "" });
+                look.outside = library.outside_of(&mut look.units, &plan.foreign, || self.known.sizes());
+                memory::tell(&mut look);
                 look.bodies = Some(library.bodies.clone());
             }
             None => look.troubles.push(trouble("there's no `rustc` here, or it has no library".into())),
@@ -286,7 +426,8 @@ impl Part {
     fn list_unbuilt(&mut self, look: &mut Look, kept: &Kept, named: &[PathBuf], why: &str) {
         let first = why.lines().next().unwrap_or("");
         let (head, rest) = first.split_once(": ").unwrap_or((first, ""));
-        let why: Text = format!("nothing was compiled here: {}", if head.starts_with("error") { rest } else { head }).into();
+        // A sentence of ours has the long part behind it. Otherwise what's in front only says who it is, `cargo`, or which file
+        let why: Text = format!("nothing was compiled here: {}", if head.starts_with("error") { rest } else if head.starts_with('`') { head } else { first }).into();
         let plan = Plan { base: if self.root.is_dir() { self.root.clone() } else { self.root.with_file_name("") }, ..Plan::default() };
         let all = if !named.is_empty() { named.to_vec() } else if self.root.is_file() { vec![self.root.clone()] } else { plan::rust_files(&self.root) };
         let mut rounds = Rounds::new(&plan, kept, &[], &self.known, &mut self.reads);
@@ -295,13 +436,55 @@ impl Part {
     }
 }
 
+impl Part {
+    /// The library's own code for everything that has no body here, wherever it says more than the table may (`library::has_own_code`), with what that calls itself, until nothing new turns up.
+    fn with_own_code(&self, look: &mut Look) {
+        let (Some(library), Ok(plan)) = (&self.library, &self.plan) else { return };
+        let (mut own, mut seen) = (Own::default(), FxHashSet::<Text>::default());
+        let mut defined: FxHashSet<Text> = look.units.iter().flat_map(|unit| &unit.symbols).filter(|one| one.is != Is::Elsewhere && !one.is_private).map(|one| one.name.clone()).collect();
+        let mut todo: Vec<Text> = elsewhere(&look.units);
+        while !todo.is_empty() {
+            let wanted: Vec<Text> = todo.into_iter().filter(|one| !defined.contains(one) && library::has_own_code(one, look.outside.get(one)) && seen.insert(one.clone())).collect();
+            let from = own.units.len();
+            for (name, unit) in std::iter::zip(&wanted, in_parallel(&wanted, |one| library.bodies.find(one))) {
+                let Some(mut unit) = unit.filter(|one| one.unread.is_none()).map(Arc::unwrap_or_clone) else { continue };
+                unit.symbols.iter_mut().filter(|one| one.name == *name).for_each(|one| one.is_private = false);
+                unit.functions.iter_mut().for_each(|one| one.is_ours = false);
+                defined.insert(name.clone());
+                own.units.push(Arc::new(unit));
+            }
+            todo = elsewhere(&own.units[from..]);
+        }
+        if own.units.is_empty() {
+            return;
+        }
+        for name in own.units.iter().flat_map(|unit| unit.functions.iter().map(|one| unit.name(one.symbol))) {
+            if let Some(known) = library::of_list(name) {
+                own.outside.insert(name.clone(), known);
+            }
+        }
+        library::add_lists(&mut own.outside, &look.units);
+        let foreign = library::foreign_defined(&plan.foreign);
+        for name in elsewhere(&own.units).iter().filter(|one| !look.outside.contains_key(*one)) {
+            library::add_strange(&mut own.outside, name, &foreign);
+        }
+        look.own = Some(Arc::new(own));
+    }
+}
+
+/// What these mention and don't have.
+fn elsewhere(units: &[Arc<Unit>]) -> Vec<Text> {
+    let all: BTreeSet<&Text> = units.iter().flat_map(|unit| &unit.symbols).filter(|one| one.is == Is::Elsewhere).map(|one| &one.name).collect();
+    all.into_iter().cloned().collect()
+}
+
 impl Library {
     /// Everything that has no body in these pieces. `foreign`: what the project brings along itself is no function of the system, whatever it's called.
-    fn outside_of(&self, units: &[Arc<Unit>], foreign: &[PathBuf]) -> Arc<FxHashMap<Text, Outside>> {
+    fn outside_of(&self, units: &mut [Arc<Unit>], foreign: &[PathBuf], sizes: impl FnOnce() -> room::Sizes) -> Arc<FxHashMap<Text, Outside>> {
         let foreign = library::foreign_defined(foreign);
         let mut table = self.outside.clone();
         table.retain(|name, _| foreign.is_empty() || !foreign.contains(name));
-        for unit in units {
+        for unit in &*units {
             for one in unit.symbols.iter().filter(|one| one.is == crate::core::form::Is::Elsewhere || one.name.contains("unchecked")) {
                 library::add_strange(&mut table, &one.name, &foreign);
             }
@@ -309,7 +492,15 @@ impl Library {
                 library::add_std_override(&mut table, unit.name(one.symbol), &unit.files[one.place.file as usize]);
             }
         }
-        library::add_caught(&mut table, units, &self.ways.panicking);
+        library::add_handlers(&mut table, units);
+        let printing: FxHashSet<Text> = library::add_caught(&mut table, units, &self.ways, sizes).into_iter().collect();
+        for unit in units.iter_mut().filter(|_| !printing.is_empty()) {
+            let catching: Vec<_> = unit.functions.iter().map(|one| one.symbol).filter(|one| printing.contains(unit.name(*one)) && !unit.assumed.iter().any(|old| old.0 == *one)).collect();
+            if !catching.is_empty() {
+                Arc::make_mut(unit).assumed.extend(catching.into_iter().map(|one| (one, "what gets printed in there isn't lost".into())));
+            }
+        }
+        library::add_lists(&mut table, units);
         Arc::new(table)
     }
 }
@@ -320,6 +511,39 @@ mod tests {
     use crate::core::answer::Answer;
     use crate::core::ask::Verdict;
     use crate::core::check::answers;
+
+    /// One place opens files of others, and one starts programs: `walk.rs` and `watch.rs`. Whoever does it somewhere else would wait at a pipe, read a file without an end,
+    /// or never stop what they've started.
+    #[test]
+    fn only_one_place_opens_files_and_only_one_starts_programs() {
+        let words = ["fs::read(", "fs::read_to_string(", "File::open(", "File::options(", "OpenOptions", "fs::copy(", "io::copy(", "BufReader", "Command::new(", ".output()", ".status()", ".spawn()", ".exec()"];
+        let known = [
+            // The system's own files about what's running
+            ("watch.rs", "fs::read_to_string("), ("watch.rs", "Command::new("), ("watch.rs", ".spawn()"), ("watch.rs", ".status()"), ("watch.rs", ".output()"),
+            // A file of ours, to hold on to it, and one of the compiler's
+            ("plan.rs", "File::open("), ("bodies.rs", "File::open("),
+            // The name of one of the library's own functions, and nobody calls it there
+            ("library.rs", "OpenOptions"),
+        ];
+        let (mut found, mut wrong) = (std::collections::BTreeSet::new(), vec![]);
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lang/rust");
+        for file in std::fs::read_dir(folder).unwrap().map(|one| one.unwrap().path()).filter(|one| one.extension().is_some_and(|one| one == "rs")) {
+            let (name, text) = (file.file_name().unwrap().to_str().unwrap().to_string(), std::fs::read_to_string(&file).unwrap());
+            let own = text.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+            for line in own.lines().filter(|one| !one.trim_start().starts_with("//")) {
+                for word in words.iter().filter(|word| line.contains(*word)) {
+                    match known.iter().find(|one| **one == (&*name, *word)) {
+                        Some(one) => _ = found.insert(*one),
+                        None => wrong.push(format!("{name}: {}", line.trim())),
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty() && found.len() == known.len(), "{wrong:#?}");
+        // And that's the one that keeps away what lies in the project
+        let text = include_str!("watch.rs");
+        assert_eq!(text.split("\nmod tests {").next().unwrap().matches("Command::new(").count(), 1);
+    }
 
     struct TempDir(PathBuf);
     impl TempDir {
@@ -371,6 +595,25 @@ mod tests {
         for unit in &look.units {
             let bad = crate::core::faults::faults(unit);
             assert!(bad.is_empty(), "IR faults in unit: {bad:?}");
+        }
+    }
+
+    /// `serve` can run for days, while files come and go.
+    #[test]
+    fn nothing_is_remembered_of_files_that_are_gone() {
+        let tmp = TempDir::new("gone");
+        tmp.write("p/Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n");
+        let lib = tmp.write("p/src/lib.rs", "");
+        let mut project = Rusty::new(&tmp.0.join("p"), &tmp.0.join("cache"));
+        for at in 0..3 {
+            tmp.write("p/src/lib.rs", &format!("pub mod one{at};\n"));
+            let one = tmp.write(&format!("p/src/one{at}.rs"), "// holds: uses nothing\npub fn f() {}\n");
+            let look = project.look(&[lib.clone(), one.clone()], &[lib.clone(), one.clone()]);
+            assert!(look.troubles.is_empty() && look.sources.len() == 2, "{:?}", look.troubles);
+            let mut known: Vec<&PathBuf> = project.usual.reads.keys().collect();
+            known.sort();
+            assert_eq!(known, [&lib, &one]);
+            std::fs::remove_file(one).unwrap();
         }
     }
 

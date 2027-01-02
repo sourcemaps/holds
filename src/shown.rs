@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const HELP: &str = concat!("holds ", env!("CARGO_PKG_VERSION"), ": checks the `holds:` comments in your code. Experimental, for Rust on Linux.
+pub const HELP: &str = concat!("holds ", env!("CARGO_PKG_VERSION"), ": checks the `holds:` comments in your code. Experimental, for Rust on Linux, with C and F# as a preview.
 
   holds check                  check the whole project that you're in, and show what's wrong or open
   holds check FILE...          only these files, or everything below a folder
@@ -73,8 +73,13 @@ impl Shown {
             Some("kept") => self.say(&file, first, Mark::Fine, format!("{name} keeps its promise")),
             Some("broken") => self.say(&file, first, Mark::Wrong, format!("{name} breaks its promise: it {needs}")),
             Some(_) => {
-                let why = open.clone().or(text(&one, "why")).unwrap_or_default();
-                self.say(&file, first, Mark::Open, format!("{name}: nobody can say whether it keeps its promise: {why}"));
+                // What its line doesn't allow comes first: that may well be a broken promise
+                let (why, known) = (text(&one, "why"), (!needs.is_empty()).then(|| format!("known so far: {needs}. There may be more")));
+                let (is_both, mut all) = (why.is_some(), vec![]);
+                all.extend(why);
+                all.extend(open.as_ref().map(|open| if is_both { format!("besides, it's open: {open}") } else { open.clone() }));
+                all.extend(known.filter(|_| open.is_some()));
+                self.say(&file, first, Mark::Open, format!("{name}: nobody can say whether it keeps its promise: {}", all.join("\n")));
             }
             None => {}
         }
@@ -107,8 +112,11 @@ impl Shown {
         }
     }
 
+    /// The only way into the text. A name or a message can have anything in it, also line breaks and orders for the terminal, and it must not look like an answer.
     fn say(&mut self, file: &str, line: u64, mark: Mark, what: String) {
-        self.files.entry(file.into()).or_default().push((line, mark, what));
+        // A compiler's message may well have several lines. Each of them shows that it's no answer of its own
+        let what: Vec<String> = what.lines().map(for_people).collect();
+        self.files.entry(for_people(file)).or_default().push((line, mark, what.join("\n         | ")));
     }
 
     /// Everything, sorted by files and lines. `number` is how the program is going to end.
@@ -149,6 +157,12 @@ impl Shown {
         }
         said
     }
+}
+
+/// The same text, without anything that a terminal would do instead of showing it. That includes what turns the direction of the letters around.
+pub fn for_people(text: &str) -> String {
+    let is_odd = |one: char| one.is_control() || matches!(one, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{61c}');
+    text.chars().map(|one| if is_odd(one) { one.escape_default().to_string() } else { one.to_string() }).collect()
 }
 
 fn uses(word: &str) -> &str {
@@ -197,6 +211,18 @@ fn answers_as_text() {
     let text = "holds\n  WRONG  nobody can read this answer: torn\n\na.rs\n  WRONG  line 1: no such word\n  WRONG  line 3: price calls days: that doesn't fit, for example with x = 0\n  open   line 5: ALL calls days, and nobody knows\n  WRONG  line 7: greet breaks its promise: it prints, uses files\n\nb.c\n  open   line 3: second gives 1..=3: not proved, w\n\n8 things checked: 2 ok, 4 wrong, 2 open\n1 function is only ok if something holds that nobody checks: `holds check --all` says what\n";
     assert_eq!(shown.text(1), text);
     assert_eq!(Shown::new(false, false).text(3), "");
+    // What speaks against a promise comes before the place where nobody knows more, and what's known behind it
+    let mut shown = Shown::new(false, false);
+    shown.add(r#"{"file": "a.rs", "function": "reads", "first": 8, "last": 8, "needs": ["environment", "files"], "open": "calls something", "promise": "open", "why": "it may get to something that needs environment"}"#);
+    shown.add(r#"{"file": "a.rs", "function": "walks", "first": 9, "last": 9, "needs": ["files"], "open": "calls something", "promise": "open"}"#);
+    shown.add(r#"{"file": "a.rs", "function": "adds", "first": 10, "last": 10, "needs": [], "open": "calls something", "promise": "open"}"#);
+    shown.add(r#"{"file": "a.rs", "function": "names", "first": 11, "last": 11, "needs": ["files"], "open": null, "promise": "open", "why": "it names something that needs files"}"#);
+    let text = "a.rs\n  open   line 8: reads: nobody can say whether it keeps its promise: it may get to something that needs environment\n         | besides, it's open: calls something\n         | known so far: reads environment variables, uses files. There may be more\n  open   line 9: walks: nobody can say whether it keeps its promise: calls something\n         | known so far: uses files. There may be more\n  open   line 10: adds: nobody can say whether it keeps its promise: calls something\n  open   line 11: names: nobody can say whether it keeps its promise: it names something that needs files\n\n4 things checked: 0 ok, 0 wrong, 4 open\n";
+    assert_eq!(shown.text(2), text);
+    // Names and messages can have anything in them
+    let mut shown = Shown::new(false, false);
+    shown.add(r#"{"file": "x\n  ok     line 3: fine \u001b[2J.rs", "function": null, "line": 1, "error": "odd\n  ok     line 4: fine\u202e \u009b2J"}"#);
+    assert_eq!(shown.text(3).lines().take(3).collect::<Vec<_>>(), [r"x\n  ok     line 3: fine \u{1b}[2J.rs", "  WRONG  line 1: odd", r"         |   ok     line 4: fine\u{202e} \u{9b}2J"]);
     let mut shown = Shown::new(true, false);
     shown.add(r#"{"file": "b.c", "function": "first", "first": 1, "last": 1, "needs": [], "open": null, "promise": "kept", "assumes": "p points to something valid"}"#);
     assert_eq!(shown.text(0), "b.c\n  ok     line 1: first keeps its promise\n         line 1: first: uses nothing\n         line 1: first: all of that only if p points to something valid\n\n1 thing checked: 1 ok, 0 wrong, 0 open\n");

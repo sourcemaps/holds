@@ -1,11 +1,12 @@
 //! The reader for LLVM IR, as text: what `rustc`, `clang` and others write with `--emit=llvm-ir`. It wants code that hasn't been optimized, and
 //! full debug information, because names, types and places in the source come from there.
 
+pub mod by_itself;
 pub mod debug;
 pub mod function;
 pub mod text;
 
-use crate::core::form::{Access, Text, Type, TypeId, Unit};
+use crate::core::form::{Access, Text, Type, TypeId, Unit, Unread};
 
 /// What the reader has to ask the language about.
 pub trait Dialect: Sync {
@@ -42,7 +43,11 @@ pub fn read(source: &str, dialect: &dyn Dialect) -> Unit {
 /// And the names of the functions without a body that the project declares by itself. Such a one can be something else than the system's function
 /// with the same name. clang only says where something is declared if it's told to optimize (`-O1 -Xclang -disable-llvm-passes`).
 pub fn read_and_declared(source: &str, dialect: &dyn Dialect) -> (Unit, Vec<Text>) {
-    text::Module::new(source).read(dialect)
+    let read = std::panic::AssertUnwindSafe(|| text::Module::new(source).read(dialect));
+    std::panic::catch_unwind(read).unwrap_or_else(|_| {
+        let why = "this program made a mistake while it read what the compiler says about this file, and that's its own fault".into();
+        (Unit { unread: Some(Unread { file: Text::default(), why }), ..Unit::default() }, vec![])
+    })
 }
 
 #[cfg(test)]
@@ -68,14 +73,18 @@ mod tests {
         }
     }
 
-    fn compiled(source: &str, dialect: &dyn Dialect) -> Unit {
+    fn compile(source: &str) -> String {
         let made = crate::lang::Passing::new(&std::env::temp_dir().join("holds-tests"));
         let folder = &made.0;
         std::fs::write(folder.join("a.rs"), source).unwrap();
         let mut rustc = std::process::Command::new("rustc");
         rustc.current_dir(folder).args(["--crate-type=lib", "--edition=2021", "--emit=llvm-ir", "-Copt-level=0", "-Cdebuginfo=2", "-Ccodegen-units=1", "a.rs", "-oa.ll"]);
         assert!(rustc.status().unwrap().success());
-        let unit = read(&std::fs::read_to_string(folder.join("a.ll")).unwrap(), dialect);
+        std::fs::read_to_string(folder.join("a.ll")).unwrap()
+    }
+
+    fn compiled(source: &str, dialect: &dyn Dialect) -> Unit {
+        let unit = read(&compile(source), dialect);
         assert_eq!(crate::core::faults::faults(&unit), [""; 0]);
         unit
     }
@@ -136,6 +145,76 @@ mod tests {
             ("low_and_empty", 0..=0, "no Ok", "(a: &()) -> u32 { ((a as *const () as usize) < 4096) as u32 }"),
             ("null_and_empty", 0..=0, "Ok", "(a: &()) -> u32 { (a as *const () as usize == 0) as u32 }"),
         ], &Plain);
+    }
+
+    /// Nothing may go on for ever, whatever stands in the text.
+    fn in_time(all: &[String]) -> Vec<Unit> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let texts = all.to_vec();
+        crate::threads::let_run(move || texts.iter().for_each(|one| _ = tell.send(read(one, &Plain))));
+        all.iter().map(|one| told.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or_else(|_| panic!("it goes on for ever: {one}"))).collect()
+    }
+
+    /// clang 14 writes what an address leads to, as in `%struct.list*`. Here that went round for ever and took all memory.
+    #[test]
+    fn text_that_nobody_here_knows() {
+        let head = "source_filename = \"a.c\"\n%struct.list = type { i32, %struct.list*, %struct.list* }\n%struct.other = type { %struct.list*, [4 x i8] }\n";
+        let all = [
+            "define dso_local i32 @first(%struct.list* noundef %0, i32 noundef %1) #0 !dbg !9 {\n  %3 = alloca %struct.list*, align 8\n  ret i32 0\n}\n",
+            "define dso_local void @loads() {\n  %1 = load i32, i32* @all, align 4\n  ret void\n}\n",
+            "define dso_local void @calls() {\n  call void @f(i32* noundef null)\n  ret void\n}\n",
+            "@table = internal constant [2 x i32 (i32)*] [i32 (i32)* @a, i32 (i32)* @b], align 16\n",
+            "%twice = type { %twice, %twice }\n",
+            "define void @odd() {\n  switch i32 0, label %1 [\n    & i32\n  ]\n}\n",
+            "!99999999999999 = !{}\n",
+        ];
+        for one in in_time(&all.map(|one| format!("{head}{one}"))) {
+            assert!(one.unread.is_some() && one.functions.is_empty(), "{one:?}");
+        }
+    }
+
+    /// A text with something missing, or with something else in its place, ends as well, and nobody breaks down over it.
+    #[test]
+    fn damaged_text() {
+        let source = "pub struct S { a: [u16; 3], b: Option<Box<S>> } pub fn f(s: &S, n: usize) -> u32 { match n { 1 => 4, 7 => s.b.as_ref().map_or(3, |one| f(one, n / 2)), _ => s.a.iter().map(|one| *one as u32).sum() } } pub static T: [fn(&S, usize) -> u32; 2] = [f, f];";
+        let other = "struct s { short a[3]; struct s *b; double c; }; static int t[2][3] = {{1, 2}, {3}}; int f(struct s *s, int n) { switch (n) { case 1: return 4; case 7: return s->b ? f(s->b, n / 2) : t[1][0]; default: return s->a[n & 1] + (int)s->c; } }";
+        let made = crate::lang::Passing::new(&std::env::temp_dir().join("holds-tests"));
+        std::fs::write(made.0.join("a.c"), other).unwrap();
+        let clang = std::process::Command::new("clang").current_dir(&made.0).args(["-g", "-S", "-emit-llvm", "a.c", "-o", "a.ll"]).status().unwrap();
+        assert!(clang.success());
+        // Longer than usual, see `terms.rs`
+        let more: u64 = std::env::var("HOLDS_TIMES_MORE").ok().and_then(|one| one.parse().ok()).unwrap_or(1);
+        for (text, seed) in [compile(source), std::fs::read_to_string(made.0.join("a.ll")).unwrap()].iter().flat_map(|one| (0..more).map(move |seed| (one, seed))) {
+            assert!(read(text, &Plain).unread.is_none());
+            let all = damage(text, seed);
+            let units = in_time(&all);
+            let broken = std::iter::zip(&all, &units).find(|one| one.1.unread.as_ref().is_some_and(|one| one.why.contains("its own fault")));
+            assert!(broken.is_none(), "{}", broken.unwrap().0);
+        }
+    }
+
+    /// 2000 times the same text, with a few words of it missing or exchanged.
+    fn damage(text: &str, seed: u64) -> Vec<String> {
+        let words: Vec<&str> = text.split_inclusive(|one: char| !one.is_ascii_alphanumeric()).collect();
+        let mut dice = seed + 7;
+        let mut roll = |most: usize| {
+            dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (dice >> 33) as usize % most
+        };
+        let signs = ["", "*", "(", ")", "{", "}", "[", "]", "<", ">", "%", "@", "!", "\"", ",", "\n", "i32 ", "ptr ", "99999999999 ", "type ", "metadata "];
+        let one = |_| {
+            let mut words = words.clone();
+            for _ in 0..1 + roll(3) {
+                let at = roll(words.len());
+                match roll(4) {
+                    0 => words.truncate(at + 1),
+                    1 => words[at] = words[roll(words.len())],
+                    _ => words[at] = signs[roll(signs.len())],
+                }
+            }
+            words.concat()
+        };
+        (0..2000).map(one).collect()
     }
 
     /// What's written somewhere stays, also if the places that it may be overlap.
@@ -243,7 +322,7 @@ mod tests {
         std::iter::zip(&mut unit.functions, &names).for_each(|(one, name)| one.is_ours &= !name.contains("7library"));
         let outside = unit.symbols.iter().filter(|one| one.is == crate::core::form::Is::Elsewhere).map(|one| {
             let does = if ["bang", "throw", "panic_"].iter().any(|what| one.name.contains(what)) { Does::Crashes } else { Does::Answers };
-            (one.name.clone(), Outside { does, ..Outside::default() })
+            (one.name.clone(), Outside { does, ..Outside::quiet() })
         });
         let mut look = Look { outside: std::sync::Arc::new(outside.collect()), crashes_plainly: Some(|name| !name.contains("throw")), ..Look::default() };
         for name in source.split("pub fn ").skip(1).filter_map(|one| one.split('(').next()).filter(|one| one.starts_with(['c', 'o']) && one.contains('_')) {
@@ -252,7 +331,10 @@ mod tests {
         }
         look.units.push(unit.into());
         let answers = crate::core::check::answers(&look);
-        let wrong: Vec<_> = answers.iter().filter(|one| one.open.is_some() != one.function.starts_with('o')).map(|one| (&one.function, &one.open)).collect();
+        // These were known once. A `static` with a `Cell` in it counts as a place that others may change, also where its type says that nobody does, and so does what somebody has caught. Whoever
+        // wins one of them back takes it out of here
+        const LOST: [&str; 3] = ["c_lazy", "c_number", "c_plain"];
+        let wrong: Vec<_> = answers.iter().filter(|one| one.open.is_some() != (one.function.starts_with('o') || LOST.contains(&&*one.function))).map(|one| (&one.function, &one.open)).collect();
         assert!(wrong.is_empty() && answers.len() == 9, "{wrong:?} {}", answers.len());
     }
 

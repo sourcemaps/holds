@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["moves", "compares", "measures", "zeros", "grows", "aligns"]

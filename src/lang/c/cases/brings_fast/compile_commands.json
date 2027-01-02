@@ -1,0 +1,12 @@
+[
+ {
+  "directory": ".",
+  "file": "a.c",
+  "arguments": [
+   "clang",
+   "-fno-builtin",
+   "-c",
+   "a.c"
+  ]
+ }
+]

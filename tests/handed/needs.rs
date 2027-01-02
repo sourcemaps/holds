@@ -31,8 +31,8 @@ pub fn k_sorts(all: &mut Vec<u8>) { o_sorts(all, |a, b| b.cmp(a)) }
 pub fn k_partial(n: u8) -> u8 { let f: Box<dyn Fn(u8) -> u8> = Box::new(move |x| x ^ n); f(n) ^ f(3) }
 pub fn k_partial_text(n: &str) -> usize { let f: Box<dyn Fn(&str) -> usize> = Box::new(move |x| x.len() + n.len()); f(n) + f(n) }
 pub fn k_chain(n: u8) -> u8 { let add = |a: u8| move |b: u8| a ^ b; let f = add(5); f(n) ^ f(f(n)) }
-// A `dyn` that's handed to another function of the project is open in Rust, also if it's known: see `Look::tables_are_open`
-pub fn o_compose_known(n: u8) -> u8 { fn both(f: Box<dyn Fn(u8) -> u8>, g: Box<dyn Fn(u8) -> u8>) -> Box<dyn Fn(u8) -> u8> { Box::new(move |x| g(f(x))) } both(Box::new(|x| x / 2), Box::new(other))(n) }
+// A `dyn` that's handed to another function of the project is followed there, if it's known who it is
+pub fn k_compose_known(n: u8) -> u8 { fn both(f: Box<dyn Fn(u8) -> u8>, g: Box<dyn Fn(u8) -> u8>) -> Box<dyn Fn(u8) -> u8> { Box::new(move |x| g(f(x))) } both(Box::new(|x| x / 2), Box::new(other))(n) }
 pub fn o_compose(h: F, n: u8) -> u8 { fn both(f: Box<dyn Fn(u8) -> u8>, g: Box<dyn Fn(u8) -> u8>) -> Box<dyn Fn(u8) -> u8> { Box::new(move |x| g(f(x))) } both(Box::new(|x| x / 2), Box::new(h))(n) }
 pub fn k_folds(all: &[u8]) -> u8 { let steps: Vec<Box<dyn Fn(u8) -> u8>> = vec![Box::new(|x| x / 2), Box::new(other)]; all.iter().map(|one| steps.iter().fold(*one, |sum, step| step(sum))).fold(0, |a, b| a ^ b) }
 pub fn o_folds(steps: &[Box<dyn Fn(u8) -> u8>], n: u8) -> u8 { steps.iter().fold(n, |sum, step| step(sum)) }

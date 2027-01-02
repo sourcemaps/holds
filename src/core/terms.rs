@@ -314,6 +314,11 @@ impl Terms {
         self.add(Op::Var(self.vars.len() as u32 - 1), width, [NONE; 3])
     }
 
+    /// How many numbers have got a name so far that nobody knows.
+    pub fn count_vars(&self) -> u32 {
+        self.vars.len() as u32
+    }
+
     /// Without what's added to it, and as wide as it was at first.
     fn bare(&self, mut one: Term) -> Term {
         loop {
