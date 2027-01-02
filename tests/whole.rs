@@ -2697,7 +2697,12 @@ fn what_is_kept_of_our_own_text_is_packed() {
         std::fs::write(folder.0.join("src/other.rs"), text).unwrap();
         let now = check(&kept);
         assert_eq!(now, check(&cache(&format!("fresh-{at}"))), "{at}");
-        assert_eq!((now.1.matches("\"broken\"").count(), texts().0), (if at == 0 { 2 } else { 0 }, 0), "{at} {now:?}");
+        assert_eq!(now.1.matches("\"broken\"").count(), if at == 0 { 2 } else { 0 }, "{at} {now:?}");
+        // If the date of a text has changed since the compiler wrote it, nothing gets packed in that run. That happens on GitHub's machines. The next one compiles the crate from nothing, with the same answers, and packs it
+        if texts().0 > 0 {
+            assert_eq!(check(&kept), now, "{at}");
+        }
+        assert_eq!(texts().0, 0, "{at} {now:?}");
     }
     let last = check(&kept);
     for one in texts().1 {
