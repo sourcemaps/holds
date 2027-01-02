@@ -166,7 +166,7 @@ every_way_outside_has_its_word	threads_waits	needs threads waits	open	proof	97	1
 every_way_outside_has_its_word	threads_waits__scope	needs threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	threads_waits__scope_only	needs threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	waits__barrier	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
-every_way_outside_has_its_word	waits__channel	needs waits	open	proof	97	1.85 1.86 1.97 1.101
+every_way_outside_has_its_word	waits__channel	needs waits	open	proof	97	1.85 1.86 1.97
 every_way_outside_has_its_word	waits__each	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	waits__once	needs waits	open	proof	97	1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	nothing__text	kept	open	proof	126	1.88 1.89 1.90 1.91 1.92 1.93 1.94
