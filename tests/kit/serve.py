@@ -37,8 +37,8 @@ class Serve:
             if not isinstance(one, dict) or not one.get("gone") and (why := judge.strange(one)): raise EOFError(f"`serve` says something strange: {line[:300]!r}")
             gone = one.pop("gone", False); name = about(one); place = (name, one.get("first"))
             if one.get("function") and not gone:
-                if place in now: raise EOFError(f"`serve` gives two answers for one function at once: {line[:300]!r}")
-                now[place] = one
+                if name in now: raise EOFError(f"`serve` gives two answers for one {'function' if place in now.values() else 'name, and nobody can tell them apart'} at once: {line[:300]!r}")
+                now[name] = place
             for old in [old for old in self.known if about(json.loads(old)) == name] if gone or one.get("function") else []: del self.known[old]
             if not gone: self.known[json.dumps(one, sort_keys=True)] = 1
     def tell(self, path):
@@ -119,10 +119,11 @@ class Story:
         # `check` and `serve` have to say the same about each function. `check` may leave out files without a line; and what's wrong with a file they may say in other words, but both have to say something
         said, known, lines = [placed(one, self.project) for one in answers.said], [placed(json.loads(one), self.project) for one in there], kept(self.now); text = lambda one: told([one], fresh, fresh + "c")[0]
         for ours, others, who, whom in (said, known, "check", "serve"), (known, said, "serve", "check"):
-            all_ = {text(one) for one in others}; troubled = {one["file"] for one in others if one["function"] is None}
+            all_ = {text(one) for one in others}; troubled = {one["file"] for one in others if "error" in one and "verdict" not in one}
             for one in ours:
                 if who == "serve" and one["file"] not in lines: continue
-                if text(one) not in all_ and (one["function"] or one["file"] not in troubled): bad.append(f"{who} says this and {whom} doesn't: {text(one)[:400]}")
+                # Only an error may be said in other words. A note is no error, so it doesn't make up for one, and it has to be the same
+                if text(one) not in all_ and not ("error" in one and "verdict" not in one and one["file"] in troubled): bad.append(f"{who} says this and {whom} doesn't: {text(one)[:400]}")
         self.count["answers"] += len(there); self.note(name, bad); means = meaning(said)
         if self.last is not None and changed: is_other = has_changed(self.last, means, name in NEW); self.count["changed something"] += is_other; self.blind += [f"the edit `{name}` changes no answer"] * (not is_other and name in EDITS)
         self.last = means; self.start = means if name == "the beginning" else self.start; base.gone(fresh); base.gone(fresh + "c")
@@ -181,5 +182,6 @@ class Part(base.Part):
     def mark(self, tally, is_small=False):
         count = collections.Counter(tally["count"]); wanted = len(edits(self.language)); mark = judge.Mark("serve and a fresh check", is_small); mark.wrong = [f"serve, {step}: {why}" for step, why in tally["wrong"].items()]; mark.blind = {one: one for one in tally["blind"]}
         mark.least("steps by chance", count["by chance"], 100); mark.least("steps in all", count["steps"], 100 + wanted); mark.least("steps that changed an answer", count["changed something"], wanted)
+        mark.rests = [f"{count['steps']} changes to a project while `serve` is running, {count['changed something']} of them changed an answer, and each time it was compared with a `check` from nothing. What both say wrong in the same way doesn't show here"]
         mark.got += [f"{count['answers']} answers", f"{count['different']} steps with a difference"] + [f"{count['again']} times the same again"] * (count["again"] > 0)
         return mark

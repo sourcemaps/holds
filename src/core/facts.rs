@@ -93,6 +93,7 @@ impl Facts {
         let mut range = everywhere;
         let small = match terms.only(one) {
             Only::One(var) => self.small(terms, var),
+            // any other: then there's no table of its values, and less is known
             _ => None,
         };
         if let Some(bits) = small {
@@ -334,6 +335,7 @@ impl Facts {
                 one if one == op => known.push(if is_so { (a, b, true) } else { (b, a, false) }),
                 Op::Eq if is_so => known.extend([(a, b, false), (b, a, false)]),
                 Op::Eq => other.extend([(a, b), (b, a)]),
+                // any other: less is known then
                 _ => {}
             }
         }
@@ -436,6 +438,7 @@ impl Facts {
                 },
                 // Nothing wraps if less gets taken away than there is
                 Op::Sub if self.is_below(terms, op, b, a, false) => todo.push((a, less)),
+                // any other: less is known then
                 _ => {}
             }
         }
@@ -592,6 +595,7 @@ impl Facts {
                 }
                 true
             }
+            // any other: nothing gets narrower, and nothing gets ruled out
             _ => true,
         }
     }
@@ -770,6 +774,7 @@ impl Facts {
             match node.op {
                 Op::Const(value) => found.extend([value, value.wrapping_add(1), value.wrapping_sub(1), value.wrapping_neg(), value.wrapping_add(1 << 8), value.wrapping_add(1 << 16)]),
                 Op::Float(FloatOp::FromU | FloatOp::FromS) => {}
+                // any other: these are only numbers to try
                 _ => {}
             }
             todo.extend_from_slice(&node.args[..node.op.count()]);

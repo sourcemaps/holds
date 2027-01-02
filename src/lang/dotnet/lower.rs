@@ -291,15 +291,15 @@ impl<'a> Maker<'a> {
             let mut cases = vec![];
             for (number, is) in self.shapes.which_are(&ty) {
                 if let Some(is) = is {
-                    cases.push((number as u128, Jump { to: if is { 1 } else { 2 }, with: vec![] }));
+                    cases.push((number as u128, Jump { to: BlockId::new(if is { 1 } else { 2 }), with: vec![] }));
                 }
             }
             let give = |what: Option<Val>, steps| Block { params: vec![], steps, end: End::Give(what) };
             let why = format!("is or isn't a {}", self.shapes.world.shown(&ty)).into();
-            let unknown = Step { place: WHERE, what: What::Unknown { to: Some(1), kind: Kind::Num(1), why, is_harmless: true } };
-            let first = Block { params: vec![], steps: vec![], end: End::Switch { on: Val::Reg(0), bits: 32, cases, other: Jump { to: 3, with: vec![] } } };
-            let blocks = vec![first, give(Some(Val::Num(1, 1)), vec![]), give(Some(Val::Num(0, 1)), vec![]), give(Some(Val::Reg(1)), vec![unknown])];
-            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![(0, Kind::Num(32))], inputs: Err("it's made up".into()), answer: None, registers: 2, blocks, looks: vec![] });
+            let unknown = Step { place: WHERE, what: What::Unknown { to: Some(Reg::new(1)), kind: Kind::Num(1), why, is_harmless: true } };
+            let first = Block { params: vec![], steps: vec![], end: End::Switch { on: Val::Reg(Reg::new(0)), bits: 32, cases, other: Jump { to: BlockId::new(3), with: vec![] } } };
+            let blocks = vec![first, give(Some(Val::Num(1, 1)), vec![]), give(Some(Val::Num(0, 1)), vec![]), give(Some(Val::Reg(Reg::new(1))), vec![unknown])];
+            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![(Reg::new(0), Kind::Num(32))], inputs: Err("it's made up".into()), answer: None, registers: 2, blocks: blocks.into(), looks: vec![] });
         }
         if !self.ours.is_empty() {
             if !self.shapes.is_closed {
@@ -325,7 +325,7 @@ impl<'a> Maker<'a> {
         }
         if !steps.is_empty() {
             let symbol = self.unit.symbol("what others do");
-            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: vec![Block { params: vec![], steps, end: End::Give(None) }], looks: vec![] });
+            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: vec![Block { params: vec![], steps, end: End::Give(None) }].into(), looks: vec![] });
         }
     }
 
@@ -351,7 +351,7 @@ impl<'a> Maker<'a> {
         }
         if !steps.is_empty() {
             let symbol = self.unit.symbol("what reflection does");
-            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: vec![Block { params: vec![], steps, end: End::Give(None) }], looks: vec![] });
+            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: vec![Block { params: vec![], steps, end: End::Give(None) }].into(), looks: vec![] });
         }
     }
 
@@ -359,14 +359,14 @@ impl<'a> Maker<'a> {
     fn symbol(&mut self, one: &Method) -> SymId {
         let name = self.shapes.world.symbol(one);
         let symbol = self.unit.symbol(&name);
-        if self.unit.symbols[symbol as usize].is == Is::Elsewhere && !self.seen.contains(one) && self.seen.len() < 20_000 && (self.is_ours(one.key.0) || self.copies(one.key, 0)) {
+        if self.unit.symbols[symbol.at()].is == Is::Elsewhere && !self.seen.contains(one) && self.seen.len() < 20_000 && (self.is_ours(one.key.0) || self.copies(one.key, 0)) {
             let is_deep = args_of(&one.of).iter().chain(&*one.args).any(|one| depth(one) > 6);
             if self.shapes.world.row(one.key).address > 0 && !is_deep {
                 self.seen.insert(one.clone());
                 self.todo.push(one.clone());
             }
         }
-        if !self.ours.is_empty() && self.unit.symbols[symbol as usize].is == Is::Elsewhere && !self.seen.contains(one) {
+        if !self.ours.is_empty() && self.unit.symbols[symbol.at()].is == Is::Elsewhere && !self.seen.contains(one) {
             self.search(one);
         }
         symbol
@@ -404,19 +404,19 @@ impl<'a> Maker<'a> {
 
     /// The methods of a struct want the address of the struct. Whoever calls one through a table only has the box that it's in.
     fn for_a_box(&mut self, runs: &Method, wanted: SymId) -> SymId {
-        let name = format!("{} for a box", self.unit.symbols[wanted as usize].name);
+        let name = format!("{} for a box", self.unit.symbols[wanted.at()].name);
         let symbol = self.unit.symbol(&name);
-        if self.unit.symbols[symbol as usize].is == Is::Elsewhere {
-            self.unit.symbols[symbol as usize].is_private = true;
+        if self.unit.symbols[symbol.at()].is == Is::Elsewhere {
+            self.unit.symbols[symbol.at()].is_private = true;
             let sig = self.shapes.world.signature(runs);
             let kinds: Vec<Kind> = [Kind::Address].into_iter().chain(sig.takes.iter().map(|one| self.shapes.kind(one))).collect();
-            let (inside, result, kind) = (kinds.len() as Reg, kinds.len() as Reg + 1, self.shapes.kind(&sig.gives));
-            let args = kinds.iter().zip(0..).map(|(kind, at)| (Val::Reg(if at == 0 { inside } else { at }), kind.clone())).collect();
+            let (inside, result, registers, kind) = (Reg::new(kinds.len()), Reg::new(kinds.len() + 1), kinds.len() as u32 + 2, self.shapes.kind(&sig.gives));
+            let args = kinds.iter().enumerate().map(|(at, kind)| (Val::Reg(if at == 0 { inside } else { Reg::new(at) }), kind.clone())).collect();
             let to = (kind != Kind::Nothing).then_some(result);
             let call = What::Call { to, kind, who: Who::Known(wanted), args, if_crash: None };
-            let steps = [What::Move { to: inside, from: Val::Reg(0), plus: FIELDS as i64, by: vec![], within: 0 }, call].map(|what| Step { place: WHERE, what }).into();
+            let steps = [What::Move { to: inside, from: Val::Reg(Reg::new(0)), plus: FIELDS as i64, by: vec![], within: 0 }, call].map(|what| Step { place: WHERE, what }).into();
             let blocks = vec![Block { params: vec![], steps, end: End::Give(to.map(Val::Reg)) }];
-            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: (0..).zip(kinds).collect(), inputs: Err("it's made up".into()), answer: None, registers: result + 1, blocks, looks: vec![] });
+            self.unit.add_function(Function { symbol, place: WHERE, is_ours: false, params: (0..).map(Reg::new).zip(kinds).collect(), inputs: Err("it's made up".into()), answer: None, registers, blocks: blocks.into(), looks: vec![] });
         }
         symbol
     }
@@ -480,7 +480,7 @@ impl<'a> Maker<'a> {
     fn table_for(&mut self, ty: &Ty, more: &str) -> SymId {
         let symbol = self.unit.symbol(&format!("the methods of {}{more}", self.shapes.world.shown(ty)));
         if !self.tables.iter().any(|one| one.1 == symbol) {
-            self.unit.symbols[symbol as usize].is_private = true;
+            self.unit.symbols[symbol.at()].is_private = true;
             self.tables.push((ty.clone(), symbol));
         }
         symbol
@@ -580,7 +580,7 @@ impl<'a> Maker<'a> {
         let name = self.shapes.world.symbol(method);
         let symbol = self.unit.symbol(&name);
         // No compiler gives two functions of a class the same name and the same inputs
-        if matches!(self.unit.symbols[symbol as usize].is, Is::Function(_)) {
+        if matches!(self.unit.symbols[symbol.at()].is, Is::Function(_)) {
             return;
         }
         let (env, lines) = (self.shapes.world.env(method), self.shapes.world.lines(method.key));
@@ -600,11 +600,11 @@ impl<'a> Maker<'a> {
         let mut inputs: Vec<Input> = takes.iter().zip(names).zip(0..).map(|((ty, name), at)| Input { name, ty: types.of(ty, 0), parts: vec![Part::Loaded(at, 0)] }).collect();
         for at in nullable {
             let at = at + sig.has_this as usize;
-            if let Some(Type::Address { to, may_be_null: false, access }) = inputs.get(at).map(|one| types.unit.types[one.ty as usize].clone()) {
+            if let Some(Type::Address { to, may_be_null: false, access }) = inputs.get(at).map(|one| types.unit.types[one.ty.at()].clone()) {
                 inputs[at].ty = types.unit.add_type(Type::Address { to, may_be_null: true, access });
             }
         }
-        if sig.has_this && let Type::Address { to, access, .. } = types.unit.types[inputs[0].ty as usize] {
+        if sig.has_this && let Type::Address { to, access, .. } = types.unit.types[inputs[0].ty.at()] {
             // It's there, or nobody could call this. While it's being made it changes, and nobody else has it
             let access = if *row.name == *".ctor" { Access::Alone } else { access };
             inputs[0].ty = types.unit.add_type(Type::Address { to, may_be_null: false, access });
@@ -622,15 +622,15 @@ impl<'a> Maker<'a> {
                 Err(why) if &*why == AGAIN => mixed = body.mixed,
                 Err(why) => {
                     self.look_at(method, false);
-                    let to = kinds.len() as Reg;
+                    let to = Reg::new(kinds.len());
                     let unknown = What::Unknown { to: (gives != Kind::Nothing).then_some(to), kind: gives.clone(), why, is_harmless: false };
-                    break (vec![Block { params: vec![], steps: vec![Step { place, what: unknown }], end: End::Give((gives != Kind::Nothing).then_some(Val::Reg(to))) }], to + 1, vec![]);
+                    break (vec![Block { params: vec![], steps: vec![Step { place, what: unknown }], end: End::Give((gives != Kind::Nothing).then_some(Val::Reg(to))) }], kinds.len() as u32 + 1, vec![]);
                 }
             }
         };
         let is_glue = begins.is_none() && (class.name.contains('@') || class.name.starts_with("<StartupCode$") || matches!(&*row.name, ".ctor" | ".cctor" | "CompareTo" | "Equals" | "GetHashCode" | "ToString" | "__DebugDisplay"));
         let is_ours = self.is_ours(method.key.0) && !is_glue;
-        self.unit.add_function(Function { symbol, place, is_ours, params: (0..).zip(kinds).collect(), inputs: Ok(inputs), answer, registers, blocks, looks: vec![] });
+        self.unit.add_function(Function { symbol, place, is_ours, params: (0..).map(Reg::new).zip(kinds).collect(), inputs: Ok(inputs), answer, registers, blocks: blocks.into(), looks: vec![] });
         if self.is_ours(method.key.0) {
             self.made.push(Lowered { method: method.clone(), symbol: name, gives, lazy_starts });
         }
@@ -639,10 +639,10 @@ impl<'a> Maker<'a> {
 
 /// Does each step get the kind of thing that it works with? What a compiler has made is like that. But a library can say anything, and the core believes what it gets.
 fn fits(params: &[Kind], blocks: &[(Block, bool)], gives: &Kind) -> bool {
-    let mut kinds: FxHashMap<Reg, Kind> = (0..).zip(params.iter().cloned()).collect();
+    let mut kinds: FxHashMap<Reg, Kind> = (0..).map(Reg::new).zip(params.iter().cloned()).collect();
     kinds.extend(blocks.iter().flat_map(|(one, _)| one.params.iter().cloned().chain(one.steps.iter().filter_map(|one| one.what.written()))));
     let is = |val: &Val, want: &Kind| matches!(val, Val::Many(_)) || val.kind(|one| kinds.get(&one).cloned()).is_some_and(|one| one.is_like(want));
-    let lands = |jump: &Jump| blocks.get(jump.to as usize).is_some_and(|(to, _)| to.params.len() == jump.with.len() && std::iter::zip(&to.params, &jump.with).all(|(param, val)| is(val, &param.1)));
+    let lands = |jump: &Jump| blocks.get(jump.to.at()).is_some_and(|(to, _)| to.params.len() == jump.with.len() && std::iter::zip(&to.params, &jump.with).all(|(param, val)| is(val, &param.1)));
     let (bit, size) = (Kind::Num(1), Kind::Num(64));
     let fits = |what: &What| match what {
         What::Math { bits, a, b, op, .. } => is(a, &Kind::Num(*bits)) && (is(b, &Kind::Num(*bits)) || matches!(op, Math::Ones | Math::Leading | Math::Reversed)),
@@ -724,7 +724,7 @@ struct Body<'m, 'a> {
     caught: FxHashSet<i64>,
     takes: &'m [Ty],
     blocks: Vec<(Block, bool)>,
-    registers: Reg,
+    registers: u32,
     now: usize,
     stack: Vec<Item>,
     at: u32,
@@ -760,23 +760,23 @@ impl<'m, 'a> Body<'m, 'a> {
         Body {
             maker, method, env, code, lines, place, gives, takes, places: vec![], made: vec![], errors: vec![], plain_errors: vec![], caught: FxHashSet::default(), blocks: vec![], registers: 0, now: 0, stack: vec![], at: 0, inside: vec![],
             starts: FxHashMap::default(), starts_held: FxHashMap::default(), todo: vec![], catchers: FxHashMap::default(), mixed: FxHashSet::default(), constrained: None, foreign: FxHashMap::default(), counts: FxHashMap::default(), token: 0, unordered: FxHashMap::default(), hides_order: false,
-            this: [0].into_iter().collect(), leaders: FxHashSet::default(), lazy_starts: vec![],
+            this: [Reg::new(0)].into_iter().collect(), leaders: FxHashSet::default(), lazy_starts: vec![],
         }
     }
 
-    fn done(self) -> (Vec<Block>, Reg, Vec<BlockId>) {
+    fn done(self) -> (Vec<Block>, u32, Vec<BlockId>) {
         (self.blocks.into_iter().map(|one| one.0).collect(), self.registers, self.lazy_starts)
     }
 
     fn run(&mut self, kinds: &[Kind], locals: &[Ty]) -> Res<()> {
-        self.registers = kinds.len() as Reg;
+        self.registers = kinds.len() as u32;
         self.block(vec![]);
         let (inputs, leaders) = (self.takes.len(), self.code.leaders());
         let succ = (!self.code.clauses.is_empty()).then(|| self.succ());
         self.caught = self.caught_only(&leaders);
         for (at, ty) in self.takes.iter().chain(locals).enumerate() {
             let kind = self.kind(ty);
-            let first = kinds.get(at).map_or_else(|| zero(&kind), |_| Val::Reg(at as Reg));
+            let first = kinds.get(at).map_or_else(|| zero(&kind), |_| Val::Reg(Reg::new(at)));
             let index = if at < inputs { at } else { at - inputs } as i64;
             let codes = if at < inputs { [op::LDARG, op::STARG, op::LDARGA] } else { [op::LDLOC, op::STLOC, op::LDLOCA] };
             let mut uses = self.code.ops.iter().filter(|one| codes.contains(&one.code) && one.arg == index).peekable();
@@ -821,7 +821,7 @@ impl<'m, 'a> Body<'m, 'a> {
                 return Err("has too many ways through it".into());
             }
             let (block, stack) = self.starts[&start].clone();
-            (self.now, self.stack, self.inside) = (block as usize, stack, start.1);
+            (self.now, self.stack, self.inside) = (block.at(), stack, start.1);
             let region = self.region(start.0);
             let mut held = self.starts_held[&(start.0, self.inside.clone())].clone().into_iter();
             for (_, lies) in &mut self.places {
@@ -1152,12 +1152,12 @@ impl<'m, 'a> Body<'m, 'a> {
 
     fn reg(&mut self) -> Reg {
         self.registers += 1;
-        self.registers - 1
+        Reg::after(self.registers - 1)
     }
 
     fn block(&mut self, params: Vec<(Reg, Kind)>) -> BlockId {
         self.blocks.push((Block { params, steps: vec![], end: End::Never }, false));
-        self.blocks.len() as BlockId - 1
+        BlockId::new(self.blocks.len() - 1)
     }
 
     fn here(&self) -> Place {
@@ -1269,7 +1269,7 @@ impl<'m, 'a> Body<'m, 'a> {
     fn only_if(&mut self, when: Val, otherwise: BlockId) {
         let next = self.block(vec![]);
         self.end(End::If { when, yes: Jump { to: next, with: vec![] }, no: Jump { to: otherwise, with: vec![] } });
-        self.now = next as usize;
+        self.now = next.at();
     }
 
     fn not(&mut self, bit: Val) -> Val {
@@ -1465,13 +1465,13 @@ impl<'m, 'a> Body<'m, 'a> {
             let mut outer = inside.clone();
             outer.pop();
             let block = self.block(vec![]);
-            let before = std::mem::replace(&mut self.now, block as usize);
+            let before = std::mem::replace(&mut self.now, block.at());
             let error = self.load(Kind::Address, self.errors[clause].clone(), false);
             self.goes_wrong(clause + 1, clauses[clause].tried.start, &outer, error)?;
             self.now = before;
             let taken = self.reg();
             let param = self.block(vec![(taken, Kind::Address)]);
-            self.blocks[param as usize] = (Block { end: End::Goto(Jump { to: block, with: vec![] }), ..self.blocks[param as usize].0.clone() }, true);
+            self.blocks[param.at()] = (Block { end: End::Goto(Jump { to: block, with: vec![] }), ..self.blocks[param.at()].0.clone() }, true);
             return Ok(Some(param));
         }
         let Some(clause) = found else { return Ok(None) };
@@ -1483,7 +1483,7 @@ impl<'m, 'a> Body<'m, 'a> {
         let error = self.reg();
         let block = self.block(vec![(error, Kind::Address)]);
         self.catchers.insert((clause, inside.clone()), block);
-        let before = std::mem::replace(&mut self.now, block as usize);
+        let before = std::mem::replace(&mut self.now, block.at());
         self.store(Kind::Address, Val::Reg(error), self.errors[clause].clone());
         let exception = self.class("System.Exception");
         let item = Item { val: Val::Reg(error), ty: exception, is_exact: false };
@@ -1495,7 +1495,7 @@ impl<'m, 'a> Body<'m, 'a> {
                 let yes = self.start(handler, inside.clone(), &[item])?;
                 let other = self.block(vec![]);
                 self.end(End::If { when: is_it, yes, no: Jump { to: other, with: vec![] } });
-                self.now = other as usize;
+                self.now = other.at();
                 self.goes_wrong(clause + 1, tried, &inside, Val::Reg(error))?;
             }
             Does::Asks(begins) => {
@@ -1531,7 +1531,7 @@ impl<'m, 'a> Body<'m, 'a> {
         let inside = self.inside.clone();
         let Some(to) = self.catcher(0, self.at, &inside)? else { return Ok(None) };
         let block = self.block(vec![]);
-        let before = std::mem::replace(&mut self.now, block as usize);
+        let before = std::mem::replace(&mut self.now, block.at());
         let error = self.unknown(Kind::Address, CAUGHT, true);
         self.end(End::Goto(Jump { to, with: vec![error] }));
         self.now = before;
@@ -1546,9 +1546,9 @@ impl<'m, 'a> Body<'m, 'a> {
     fn throw_if(&mut self, when: Val, class: &str) -> Res<()> {
         let (bad, good) = (self.block(vec![]), self.block(vec![]));
         self.end(End::If { when, yes: Jump { to: bad, with: vec![] }, no: Jump { to: good, with: vec![] } });
-        self.now = bad as usize;
+        self.now = bad.at();
         self.throw_new(class)?;
-        self.now = good as usize;
+        self.now = good.at();
         Ok(())
     }
 
@@ -1629,7 +1629,7 @@ impl<'m, 'a> Body<'m, 'a> {
             Some(known) => known.1,
             None => {
                 let symbol = self.maker.unit.symbol(&format!("is it a {}", self.maker.shapes.world.shown(ty)));
-                self.maker.unit.symbols[symbol as usize].is_private = true;
+                self.maker.unit.symbols[symbol.at()].is_private = true;
                 self.maker.tests.push((ty.clone(), symbol));
                 symbol
             }
@@ -1662,10 +1662,10 @@ impl<'m, 'a> Body<'m, 'a> {
         let (some, done) = (self.block(vec![]), self.block(vec![(to, Kind::Address)]));
         let is_there = self.compare(Compare::Differs, 64, item.val.clone(), Val::Num(0, 64));
         self.end(End::If { when: is_there, yes: Jump { to: some, with: vec![] }, no: Jump { to: done, with: vec![Val::Num(0, 64)] } });
-        self.now = some as usize;
+        self.now = some.at();
         let is_it = self.is_a(item, ty);
         self.end(End::If { when: is_it, yes: Jump { to: done, with: vec![item.val.clone()] }, no: Jump { to: done, with: vec![Val::Num(0, 64)] } });
-        self.now = done as usize;
+        self.now = done.at();
         Val::Reg(to)
     }
 
@@ -1731,7 +1731,7 @@ impl<'m, 'a> Body<'m, 'a> {
                 let is_other = self.not(is_it);
                 self.throw_if(is_other, "System.InvalidCastException")?;
                 self.end(End::Goto(Jump { to: done, with: vec![] }));
-                self.now = done as usize;
+                self.now = done.at();
             } else {
                 // Nobody knows here whether it's one of those, or whether that's a type that can be null
                 let is_null = self.compare(Compare::Equal, 64, item.val.clone(), Val::Num(0, 64));
@@ -1763,7 +1763,7 @@ impl<'m, 'a> Body<'m, 'a> {
             let is_other = self.not(is_it);
             self.throw_if(is_other, "System.InvalidCastException")?;
             self.end(End::Goto(Jump { to: done, with: vec![] }));
-            self.now = done as usize;
+            self.now = done.at();
             // A `string[]` that somebody takes for an `obj[]` is still one of texts
             self.push(item.val.clone(), ty, item.is_exact && !matches!(ty, Ty::List(_)));
         } else {
@@ -1792,8 +1792,8 @@ impl<'m, 'a> Body<'m, 'a> {
         let (never, next) = (self.block(vec![]), self.block(vec![]));
         let place = self.here();
         self.end(End::If { when, yes: Jump { to: never, with: vec![] }, no: Jump { to: next, with: vec![] } });
-        self.blocks[never as usize] = (Block { params: vec![], steps: vec![], end: End::Crash(place, Thrown::Plain) }, true);
-        self.now = next as usize;
+        self.blocks[never.at()] = (Block { params: vec![], steps: vec![], end: End::Crash(place, Thrown::Plain) }, true);
+        self.now = next.at();
     }
 
     fn element(&mut self, list: &Item, index: &Item, size: u64) -> Res<Val> {
@@ -1836,7 +1836,7 @@ impl<'m, 'a> Body<'m, 'a> {
         let maybe = self.unknown(Kind::Num(1), "is or isn't an array of a type that isn't known here", true);
         self.throw_if(maybe, "System.ArrayTypeMismatchException")?;
         self.end(End::Goto(Jump { to: done, with: vec![] }));
-        self.now = done as usize;
+        self.now = done.at();
         Ok(())
     }
 
@@ -1862,7 +1862,7 @@ impl<'m, 'a> Body<'m, 'a> {
         let name = format!("text {:?}", String::from_utf16_lossy(text));
         let unit = &mut self.maker.unit;
         let symbol = unit.symbol(&name);
-        if unit.symbols[symbol as usize].is == Is::Elsewhere {
+        if unit.symbols[symbol.at()].is == Is::Elsewhere {
             let letters = unit.symbol(&format!("the letters of {name}"));
             let parts = text.iter().zip(0..).map(|(one, at)| (at * 2, Val::Num(*one as u128, 16), Kind::Num(16))).collect();
             unit.add_global(Global { symbol: letters, size: text.len().max(1) as u64 * 2, align: 8, parts, is_constant: true, may_get_code: false, place: WHERE });
@@ -1870,7 +1870,7 @@ impl<'m, 'a> Body<'m, 'a> {
             let parts = vec![(NUMBER, Val::Num(number as u128, 32), Kind::Num(32)), (ADDRESS, Val::Sym(letters, 0), Kind::Address), (COUNT, Val::Num(text.len() as u128, 64), Kind::Num(64))];
             unit.add_global(Global { symbol, size: HEAD, align: 8, parts, is_constant: true, may_get_code: false, place: WHERE });
             for one in [symbol, letters] {
-                unit.symbols[one as usize].is_private = true;
+                unit.symbols[one.at()].is_private = true;
             }
         }
         Val::Sym(symbol, 0)
@@ -1885,7 +1885,7 @@ impl<'m, 'a> Body<'m, 'a> {
         let name = format!("{}.{}", self.maker.shapes.world.shown(of), field.name);
         let size = self.kind(&ty).size().max(1);
         let symbol = self.maker.unit.symbol(&name);
-        if self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere {
+        if self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere {
             let may_get_code = self.maker.shapes.has_code(&ty);
             self.maker.unit.add_global(Global { symbol, size, align: 8, parts: vec![], is_constant: false, may_get_code, place: WHERE });
             let kind = self.kind(&ty);
@@ -1927,7 +1927,7 @@ impl<'m, 'a> Body<'m, 'a> {
         };
         let bytes = image.image.from(address)?.get(..size as usize)?;
         let symbol = self.maker.unit.symbol(&format!("the bytes of {}, by {each}", field.name));
-        if self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere {
+        if self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere {
             let parts = bytes.chunks_exact(each as usize).zip(0..).map(|(one, at)| (at * each, Val::Num(one.iter().rev().fold(0, |sum, one| sum << 8 | *one as u128), each as u8 * 8), Kind::Num(each as u8 * 8))).collect();
             self.maker.unit.add_global(Global { symbol, size, align: 8, parts, is_constant: true, may_get_code: false, place: WHERE });
         }
@@ -1958,7 +1958,7 @@ pub fn drop_harmless_starts(unit: &mut Unit, made: &[super::source::Compiled], o
     let lazy: FxHashMap<SymId, &Vec<BlockId>> = made.iter().map(|one| (unit.symbol(&one.symbol), &one.lazy_starts)).collect();
     for function in &mut unit.functions {
         let lazy = lazy.get(&function.symbol);
-        for (_, block) in (0..).zip(&mut function.blocks).filter(|one| one.0 == 0 || lazy.is_some_and(|all| all.contains(&one.0))) {
+        for (_, block) in (0..).zip(&mut function.blocks).filter(|one| one.0 == 0 || lazy.is_some_and(|all| all.contains(&BlockId::new(one.0)))) {
             block.steps.retain(|one| !matches!(&one.what, What::Call { who: Who::Known(one), .. } if harmless.contains(one)));
         }
     }
@@ -1991,24 +1991,24 @@ pub fn mute(unit: &mut Unit, tables: &[Text]) {
 
 /// If a start always crashes, nothing of the class ever runs.
 fn comes_back(unit: &Unit, one: SymId, deep: usize) -> bool {
-    let Is::Function(at) = unit.symbols[one as usize].is else { return true };
+    let Is::Function(at) = unit.symbols[one.at()].is else { return true };
     let blocks = &unit.functions[at as usize].blocks;
-    let (mut seen, mut todo) = (vec![false; blocks.len()], vec![0]);
+    let (mut seen, mut todo) = (vec![false; blocks.len()], vec![BlockId::new(0)]);
     while let Some(at) = todo.pop() {
-        if std::mem::replace(&mut seen[at as usize], true) {
+        if std::mem::replace(&mut seen[at.at()], true) {
             continue;
         }
         let never = |one: &Step| matches!(one.what, What::Call { who: Who::Known(below), if_crash: None, .. } if deep < 8 && !comes_back(unit, below, deep + 1));
-        if blocks[at as usize].steps.iter().any(never) {
+        if blocks[at.at()].steps.iter().any(never) {
             continue;
         }
-        match &blocks[at as usize].end {
+        match &blocks[at.at()].end {
             End::Give(_) => return true,
             End::Crash(..) | End::Never => {}
             End::Goto(to) => todo.push(to.to),
             End::If { when, yes, no } => {
                 // `if false` stands in front of what the compiler has put together
-                let is_so = blocks[at as usize].steps.last().and_then(|one| match &one.what {
+                let is_so = blocks[at.at()].steps.last().and_then(|one| match &one.what {
                     What::Compare { to, op: Compare::Equal, a: Val::Num(a, _), b: Val::Num(b, _), .. } if *when == Val::Reg(*to) => Some(a == b),
                     _ => None,
                 });
@@ -2034,7 +2034,7 @@ fn needs_nothing(unit: &Unit, first: SymId, outside: &FxHashMap<Text, Outside>, 
         if !seen.insert(one) {
             continue;
         }
-        let Symbol { name, is, .. } = &unit.symbols[one as usize];
+        let Symbol { name, is, .. } = &unit.symbols[one.at()];
         match *is {
             Is::Global(at) => unit.globals[at as usize].parts.iter().for_each(|one| names_in(&one.1, &mut |one| todo.push(one))),
             Is::Function(at) => {
@@ -2052,7 +2052,7 @@ fn needs_nothing(unit: &Unit, first: SymId, outside: &FxHashMap<Text, Outside>, 
                         }
                         // To write there or to read a number is nothing
                         let into = if let What::Store { at: Val::Sym(one, _), .. } | What::Load { at: Val::Sym(one, _), kind: Kind::Num(_), .. } = step.what { Some(one) } else { None };
-                        let is_variable = |one: SymId| Some(one) != into && matches!(unit.symbols[one as usize].is, Is::Global(at) if !unit.globals[at as usize].is_constant);
+                        let is_variable = |one: SymId| Some(one) != into && matches!(unit.symbols[one.at()].is, Is::Global(at) if !unit.globals[at as usize].is_constant);
                         vals_of(&step.what, &mut |one| names_in(one, &mut |one| reads |= is_variable(one)));
                         vals_of(&step.what, &mut |one| names_in(one, &mut |one| mentioned.push(one)));
                     }

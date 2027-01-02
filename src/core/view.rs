@@ -14,7 +14,7 @@ use super::program::{Fun, Glob, Names, Program, Start, Target};
 use super::rules::{Book, Owners, Rule, Rules, Site, Test, behind, behind_name, reached, sites};
 use super::saved::{Marks, mark, name_of};
 use super::words::Needs;
-use crate::lang::{Listed, Outside};
+use super::look::{Listed, Outside};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -158,12 +158,12 @@ impl Graph {
         let found = super::check::in_parallel(&all, |&at| {
             let (unit, marks) = (&world.units[at as usize], &marks[at as usize]);
             let (mut nodes, mut next) = (vec![], vec![]);
-            let names: Vec<u32> = (0..unit.symbols.len() as SymId).map(|one| graph.number(world.program.target(at, one))).collect();
+            let names: Vec<u32> = (0..unit.symbols.len()).map(SymId::new).map(|one| graph.number(world.program.target(at, one))).collect();
             let functions = (0..unit.functions.len() as u32).map(|one| Target::Fun(Fun(at, one)));
             let globals = (0..unit.globals.len() as u32).map(|one| Target::Glob(Glob(at, one)));
             for (target, marked) in std::iter::zip(functions.chain(globals), &marks.0) {
                 let first = next.len() as u32;
-                next.extend(marked.names.iter().map(|one| names[*one as usize]));
+                next.extend(marked.names.iter().map(|one| names[one.at()]));
                 let (then, mut said) = (next.len() as u32, Said::default());
                 world.say_facts(target, &mut said);
                 next.extend(said.ones.iter().map(|one| match one {
@@ -614,6 +614,8 @@ facts! {
     pub is_done(Fun) -> bool = |world, one| world.program.is_done(one);
     pub start(Fun) -> Start = |world, one| world.program.start(one);
     pub written_by(Fun) -> &'a [Glob] = |world, one| world.program.written_by(one);
+    /// See `Program::hidden`.
+    pub hidden(Fun) -> (Needs, bool) = |world, one| world.program.hidden(one);
     pub is_owned(Fun) -> bool = |world, one| world.book.is_owned(one);
     pub rules(Fun) -> Option<&'a Arc<Rules>> = |world, one| world.book.rules.get(&one);
     /// See `Book::told`.
@@ -654,7 +656,11 @@ questions! {
     /// Is there a unit with `Unit::shows_unset`?
     pub shows_unset ShowsUnset() -> bool = |from| from.world.units.iter().any(|one| one.shows_unset);
     library Library() -> Library = |from| Library(from.world.program.library());
+    /// See `Program::library_of`. For a name that nobody here has, nothing is different.
+    library_of LibraryOf(name: Name) -> u64 = |from, name| name.0.and_then(|one| from.world.program.library_of(&one)).unwrap_or(0);
     outside_by Outside(name: Name) -> Option<&'a Outside> = |from, name| from.world.program.outside(&name.0?);
+    /// See `Program::hidden_by`.
+    hidden_by HiddenBy(name: Name) -> (Needs, bool) = |from, name| name.0.map_or((Needs::NOTHING, false), |one| from.world.program.hidden_by(&one));
     is_followed_by IsFollowed(name: Name) -> bool = |from, name| name.0.is_none_or(|one| from.world.program.is_followed(&one));
     named_by Named(name: Name) -> Target = |from, name| name.0.map_or(Target::Outside, |one| from.world.program.named(&one));
 }
@@ -923,6 +929,14 @@ impl<'a> Eyes<'a> {
         self.fetched(one.0).is_none() && self.view.is_start(one)
     }
 
+    /// What a list says about this function of the library and its body doesn't show, and whether nobody knows that yet.
+    pub fn hidden(&self, one: Fun) -> (Needs, bool) {
+        match self.fetched(one.0) {
+            None => self.view.hidden(one),
+            Some(_) => self.view.hidden_by(Name(Some(self.function(one).name().clone()))),
+        }
+    }
+
     pub fn is_owned(&self, one: Fun) -> bool {
         self.fetched(one.0).is_none() && self.view.is_owned(one)
     }
@@ -951,7 +965,7 @@ impl<'a> Eyes<'a> {
     /// What this name means in this unit, at the moment when the function runs that this began with.
     pub fn target(&self, unit: u32, name: SymId) -> Target {
         let found = match self.fetched(unit) {
-            Some(here) => match here.symbols[name as usize].is {
+            Some(here) => match here.symbols[name.at()].is {
                 Is::Function(at) => return Target::Fun(Fun(unit, at)),
                 Is::Global(at) => return Target::Glob(Glob(unit, at)),
                 Is::Elsewhere => self.view.named_by(Name(Some(here.name(name).clone()))),
@@ -961,12 +975,13 @@ impl<'a> Eyes<'a> {
         match found {
             // Constants stand for these now, but not yet for whoever writes them
             Target::Glob(one) if !self.unwritten.is_empty() => Target::Glob(self.view.before(one).filter(|one| self.unwritten.contains(one)).unwrap_or(one)),
-            other => other,
+            other @ (Target::Fun(_) | Target::Glob(_) | Target::Outside) => other,
         }
     }
 
     /// For a name without a body: maybe somebody can fetch one.
     pub fn fetch(&mut self, name: &Text) -> Option<Target> {
+        self.asks_for(name);
         if !self.names.contains_key(name) {
             let new = self.view.from.world.program.fetch(name);
             // Not before that: only then it knows whether it could read its library
@@ -984,7 +999,15 @@ impl<'a> Eyes<'a> {
         self.names.get(name).copied()
     }
 
+    /// Whatever it gets by this name, also if that came along with another one.
+    fn asks_for(&self, name: &Text) {
+        if self.view.from.world.program.library_of(name).is_some() {
+            self.view.library_of(Name(Some(name.clone())));
+        }
+    }
+
     pub fn is_fetched_as(&self, name: &Text, one: Target) -> bool {
+        self.asks_for(name);
         self.names.get(name) == Some(&one)
     }
 
@@ -1040,7 +1063,7 @@ impl Names for Eyes<'_> {
     fn target(&self, unit: u32, name: SymId) -> Target {
         match self.target(unit, name) {
             Target::Outside => self.names.get(self.here(unit).name(name)).copied().unwrap_or(Target::Outside),
-            known => known,
+            known @ (Target::Fun(_) | Target::Glob(_)) => known,
         }
     }
 

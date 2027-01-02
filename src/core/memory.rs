@@ -10,9 +10,42 @@ use super::work;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
-pub type Obj = u32;
-/// Objects from here on belong to the whole program, and no path can change them.
-pub const GLOBAL: Obj = 1 << 31;
+/// An object: one that a path has made itself, or one of the globals, which belong to the whole program, and no path can change them. Each kind has a list
+/// of its own, and the globals come behind all others.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Obj(u32);
+
+/// Objects from here on are globals.
+const GLOBAL: u32 = 1 << 31;
+
+impl Obj {
+    /// By its place in `Memory::objects`.
+    pub(super) const fn own(at: usize) -> Self {
+        Obj(at as u32)
+    }
+
+    /// By its place in `Machine::globals`.
+    const fn global(at: usize) -> Self {
+        Obj(GLOBAL + at as u32)
+    }
+
+    pub const fn is_global(self) -> bool {
+        self.0 >= GLOBAL
+    }
+
+    /// The place in the list that it belongs to.
+    pub const fn at(self) -> usize {
+        (self.0 % GLOBAL) as usize
+    }
+}
+
+/// Only the number: that's how it stands in everything that gets written down.
+impl std::fmt::Debug for Obj {
+    fn fmt(&self, into: &mut std::fmt::Formatter) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, into)
+    }
+}
+
 const MOST_PIECES: u64 = 2048;
 const MOST_PLACES: usize = 32;
 
@@ -211,7 +244,7 @@ impl Object {
             (Origin::Later, _) | (_, Origin::Later) => false,
             (Origin::Kept, Origin::Kept) => true,
             (Origin::Before | Origin::Kept, Origin::Before | Origin::Kept) => in_example,
-            _ => true,
+            (Origin::Here | Origin::Asked, _) | (_, Origin::Here | Origin::Asked) => true,
         };
         !is_known && self.access != Access::Alone && other.access != Access::Alone
     }
@@ -280,27 +313,32 @@ impl Object {
 impl Memory {
     pub fn add(&mut self, object: Object) -> Obj {
         Rc::make_mut(&mut self.objects).push(Ok(Rc::new(object)));
-        self.objects.len() as Obj - 1
+        Obj::own(self.objects.len() - 1)
     }
 
     pub fn free(&mut self, obj: Obj) {
-        if obj < GLOBAL {
-            let one = &mut Rc::make_mut(&mut self.objects)[obj as usize];
+        if !obj.is_global() {
+            let one = &mut Rc::make_mut(&mut self.objects)[obj.at()];
             *one = Err(one.as_ref().map_or_else(|gone| *gone, |one| one.align));
         }
     }
 
-    pub fn count(&self) -> Obj {
-        self.objects.len() as Obj
+    pub fn count(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Those that this path has made itself, also if they're gone by now.
+    pub fn all(&self) -> impl Iterator<Item = Obj> + use<> {
+        (0..self.objects.len()).map(Obj::own)
     }
 
     /// Only for objects that this path made itself.
     pub fn change(&mut self, obj: Obj) -> Option<&mut Object> {
-        if obj >= GLOBAL { None } else { Rc::make_mut(&mut self.objects)[obj as usize].as_mut().ok().map(Rc::make_mut) }
+        if obj.is_global() { None } else { Rc::make_mut(&mut self.objects)[obj.at()].as_mut().ok().map(Rc::make_mut) }
     }
 
     pub fn peek(&self, obj: Obj) -> Option<&Rc<Object>> {
-        self.objects.get(obj as usize)?.as_ref().ok()
+        if obj.is_global() { None } else { self.objects.get(obj.at())?.as_ref().ok() }
     }
 
     /// Everything that may stand in an object somewhere between these two places. That can be noted in five places, and this is the only one that asks for it, so
@@ -407,7 +445,7 @@ impl Machine<'_> {
             return known;
         }
         let above = from.map(|one| *self.about(one));
-        let is_text = above.is_some_and(|one| one.in_text || matches!(self.eyes.here(one.unit).types()[one.ty as usize], Type::List { is_text: true, .. }));
+        let is_text = above.is_some_and(|one| one.in_text || matches!(self.eyes.here(one.unit).types()[one.ty.at()], Type::List { is_text: true, .. }));
         let is_unknown = matches!(way, Way::Unknown(..)) || above.is_some_and(|one| one.is_unknown);
         self.sources.push(About { unit, ty, from, way, is_unknown, in_text: is_text });
         let new = Source(self.sources.len() as u32 - 1);
@@ -485,7 +523,7 @@ impl Machine<'_> {
                 var
             }
         };
-        let is_float = matches!(self.eyes.here(about.unit).types()[about.ty as usize], Type::Float { .. });
+        let is_float = matches!(self.eyes.here(about.unit).types()[about.ty.at()], Type::Float { .. });
         let Some(example) = self.example.as_mut().filter(|_| !about.is_unknown) else { return var };
         let Op::Var(number) = self.terms.node(var).op else { return var };
         let first = if about.in_text && width == 8 { b'a' as u128 } else { range.low };
@@ -531,7 +569,7 @@ impl Machine<'_> {
         let About { way: Way::At(place), from: Some(list), .. } = *self.about(source) else { return None };
         let type_of = |one: Source| (self.eyes.here(self.about(one).unit), self.about(one).ty);
         let (here, ty) = type_of(list);
-        let Type::List { item, .. } = here.types()[ty as usize] else { return None };
+        let Type::List { item, .. } = here.types()[ty.at()] else { return None };
         if !has_own(&here, item) {
             return None;
         }
@@ -539,7 +577,7 @@ impl Machine<'_> {
         let mut one = list;
         while let Some(above) = self.about(one).from {
             let (here, ty) = type_of(above);
-            match (self.about(one).way, &here.types()[ty as usize]) {
+            match (self.about(one).way, &here.types()[ty.at()]) {
                 (Way::Behind | Way::Unknown(..), Type::Address { access: Access::Fixed, .. } | Type::List { access: Access::Fixed, .. }) => return None,
                 (Way::Behind | Way::Unknown(..), Type::Address { access: Access::Many | Access::Shared, .. } | Type::List { access: Access::Many | Access::Shared, .. }) => break,
                 _ => one = above,
@@ -586,7 +624,7 @@ impl Machine<'_> {
 
     fn open_as(&mut self, memory: &mut Memory, source: Source, unit: u32, here: &Here, ty: TypeId) -> Res<Vec<Piece>> {
         let whole = |size: u64, val: Atom| Ok(vec![Piece { at: 0, size, val }]);
-        match &here.types()[ty as usize] {
+        match &here.types()[ty.at()] {
             Type::Num { bits, only, signed, .. } => {
                 let width = Kind::Num(*bits).size() as u8 * 8;
                 let ranges = only.as_deref().unwrap_or(&[]);
@@ -709,7 +747,7 @@ impl Machine<'_> {
         let (source, at) = match one {
             Atom::Handed(source) if self.eyes.here(self.about(source).unit).raw_addresses() => (source, self.terms.number(0, 64)),
             Atom::Ptr(obj, at) if let Some((source, _)) = memory.peek(obj).and_then(|one| one.came) => (source, at),
-            _ => return Ok(None),
+            Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk => return Ok(None),
         };
         Ok((self.pick(memory, source, 2, 0)? == 0).then_some(at))
     }
@@ -878,6 +916,7 @@ impl Machine<'_> {
                 self.undefined.push((memory.clone(), not, why.into()));
                 memory.doubt(why);
             }
+            // any other: ends as unsure
             _ => memory.doubt(why),
         }
         self.know(memory, one)
@@ -950,7 +989,7 @@ impl Machine<'_> {
                 let place = self.terms.evaluate(place, &|var| values.get(&var).copied().unwrap_or(0), known);
                 self.terms.number(place, 64)
             }),
-            other => other,
+            other @ (Way::Input(_) | Way::Unknown(..) | Way::Field(..) | Way::Behind) => other,
         };
         self.source(unit, ty, Some(above), way)
     }
@@ -981,10 +1020,10 @@ impl Machine<'_> {
     // --- objects
 
     pub fn object<'m>(&'m self, memory: &'m Memory, obj: Obj) -> Res<&'m Object> {
-        if obj >= GLOBAL {
-            return Ok(&self.globals[(obj - GLOBAL) as usize]);
+        if obj.is_global() {
+            return Ok(&self.globals[obj.at()]);
         }
-        match memory.objects[obj as usize].as_deref() {
+        match memory.objects[obj.at()].as_deref() {
             Ok(object) => Ok(object),
             Err(_) => Err(Stop::Undefined("uses memory that's already gone".into())),
         }
@@ -993,7 +1032,7 @@ impl Machine<'_> {
     /// The memory before anything has happened. Only a run from the beginning has globals in there, and it only knows which ones once it has been at them.
     pub fn new_memory(&mut self) -> Memory {
         let mut memory = Memory::default();
-        self.needing.retain(|one, _| *one >= GLOBAL);
+        self.needing.retain(|one, _| one.is_global());
         let is_first = self.example.as_ref().is_some_and(|one| one.is_first);
         if is_first || !self.eyes.unwritten.is_empty() {
             let all = if is_first { self.firsts.clone() } else { self.eyes.unwritten.clone() };
@@ -1005,7 +1044,7 @@ impl Machine<'_> {
             }
             for (obj, &one) in all.iter().enumerate() {
                 let pieces = self.pieces_of(one);
-                let object = memory.change(obj as Obj).unwrap();
+                let object = memory.change(Obj::own(obj)).unwrap();
                 object.pieces = pieces;
                 if !is_first {
                     object.access = Access::Many; // whatever nobody looks into may write there
@@ -1058,7 +1097,7 @@ impl Machine<'_> {
                 self.by_global.insert((one, naming), first);
                 return Atom::Ptr(first, zero);
             }
-            self.same.insert(GLOBAL + self.globals.len() as Obj, first);
+            self.same.insert(Obj::global(self.globals.len()), first);
         }
         let is_constant = content.is_constant;
         if !is_constant && self.example.as_ref().is_some_and(|one| one.is_first) {
@@ -1070,12 +1109,12 @@ impl Machine<'_> {
             object.rest = Rest::Zero;
         }
         (object.access, object.origin) = (if is_constant { Access::Fixed } else { Access::Shared }, if self.eyes.is_kept(one) { Origin::Kept } else { Origin::Before });
-        let obj = GLOBAL + self.globals.len() as Obj;
+        let obj = Obj::global(self.globals.len());
         self.globals.push(object);
         self.may_need(one, obj);
         self.by_global.insert((one, naming), obj); // one may lead to another and back
         if is_constant {
-            self.globals[(obj - GLOBAL) as usize].pieces = self.pieces_of(one);
+            self.globals[obj.at()].pieces = self.pieces_of(one);
         } else {
             self.hands_out(one);
         }
@@ -1094,8 +1133,8 @@ impl Machine<'_> {
     /// The same address, no matter who has named it.
     pub fn first_of(&self, one: Atom) -> Atom {
         match one {
-            Atom::Ptr(obj, at) if obj >= GLOBAL => Atom::Ptr(self.same.get(&obj).copied().unwrap_or(obj), at),
-            _ => one,
+            Atom::Ptr(obj, at) if obj.is_global() => Atom::Ptr(self.same.get(&obj).copied().unwrap_or(obj), at),
+            Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk => one,
         }
     }
 
@@ -1139,6 +1178,7 @@ impl Machine<'_> {
                 match atom {
                     Atom::Ptr(obj, at) => Atom::Ptr(obj, self.terms.plus_number(at, *far as u128)),
                     other if *far == 0 => other,
+                    // any other: everything that it leads to is lost, and nobody can work with it
                     other => {
                         self.lose(&Memory::default(), &[Piece { at: 0, size: 8, val: other }]);
                         Atom::Junk
@@ -1185,10 +1225,10 @@ impl Machine<'_> {
         match origin {
             Origin::Asked => self.need(memory, is_start, WHY)?,
             Origin::Here | Origin::Kept => return Err(Stop::Undefined(WHY.into())),
-            _ if obj >= GLOBAL => return Err(Stop::Undefined(WHY.into())),
+            _ if obj.is_global() => return Err(Stop::Undefined(WHY.into())),
             // It was there before, and nobody knows whether this is its beginning
             _ if !self.is_sure(memory, is_start) => memory.doubt(WHY),
-            _ => {}
+            Origin::Before | Origin::Later => {}
         }
         Ok(Some(obj))
     }
@@ -1292,6 +1332,7 @@ impl Machine<'_> {
             }
             Atom::Num(one) => one,
             Atom::Junk => return Err(Stop::Undefined("follows an address that was never set".into())),
+            // any other: ends as unknown
             _ => return give_up("reads the code of a function"),
         };
         if let Some(value) = self.terms.value(one) {
@@ -1394,9 +1435,9 @@ impl Machine<'_> {
     pub fn load_atom(&mut self, memory: &mut Memory, obj: Obj, at: Term, size: u64) -> Res<Atom> {
         self.within(memory, obj, at, size)?;
         let object = self.object(memory, obj)?;
-        if object.access == Access::Shared && !(self.example.is_some() && obj < GLOBAL) {
+        if object.access == Access::Shared && !(self.example.is_some() && !obj.is_global()) {
             // The first look at an input is a look at the input
-            let is_first = object.looks == 0 && memory.turns == 0 && obj < GLOBAL && object.pieces.len() == 1;
+            let is_first = object.looks == 0 && memory.turns == 0 && !obj.is_global() && object.pieces.len() == 1;
             if is_first && self.terms.value(at) == Some(0) && self.terms.value(object.size) == Some(size as u128) {
                 let pieces = object.pieces.clone();
                 memory.change(obj).unwrap().looks = 1;
@@ -1420,7 +1461,11 @@ impl Machine<'_> {
             self.lose_maybe(memory, obj, range.low as u64, (range.high as u64).saturating_add(size))?;
         }
         // Whoever holds this can also get to what it leads to
-        if is_held && matches!(atom, Atom::Ptr(..)) {
+        let leads_on = match atom {
+            Atom::Ptr(..) => true,
+            Atom::Num(_) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk => false,
+        };
+        if is_held && leads_on {
             self.hold(memory, &[Piece { at: 0, size, val: atom }])?;
         }
         Ok(atom)
@@ -1510,7 +1555,7 @@ impl Machine<'_> {
         if !is_number
             && let Rest::Every(_, list) = object.rest
             && let About { unit, ty, .. } = *self.about(list)
-            && let Type::List { item, .. } = self.eyes.here(unit).types()[ty as usize]
+            && let Type::List { item, .. } = self.eyes.here(unit).types()[ty.at()]
             && has_own(&self.eyes.here(unit), item)
         {
             all.push(Piece { at: 0, size: 8, val: Atom::Ptr(obj, self.terms.number(0, 64)) });
@@ -1544,6 +1589,7 @@ impl Machine<'_> {
                 }
             }
             Atom::Junk => {}
+            // any other: ends as unknown
             _ => return give_up("takes an address apart"),
         }
         Ok(())
@@ -1594,7 +1640,7 @@ impl Machine<'_> {
 
     fn element(&mut self, elements: Source, place: Term) -> Source {
         let About { unit, ty, .. } = *self.about(elements);
-        let Type::List { item, .. } = self.eyes.here(unit).types()[ty as usize] else { return elements };
+        let Type::List { item, .. } = self.eyes.here(unit).types()[ty.at()] else { return elements };
         self.source(unit, item, Some(elements), Way::At(place))
     }
 
@@ -1654,6 +1700,7 @@ impl Machine<'_> {
             },
             Op::Shl => self.terms.value(node.args[1]).map_or(1, |by| 1 << by.min(32)),
             Op::WiderU => self.step_of(node.args[0]).max(1),
+            // any other: nothing is known about its steps
             _ => 1,
         }
         .max(1)
@@ -1665,7 +1712,9 @@ impl Machine<'_> {
         match node.op {
             Op::Add => a.high.checked_add(b.high).is_some_and(|sum| sum <= mask(node.width)),
             Op::Mul => a.high.checked_mul(b.high).is_some_and(|all| all <= mask(node.width)),
-            _ => a.low >= b.high,
+            Op::Sub => a.low >= b.high,
+            // any other: then nobody relies on it
+            _ => false,
         }
     }
 
@@ -1677,7 +1726,7 @@ impl Machine<'_> {
             return self.atom(memory, value.clone(), size);
         }
         // Tables may be longer: one look at them costs nothing but a term
-        let most = if object.access == Access::Fixed && obj >= GLOBAL { 256 } else { MOST_PLACES };
+        let most = if object.access == Access::Fixed && obj.is_global() { 256 } else { MOST_PLACES };
         if let Some(places) = self.places(memory, at, most) {
             if let [place] = places[..] {
                 let pieces = self.read(memory, obj, place, size)?;
@@ -1752,7 +1801,7 @@ impl Machine<'_> {
     fn has_address_at(&self, list: Source, at: u64, size: u64) -> bool {
         let About { unit, ty, .. } = *self.about(list);
         let here = self.eyes.here(unit);
-        let Type::List { item, .. } = here.types()[ty as usize] else { return true };
+        let Type::List { item, .. } = here.types()[ty.at()] else { return true };
         let mut is_any = false;
         leaves(&here, item, (at, at + size), true, &mut |leaf, _| is_any |= matches!(leaf, Leaf::Address | Leaf::Code));
         is_any
@@ -1775,7 +1824,7 @@ impl Machine<'_> {
         let rest = match object.rest {
             Rest::Unset => Some(0),
             Rest::Unclear(set) => self.terms.value(set).map(|one| one as u64),
-            _ => Some(u64::MAX),
+            Rest::Zero | Rest::Every(..) | Rest::Unknown => Some(u64::MAX),
         };
         let Some(mut set) = rest else {
             let Rest::Unclear(set) = object.rest else { unreachable!() };
@@ -1806,8 +1855,9 @@ impl Machine<'_> {
         let end = self.object(memory, obj)?.size;
         let old = match self.rest_of(memory, obj)? {
             Rest::Unclear(old) => old,
-            _ if is_set || !self.shows_unset => return Ok(Rest::Unknown),
-            _ => end,
+            Rest::Unset => self.terms.number(0, 64),
+            Rest::Zero | Rest::Every(..) | Rest::Unknown if is_set || !self.shows_unset => return Ok(Rest::Unknown),
+            Rest::Zero | Rest::Every(..) | Rest::Unknown => end,
         };
         let last = self.terms.plus(at, size);
         let (reaches, is_more, is_behind) = (self.terms.at_most(at, old, false), self.terms.at_most(old, last, false), self.terms.at_most(old, at, false));
@@ -1859,6 +1909,7 @@ impl Machine<'_> {
                 Atom::Num(bits) => [gap.map(|gap| self.never_set(memory, gap)), Some(bits)],
                 Atom::Junk if one.at + one.size > next => [Some(self.never_set(memory, ((one.at + one.size - next) * 8) as u8)), None],
                 Atom::Junk => continue,
+                // any other: ends as unknown
                 _ => return give_up("takes an address apart"),
             };
             next = one.at + one.size;
@@ -1892,7 +1943,7 @@ impl Machine<'_> {
         }
         let one = match one {
             Atom::Num(bits) if self.terms.width(bits) as u64 != size * 8 => Atom::Num(self.terms.resize(bits, size as u8 * 8, false)),
-            one => one,
+            one @ (Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk) => one,
         };
         let pieces = if one == Atom::Junk { vec![] } else { vec![Piece { at: 0, size, val: one }] };
         let bytes = self.terms.number(size as u128, 64);
@@ -1915,7 +1966,7 @@ impl Machine<'_> {
         }
         // It may have another name, too
         self.others_change(memory, Some(obj))?;
-        if access == Access::Shared && !(self.example.is_some() && obj < GLOBAL) {
+        if access == Access::Shared && !(self.example.is_some() && !obj.is_global()) {
             self.let_go(memory, pieces)?;
             if let Some(object) = memory.change(obj) {
                 object.looks += 1;
@@ -2015,12 +2066,12 @@ impl Machine<'_> {
     /// Do these two always lie in different places? Constants can share one, but not with a global that changes.
     pub fn are_apart(&mut self, memory: &Memory, one: Obj, other: Obj) -> Res<bool> {
         let (a, b) = (self.object(memory, one)?, self.object(memory, other)?);
-        let is_global = |id: Obj, one: &Object| id >= GLOBAL || one.is_kept();
+        let is_global = |id: Obj, one: &Object| id.is_global() || one.is_kept();
         let is_constant = |one: &Object| one.access == Access::Fixed;
         if is_global(one, a) && is_global(other, b) && is_constant(a) != is_constant(b) {
             return Ok(true);
         }
-        Ok((one < GLOBAL || other < GLOBAL || a.is_kept() && b.is_kept()) && !a.may_be(b, self.example.is_some()))
+        Ok((!one.is_global() || !other.is_global() || a.is_kept() && b.is_kept()) && !a.may_be(b, self.example.is_some()))
     }
 
     /// Moves so many bytes from one place to another. They may overlap, unless `is_apart`.
@@ -2052,7 +2103,7 @@ impl Machine<'_> {
             self.within(memory, from, at, size)?;
             self.within(memory, to, to_at, size)?;
             let object = self.object(memory, from)?;
-            let is_shared = object.access == Access::Shared && !(self.example.is_some() && from < GLOBAL);
+            let is_shared = object.access == Access::Shared && !(self.example.is_some() && !from.is_global());
             let is_held = object.access == Access::Many;
             let pieces = match self.terms.value(at) {
                 _ if is_shared => steps(0, size).map(|(at, size)| Piece { at, size, val: self.any_bytes(memory, size) }).collect(),
@@ -2107,7 +2158,8 @@ impl Machine<'_> {
                 let is_set = self.terms.at_most(last, set, false);
                 self.is_sure(memory, is_set)
             }
-            _ => true,
+            Rest::Unset => false,
+            Rest::Zero | Rest::Every(..) | Rest::Unknown => true,
         };
         let rest = self.rest_with(memory, to, to_at, size, is_set)?;
         self.forget_from(memory, to, to_at, range.low as u64, rest)?;
@@ -2271,7 +2323,7 @@ impl Machine<'_> {
     pub fn codes_in(&self, one: Atom) -> impl Iterator<Item = u32> {
         let vars = match one {
             Atom::Num(bits) if !self.code_bases.is_empty() => self.terms.vars_of(&[bits]),
-            _ => Default::default(),
+            Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk => Default::default(),
         };
         self.code_bases.iter().filter(move |one| vars.contains(&one.0)).map(|one| one.1)
     }
@@ -2299,7 +2351,7 @@ impl Machine<'_> {
                 Atom::Code(_) | Atom::Handed(_) | Atom::Junk => continue,
             };
             for obj in leads_to {
-                let Some(object) = memory.peek(obj).filter(|_| obj < GLOBAL) else { continue };
+                let Some(object) = memory.peek(obj).filter(|_| !obj.is_global()) else { continue };
                 let is_fixed = object.access == Access::Fixed || is_fixed && object.access == Access::Alone;
                 if !seen.insert((obj, is_fixed)) {
                     continue;
@@ -2329,7 +2381,7 @@ impl Machine<'_> {
         // What was there before the function began, and gets looked at later on
         let was_there = Object { origin: Origin::Before, ..Object::elsewhere(self.terms.number(0, 64)) };
         memory.turns += one.as_ref().is_none_or(|one| one.may_be(&was_there, in_example)) as u32;
-        for obj in 0..memory.count() {
+        for obj in memory.all() {
             let Some(object) = memory.peek(obj).filter(|object| object.access == Access::Many && Some(obj) != only) else { continue };
             if one.as_ref().is_none_or(|one| one.may_be(object, in_example)) {
                 self.renew(memory, obj);
@@ -2450,12 +2502,12 @@ impl Machine<'_> {
 
     /// Its room was given back, or the function that had it has ended.
     pub fn is_gone(&self, memory: &Memory, obj: Obj) -> bool {
-        obj < GLOBAL && memory.peek(obj).is_none()
+        !obj.is_global() && memory.peek(obj).is_none()
     }
 
     /// The address is a multiple of this, also if there's nothing any more.
     pub fn align(&self, memory: &Memory, obj: Obj) -> u64 {
-        let align = if obj >= GLOBAL { self.globals[(obj - GLOBAL) as usize].align } else { memory.objects[obj as usize].as_ref().map_or_else(|gone| *gone, |one| one.align) };
+        let align = if obj.is_global() { self.globals[obj.at()].align } else { memory.objects[obj.at()].as_ref().map_or_else(|gone| *gone, |one| one.align) };
         align & align.wrapping_neg() // only as far as that's a power of two
     }
 
@@ -2480,13 +2532,14 @@ impl Machine<'_> {
 pub fn junk(kind: &Kind) -> Value {
     match kind {
         Kind::Many(all, _) => Value::Many(all.iter().map(|one| junk(&one.1)).collect()),
+        // any other: nobody can work with that
         _ => Value::One(Atom::Junk),
     }
 }
 
 /// An address of this type is a multiple of that.
 fn align_of(here: &Here, ty: TypeId) -> u64 {
-    match &here.types()[ty as usize] {
+    match &here.types()[ty.at()] {
         Type::Num { bits, .. } => Kind::Num(*bits).size().min(16),
         Type::Float { bits } => *bits as u64 / 8,
         Type::Address { .. } | Type::Code | Type::List { .. } => 8,

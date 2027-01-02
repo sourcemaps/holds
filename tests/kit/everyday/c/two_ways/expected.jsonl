@@ -1,0 +1,6 @@
+{"file": "src/sums.c", "function": "told", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/sums.c", "function": "most", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/sums.c", "function": "at_most", "needs": [], "open": false, "types": "ok"}
+{"file": "src/sums.c", "function": "plain", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/hooks.c", "function": "finished", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/hooks.c", "function": "kept_back", "needs": [], "open": false, "promise": "kept"}

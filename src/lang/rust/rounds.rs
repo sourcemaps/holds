@@ -8,12 +8,15 @@ use super::copy::{self, Texts, What};
 use super::plan::{Call, Kept, Plan};
 use super::read::{self, Function, IsSet, Line, Part, Read, bare};
 use super::units::{self, About, Head, Heads, Known, Named, Places};
-use crate::core::check::in_parallel;
+use crate::core::check::{Clock, on_all_threads};
 use crate::core::form::{self, Shown, Text, Type, Unit};
 use crate::core::lines::{Pattern, ranges};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 /// What a line is checked with.
 #[derive(Clone, PartialEq, Debug)]
@@ -366,16 +369,21 @@ impl<'a> Rounds<'a> {
         let mut others = vec![];
         let made = std::thread::scope(|scope| {
             let debug = is_early.then(|| scope.spawn(|| compile_debug(plan, kept, changed, &early)));
+            let mut clock = Clock::new();
             for _ in 0..12 {
                 if !self.what_to_ask(&mut all) {
                     break;
                 }
                 others = self.compile(&mut all);
+                clock.say("    a round: compiled, and the pieces of others read");
                 for one in &mut all {
                     self.learn(one);
                 }
+                clock.say("    a round: our own pieces read");
             }
-            debug.and_then(|one| one.join().ok())
+            let made = debug.and_then(|one| one.join().ok());
+            clock.say("    waited for the debug build");
+            made
         });
         let counts = self.in_debug(&all);
         let made = made.filter(|all| counts == early && !all.values().any(|one| one.made.is_err())).unwrap_or_else(|| compile_debug(plan, kept, changed, &counts));
@@ -387,7 +395,9 @@ impl<'a> Rounds<'a> {
             }
         }
         let twice = units::called_twice(all.iter().map(|one| &one.units[..]).chain([&others[..]]));
+        let mut clock = Clock::new();
         let debug = self.debug_units(&all, &made, &twice);
+        clock.say("    the pieces of the debug build read");
         all.iter_mut().for_each(|one| units::call_apart(&mut one.units, &twice, one.call));
         let left_out = self.left_out(&all);
         Compiled { crates: all, others, debug, left_out }
@@ -553,7 +563,8 @@ impl<'a> Rounds<'a> {
                 one.made = built.made;
             }
         }
-        self.plan.calls.iter().filter(|one| !self.plan.known.contains(&one.stem)).filter_map(|one| made.remove(&*one.stem)).filter_map(|one| one.made.ok()).flat_map(|one| self.known.units(&one, None)).map(|one| one.0).collect()
+        let others: Vec<Made> = self.plan.calls.iter().filter(|one| !self.plan.known.contains(&one.stem)).filter_map(|one| made.remove(&*one.stem)).filter_map(|one| one.made.ok()).collect();
+        self.known.of_others(&others.iter().collect::<Vec<_>>()).concat()
     }
 
     /// The crates that a debug build may make something else of: those that say so, and those that use them.
@@ -575,6 +586,12 @@ impl<'a> Rounds<'a> {
 
     /// The pieces of a debug build, only for what functions need. `twice`: see `units::call_apart`.
     fn debug_units(&self, all: &[Crate<'a>], made: &FxHashMap<&str, Built>, twice: &FxHashSet<Text>) -> Debug {
+        let is_own = |call: &Call| all.iter().any(|one| std::ptr::eq(one.call, call));
+        let others: Vec<(&str, &Made)> = self.plan.calls.iter().filter(|one| !is_own(one)).filter_map(|one| Some((&*one.stem, made.get(&*one.stem)?.made.as_ref().ok()?))).collect();
+        let mut clock = Clock::new();
+        let read = self.known.of_others(&others.iter().map(|one| one.1).collect::<Vec<_>>());
+        clock.say_from(200, "      those of others");
+        let mut others: FxHashMap<&str, Vec<Arc<Unit>>> = std::iter::zip(others.into_iter().map(|one| one.0), read).collect();
         let mut is_known = vec![];
         let mut units = |call: &Call| {
             let made = made.get(&*call.stem)?.made.as_ref().ok()?;
@@ -583,7 +600,10 @@ impl<'a> Rounds<'a> {
             if own.is_some_and(|one| !one.is_built()) {
                 return None;
             }
-            let found = self.known.units(made, own.map(|one| self.about(one, made, true)).as_ref());
+            let found = match own {
+                Some(one) => self.known.units(made, &self.about(one, made, true)),
+                None => others.remove(&*call.stem)?.into_iter().map(|one| (one, Arc::default())).collect(),
+            };
             is_known.resize(is_known.len() + found.len(), self.plan.known.contains(&call.stem));
             let (mut units, heads): (Vec<_>, Vec<_>) = found.into_iter().unzip();
             if own.is_some() {
@@ -592,7 +612,10 @@ impl<'a> Rounds<'a> {
             Some(std::iter::zip(units, heads))
         };
         let (units, heads) = self.plan.calls.iter().filter_map(&mut units).flatten().unzip();
-        (units::renamed(units), heads, is_known)
+        clock.say_from(200, "      our own ones");
+        let units = units::renamed(units);
+        clock.say_from(200, "      their new names");
+        (units, heads, is_known)
     }
 
     fn about<'l>(&'l self, one: &'l Crate<'a>, made: &Made, is_debug: bool) -> About<'l> {
@@ -621,7 +644,9 @@ impl<'a> Rounds<'a> {
             return;
         }
         let about = self.about(one, &made, false);
-        let (mut units, heads): (Vec<_>, Vec<_>) = self.known.units(&made, Some(&about)).into_iter().unzip();
+        let mut clock = Clock::new();
+        let (mut units, heads): (Vec<_>, Vec<_>) = self.known.units(&made, &about).into_iter().unzip();
+        clock.say_from(200, "      its pieces");
         one.has_asked = about.has_to_ask.get() == Some(&true);
         // `include!` takes files with any name
         let has_code: FxHashSet<&Text> = units.iter().flat_map(|unit| unit.functions.iter().filter(|one| one.is_ours).map(|one| &unit.files[one.place.file as usize])).collect();
@@ -633,6 +658,7 @@ impl<'a> Rounds<'a> {
         units::right_lines(&mut units, &self.letters);
         units::link_async_closures(&mut units);
         (one.places, one.units, one.heads) = (Places::new(&units), units, heads);
+        clock.say_from(200, "      where its functions stand");
         // The compiler says each word as often as it's there: twice for `twice!(days(3))`, and once more for each module that the file is
         let times = self.times(&one.call.source, &*one.is_set);
         let times = |file: &PathBuf| times.get(file).map_or(1, |one| (*one).max(1));
@@ -708,11 +734,13 @@ impl<'a> Rounds<'a> {
                     _ => None,
                 },
             };
-            if ty.is_some_and(|ty| !is_number_for(&unit.types[ty as usize], &asked.line)) {
+            if ty.is_some_and(|ty| !is_number_for(&unit.types[ty.at()], &asked.line)) {
                 one.forced.insert(asked.key());
             }
         }
+        clock.say_from(200, "      what the compiler has said about it");
         let (calls, of_generic) = calls::calls(one, &mut self.hidden, &made);
+        clock.say_from(200, "      calls that nobody sees in the text");
         one.words.extend(calls);
         one.of_generic = of_generic;
     }
@@ -775,34 +803,74 @@ fn compile_debug<'p>(plan: &'p Plan, kept: &Kept, changed: &[PathBuf], counts: &
     })
 }
 
-/// Does everything in the order in which it's needed, as many at once as there are processors.
+/// Does everything in the order in which it's needed, as many at once as there are processors. Each one begins as soon as those are there that it uses, and the one with the longest way above it goes first.
 fn in_order<'p>(plan: &'p Plan, counts: impl Fn(&Call) -> bool, known: &FxHashMap<String, PathBuf>, run: impl Fn(&Call, &FxHashMap<String, PathBuf>) -> Built + Sync) -> FxHashMap<&'p str, Built> {
-    let mut level: FxHashMap<&str, usize> = FxHashMap::default();
-    for call in &plan.calls {
-        let below = call.uses.iter().filter_map(|one| level.get(&**one)).max();
-        level.insert(&call.stem, below.map_or(0, |one| one + 1));
+    let all: Vec<&Call> = plan.calls.iter().filter(|one| counts(one)).collect();
+    // Only what stands in front of it: the plan has them in the right order, and two that use each other don't wait for ever
+    let places: FxHashMap<&str, usize> = all.iter().enumerate().map(|(at, one)| (&*one.stem, at)).collect();
+    let (mut above, mut waits): (Vec<Vec<usize>>, Vec<usize>) = (vec![vec![]; all.len()], vec![0; all.len()]);
+    for (at, one) in all.iter().enumerate() {
+        let below: FxHashSet<usize> = one.uses.iter().filter_map(|one| places.get(&**one).copied()).filter(|one| *one < at).collect();
+        waits[at] = below.len();
+        below.into_iter().for_each(|one| above[one].push(at));
     }
-    let (mut used, mut done): (_, FxHashMap<&str, Built>) = (known.clone(), FxHashMap::default());
-    for step in 0..=level.values().max().copied().unwrap_or(0) {
-        let now: Vec<&Call> = plan.calls.iter().filter(|one| level[&*one.stem] == step && counts(one)).collect();
-        let made = in_parallel(&now, |call| {
+    let mut far = vec![0; all.len()];
+    for at in (0..all.len()).rev() {
+        far[at] = above[at].iter().map(|one| far[*one] + 1).max().unwrap_or(0);
+    }
+    struct Work<'p> {
+        /// How many of those that it uses aren't there yet.
+        waits: Vec<usize>,
+        /// With the length of the way above. Among the same, the first one in the plan comes first.
+        ready: BTreeSet<(Reverse<usize>, usize)>,
+        left: usize,
+        used: FxHashMap<String, PathBuf>,
+        done: FxHashMap<&'p str, Built>,
+    }
+    let ready = (0..all.len()).filter(|at| waits[*at] == 0).map(|at| (Reverse(far[at]), at)).collect();
+    let (work, more) = (Mutex::new(Work { waits, ready, left: all.len(), used: known.clone(), done: FxHashMap::default() }), Condvar::new());
+    let works = || {
+        let mut now = work.lock().unwrap();
+        while now.left > 0 {
+            let Some((_, at)) = now.ready.pop_first() else {
+                now = more.wait(now).unwrap();
+                continue;
+            };
+            let call = all[at];
+            let used = call.uses.iter().filter_map(|one| Some((one.clone(), now.used.get(one)?.clone()))).collect();
             // Whoever needs a crate that doesn't compile doesn't compile either
-            let broken = |one: &'p Call| Some((&one.name, done.get(&*one.stem).filter(|_| call.uses.contains(&one.stem))?.made.as_ref().err()?));
-            let Some((name, why)) = plan.calls.iter().find_map(broken) else { return run(call, &used) };
-            let said = match why.first().filter(|one| one.code == build::NOT_ITS_OWN) {
+            let broken = plan.calls.iter().filter(|one| call.uses.contains(&one.stem)).find_map(|one| Some((&one.name, now.done.get(&*one.stem)?.made.as_ref().err()?)));
+            let said = broken.map(|(name, why)| match why.first().filter(|one| one.code == build::NOT_ITS_OWN) {
                 Some(why) => Said { what: format!("it needs `{name}`. {}", why.what), ..why.clone() },
                 None => Said { what: format!("it needs `{name}`, and that doesn't compile"), file: call.source.clone(), ..Said::default() },
-            };
-            Built { made: Err(vec![said]), is_plain: true }
-        });
-        for (call, one) in std::iter::zip(now, made) {
-            if let Some(file) = one.made.as_ref().ok().filter(|_| call.is_used && !call.is_linked).map(|one| one.for_others.clone()) {
-                used.insert(call.stem.clone(), file);
+            });
+            drop(now);
+            // If this thread breaks down, nobody may wait for what it would have done
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| said.map_or_else(|| run(call, &used), |said| Built { made: Err(vec![said]), is_plain: true })));
+            now = work.lock().unwrap();
+            let built = built.unwrap_or_else(|why| {
+                now.left = 0;
+                more.notify_all();
+                resume_unwind(why)
+            });
+            if let Some(file) = built.made.as_ref().ok().filter(|_| call.is_used && !call.is_linked).map(|one| one.for_others.clone()) {
+                now.used.insert(call.stem.clone(), file);
             }
-            done.insert(&call.stem, one);
+            now.done.insert(&call.stem, built);
+            now.left -= 1;
+            for one in &above[at] {
+                now.waits[*one] -= 1;
+                if now.waits[*one] == 0 {
+                    now.ready.insert((Reverse(far[*one]), *one));
+                }
+            }
+            more.notify_all();
         }
+    };
+    if !all.is_empty() {
+        on_all_threads(&works);
     }
-    done
+    work.into_inner().unwrap_or_else(PoisonError::into_inner).done
 }
 
 /// Only then its lines mean the same as numbers. Otherwise, the compiler has to say what they mean.

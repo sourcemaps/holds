@@ -1,0 +1,7 @@
+{"file": "src/Rules.fs", "function": "noted", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/Rules.fs", "function": "quietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Rules.fs", "function": "cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/Rules.fs", "function": "cutFar", "needs": [], "open": false, "types": "ok"}
+{"file": "src/Rules.fs", "function": "onlyInDebug", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/Show.fs", "function": "twiceQuietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Show.fs", "function": "twiceLoudly", "needs": ["prints"], "open": false, "promise": "broken"}

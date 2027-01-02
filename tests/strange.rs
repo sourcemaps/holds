@@ -516,6 +516,10 @@ fn only_harmless_settings_count() {
         strange(with("[env]\nHOLDS_PLAN = { value = \"HERE/../out\", force = true }\nPATH = { value = \"HERE\", force = true }\nLD_PRELOAD = { value = \"HERE/evil.so\", force = true }\nRUSTC_LOG = \"info\"\n"), "kept", ""),
         strange(flags("[build]\nrustflags = [\"-Clinker=HERE/evil.sh\", \"-Dwarnings\", \"--cfg\", \"more\"]\n"), "kept", ""),
         strange(with("[build]\nrustc = \"HERE/evil.sh\"\n"), "open", "build.rustc"),
+        // No target, so cargo doesn't look at it. A cfg and a real target count
+        strange(with("[target.nextest]\nstatus-level = \"all\"\nrunner = \"HERE/evil.sh\"\n"), "kept", ""),
+        strange(with("[target.\"cfg(all())\"]\nstatus-level = \"all\"\n"), "open", "status-level"),
+        strange(with("[target.x86_64-unknown-linux-gnu]\nstatus-level = \"all\"\n"), "open", "status-level"),
         strange(flags("[build]\nrustflags = [\"@HERE/evil.sh\"]\n"), "open", "build.rustflags"),
         strange(flags("[build]\nrustflags = [\"-Zcodegen-backend=HERE/evil.so\"]\n"), "open", "build.rustflags"),
         strange([with("include = [\"more.toml\"]\n"), vec![(".cargo/more.toml", "[build]\nrustc = \"HERE/evil.sh\"\n")]].concat(), if knows_include() { "open" } else { "kept" }, if knows_include() { "build.rustc" } else { "" }),

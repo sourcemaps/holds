@@ -89,7 +89,7 @@ pub fn apart(ir: &str) -> FxHashMap<&str, Vec<usize>> {
 pub fn doubt(unit: &mut Unit) {
     let Some(name) = unit.symbols.iter().position(|one| *one.name == *ODD) else { return };
     for step in unit.functions.iter_mut().flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps) {
-        if matches!(&step.what, What::Call { who: Who::Known(one), .. } if *one as usize == name) {
+        if matches!(&step.what, What::Call { who: Who::Known(one), .. } if one.at() == name) {
             *step = nobody_knows(step.place, "looks at something as another kind than it is, and compilers count on nobody doing that");
         }
     }

@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, reason = "some of it is only for languages that are not in this version yet")]
 //! `holds check [FILE|FOLDER]...` and `holds serve PROJECT`. `shown::HELP` has the rest.
 
 mod alone;
@@ -11,6 +12,7 @@ mod llvm;
 mod prover;
 mod shown;
 mod threads;
+mod times;
 
 use crate::core::answer::{BROKEN, FINE, trouble_json};
 use crate::core::check::Clock;

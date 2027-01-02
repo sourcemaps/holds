@@ -1,0 +1,11 @@
+{"file": "core/src/main/java/core/Log.java", "function": "Log.doubled", "needs": [], "open": false, "promise": "kept"}
+{"file": "core/src/main/java/core/Log.java", "function": "Log.cut", "needs": [], "open": false, "types": "ok"}
+{"file": "core/src/main/java/core/Log.java", "function": "Log.noted", "promise": "broken"}
+{"file": "core/src/main/java/core/Util.java", "function": "Util.start", "needs": [], "open": false, "promise": "kept"}
+{"file": "app/src/main/java/app/Util.java", "function": "Util.start", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "app/src/main/java/app/App.java", "function": "App.begun", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "app/src/main/java/app/App.java", "function": "App.twice", "needs": [], "open": false, "promise": "kept"}
+{"file": "app/src/main/java/app/App.java", "function": "App.cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "app/src/main/java/app/App.java", "function": "App.cutTwice", "needs": [], "open": false, "types": "ok"}
+{"file": "app/src/main/java/app/App.java", "function": "App.quietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "app/src/main/java/app/App.java", "function": "App.loudly", "needs": ["prints"], "open": false, "promise": "broken"}

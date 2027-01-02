@@ -10,7 +10,7 @@ pub fn fits(unit: &mut Unit, of: usize, gives: &Kind, on: On, value: &str, patte
     let function = unit.functions[of].clone();
     let name = format!("does it fit {}, {value}", unit.symbols.len());
     let symbol = unit.symbol(&name);
-    let mut ask = Ask { unit, registers: function.params.iter().map(|one| one.0 + 1).max().unwrap_or(0), blocks: vec![vec![]], ends: vec![End::Never], at: 0 };
+    let mut ask = Ask { unit, registers: function.params.iter().map(|one| one.0.at() as u32 + 1).max().unwrap_or(0), blocks: vec![vec![]], ends: vec![End::Never], at: 0 };
     let inputs = function.inputs.clone()?;
     let (ty, at) = match on {
         On::Answer => {
@@ -33,7 +33,7 @@ pub fn fits(unit: &mut Unit, of: usize, gives: &Kind, on: On, value: &str, patte
         }
     };
     let no = ask.block();
-    ask.ends[no as usize] = End::Give(Some(Val::Num(0, 1)));
+    ask.ends[no.at()] = End::Give(Some(Val::Num(0, 1)));
     let (ty, at) = ask.inside(ty, at, value.split_once('.').map_or("", |one| one.1), no)?;
     ask.test(ty, at, pattern, no)?;
     ask.end(End::Give(Some(Val::Num(1, 1))));
@@ -55,13 +55,13 @@ struct Ask<'a> {
 impl Ask<'_> {
     fn register(&mut self) -> Reg {
         self.registers += 1;
-        self.registers - 1
+        Reg::after(self.registers - 1)
     }
 
     fn block(&mut self) -> BlockId {
         self.blocks.push(vec![]);
         self.ends.push(End::Never);
-        self.blocks.len() as BlockId - 1
+        BlockId::new(self.blocks.len() - 1)
     }
 
     fn step(&mut self, what: What) {
@@ -76,7 +76,7 @@ impl Ask<'_> {
     fn only_if(&mut self, when: Val, no: BlockId) {
         let next = self.block();
         self.end(End::If { when, yes: Jump { to: next, with: vec![] }, no: Jump { to: no, with: vec![] } });
-        self.at = next as usize;
+        self.at = next.at();
     }
 
     fn room(&mut self, ty: TypeId, parts: &[(Val, Kind, u64)]) -> Val {
@@ -114,7 +114,7 @@ impl Ask<'_> {
 
     /// What's behind an address, if there's one.
     fn behind(&mut self, ty: TypeId, at: &Val, no: BlockId) -> (TypeId, Val) {
-        let Type::Address { to, may_be_null, .. } = self.unit.types[ty as usize] else { return (ty, at.clone()) };
+        let Type::Address { to, may_be_null, .. } = self.unit.types[ty.at()] else { return (ty, at.clone()) };
         let to_it = self.load(Kind::Address, at, 0);
         if may_be_null {
             let is_there = self.compare(Compare::Differs, 64, to_it.clone(), Val::Num(0, 64));
@@ -127,12 +127,12 @@ impl Ask<'_> {
     fn inside(&mut self, mut ty: TypeId, mut at: Val, path: &str, no: BlockId) -> Result<(TypeId, Val), Text> {
         for name in path.split('.').filter(|one| !one.is_empty()) {
             (ty, at) = self.behind(ty, &at, no);
-            let (field, by) = match &self.unit.types[ty as usize] {
-                Type::List { count_at, .. } if name == "len()" => (self.unit.types.len() as TypeId, *count_at),
+            let (field, by) = match &self.unit.types[ty.at()] {
+                Type::List { count_at, .. } if name == "len()" => (TypeId::new(self.unit.types.len()), *count_at),
                 Type::Struct { fields, .. } => fields.iter().find(|one| &*one.name == name).map(|one| (one.ty, one.at)).ok_or_else(|| format!("it has no `{name}` that can be read here"))?,
                 _ => return Err(format!("it has no `{name}` that can be read here").into()),
             };
-            if field == self.unit.types.len() as TypeId {
+            if field == TypeId::new(self.unit.types.len()) {
                 self.unit.add_type(Type::Num { bits: 64, signed: false, only: None, shown: Shown::Number });
             }
             (ty, at) = (field, self.further(&at, by));
@@ -151,22 +151,22 @@ impl Ask<'_> {
                     let other = if which + 1 == all.len() { no } else { self.block() };
                     self.test(ty, at.clone(), one, other)?;
                     self.end(End::Goto(Jump { to: done, with: vec![] }));
-                    self.at = other as usize;
+                    self.at = other.at();
                 }
-                self.at = done as usize;
+                self.at = done.at();
                 return Ok(());
             }
             Pattern::Named(path, inside) => return self.test_case(ty, at, path, inside.as_deref(), no),
             Pattern::One(Bound::Name(path)) => return self.test_case(ty, at, path, None, no),
             Pattern::Tuple(all) => {
                 let (ty, at) = self.behind(ty, &at, no);
-                let Type::Struct { fields, .. } = self.unit.types[ty as usize].clone() else { return Err("it's no tuple".into()) };
+                let Type::Struct { fields, .. } = self.unit.types[ty.at()].clone() else { return Err("it's no tuple".into()) };
                 return self.test_fields(&fields, &at, all, no);
             }
             Pattern::One(one) => ends(&Some(one.clone()), &Some(one.clone()), true),
             Pattern::Range(low, high, whole) => ends(low, high, *whole),
         };
-        match self.unit.types[ty as usize].clone() {
+        match self.unit.types[ty.at()].clone() {
             Type::Num { bits, signed, shown, .. } => {
                 let number = |one: &Bound| match (one, shown) {
                     (Bound::Whole(minus, much, kind), Shown::Number) if kind.is_empty() => i128::try_from(*much).ok().map(|one| if *minus { -one } else { one }),
@@ -179,7 +179,7 @@ impl Ask<'_> {
                 let (low, high) = (end(&low, least)?.max(least), (end(&high, most)? - (!whole && high.is_some()) as i128).min(most));
                 if low > high {
                     self.end(End::Goto(Jump { to: no, with: vec![] }));
-                    self.at = self.block() as usize;
+                    self.at = self.block().at();
                     return Ok(());
                 }
                 let value = self.load(Kind::Num(bits), &at, 0);
@@ -227,8 +227,8 @@ impl Ask<'_> {
     fn test_case(&mut self, ty: TypeId, at: Val, path: &[String], inside: Option<&[Pattern]>, no: BlockId) -> Result<(), Text> {
         let (name, of) = path.split_last().ok_or("it has no name")?;
         let missing = || Text::from(format!("it has no `{}`", path.join(".")));
-        if let ("None", Type::Address { to, may_be_null: true, .. }) = (name.as_str(), &self.unit.types[ty as usize])
-            && matches!(&self.unit.types[*to as usize], Type::Struct { name, .. } if &**name == "Some")
+        if let ("None", Type::Address { to, may_be_null: true, .. }) = (name.as_str(), &self.unit.types[ty.at()])
+            && matches!(&self.unit.types[to.at()], Type::Struct { name, .. } if &**name == "Some")
         {
             let to_it = self.load(Kind::Address, &at, 0);
             let is_none = self.compare(Compare::Equal, 64, to_it, Val::Num(0, 64));
@@ -236,7 +236,7 @@ impl Ask<'_> {
             return if inside.is_none() { Ok(()) } else { Err(missing()) };
         }
         let (ty, at) = self.behind(ty, &at, no);
-        match self.unit.types[ty as usize].clone() {
+        match self.unit.types[ty.at()].clone() {
             Type::Struct { name: its, fields, .. } if *its == **name && of.is_empty() => inside.map_or(Ok(()), |all| self.test_fields(&fields, &at, all, no)),
             Type::Choice { name: its, tag_at, tag_bits, cases, .. } if of.last().is_none_or(|one| **one == *its) => {
                 let case = cases.iter().find(|one| *one.name == **name).ok_or_else(missing)?;

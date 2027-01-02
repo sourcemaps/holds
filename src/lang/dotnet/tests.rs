@@ -8,14 +8,29 @@ use crate::core::check::answers;
 mod lost;
 use lost::Lost;
 
+/// `.cache/tests-N`, for as long as this process lives. Two runs beside each other in one clone, such as one with each version of Rust, would otherwise delete each other's files,
+/// and then one of them has read nothing ("no entry found for key", core-found 129).
+fn own_top() -> &'static Path {
+    static TOP: std::sync::OnceLock<(PathBuf, std::fs::File)> = std::sync::OnceLock::new();
+    let (top, _) = TOP.get_or_init(|| {
+        std::fs::create_dir_all(".cache").unwrap();
+        let free = (0..100).find_map(|at| {
+            let lock = std::fs::File::create(format!(".cache/tests-{at}.lock")).unwrap();
+            lock.try_lock().ok().map(|()| (PathBuf::from(format!(".cache/tests-{at}")), lock))
+        });
+        free.expect("a hundred runs at once, or nothing can be locked here")
+    });
+    top
+}
+
 /// It's a repository of its own, or what lies around it would count, and around it there's all that this program is made of.
-fn test_kept(tag: &str) -> PathBuf {
+pub(super) fn test_kept(tag: &str) -> PathBuf {
     // Two tests in one folder would delete each other's files, and only sometimes
     static WHOSE: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
     let me = std::thread::current().name().unwrap_or_default().to_string();
     let other = WHOSE.lock().unwrap().insert(tag.into(), me.clone());
     assert!(other.as_ref().is_none_or(|one| *one == me), "{other:?} and {me} both use the folder {tag}");
-    let dir = PathBuf::from(format!(".cache/test-{tag}"));
+    let dir = own_top().join(tag);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".git")).unwrap();
     std::fs::write(dir.join(".git/HEAD"), "").unwrap();
@@ -23,11 +38,11 @@ fn test_kept(tag: &str) -> PathBuf {
 }
 
 /// All tests have the compiler in common.
-fn kept() -> PathBuf {
+pub(super) fn kept() -> PathBuf {
     PathBuf::from(".cache/test-kept")
 }
 
-fn check_single_fs(tag: &str, code: &str) -> (Look, Vec<crate::core::answer::Answer>) {
+pub(super) fn check_single_fs(tag: &str, code: &str) -> (Look, Vec<crate::core::answer::Answer>) {
     let dir = test_kept(tag);
     let file = dir.join("Sample.fs");
     std::fs::write(&file, code).unwrap();
@@ -1340,7 +1355,7 @@ fn needs_that_nobody_had_named() {
     }
 }
 
-/// Each of these had `kept` with no need at all, and `tasks/words.md` names the word for it.
+/// Each of these had `kept` with no need at all, and our list of words names the word for it.
 #[test]
 fn words_for_the_machine_and_the_thread() {
     let needs = [
@@ -1627,7 +1642,7 @@ fn whatever_gets_called_behind_your_back_counts() {
 }
 
 /// Makes `out` out of this C#.
-fn csharp(dir: &Path, out: &str, code: &str, how: &str) {
+pub(super) fn csharp(dir: &Path, out: &str, code: &str, how: &str) {
     let sdk = project::Sdk::find().unwrap();
     let refs = std::fs::read_dir(&sdk.refs).unwrap().map(|one| one.unwrap().path()).filter(|one| one.extension().is_some_and(|one| one == "dll"));
     std::fs::create_dir_all(dir.join(out).parent().unwrap()).unwrap();
@@ -2337,6 +2352,61 @@ fn whatever_goes_into_a_project_counts() {
         assert!(said == "kept" && first.len() == !runs.is_empty() as usize && first.iter().all(|one| one.contains(&format!("a build runs {runs}"))), "{name}: {said} {notes:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a project says about itself in a property, each with a twin where nearly the same does change the code. That one is read as the build does it, or it's open.
+#[test]
+fn what_properties_do_to_the_code() {
+    let dir = test_kept("properties");
+    const A: &str = "module A\n// holds: uses nothing\nlet f () =\n#if LOUD || NET10_0 && !QUIET\n    printfn \"loud\"\n#endif\n    1\n// holds: uses nothing\nlet g () = System.Diagnostics.Trace.WriteLine \"traced\"\n";
+    let project = |props: &str, rest: &str| format!(r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>$(DefineConstants);QUIET</DefineConstants>{props}</PropertyGroup><ItemGroup><Compile Include="A.fs" /></ItemGroup>{rest}</Project>"#);
+    let weave = |how: &str| format!(r#"<Target Name="W" {how}><Exec Command="weave $(TargetPath)" /></Target>"#);
+    let all = [
+        ("errors", project("<WarningsAsErrors>FS0025</WarningsAsErrors><WarningsNotAsErrors>FS0049</WarningsNotAsErrors>", ""), "kept"), ("info", project("<GenerateAssemblyInfo>false</GenerateAssemblyInfo>", ""), "kept"),
+        ("packed", project("<BuildOutputTargetFolder>tasks</BuildOutputTargetFolder><DisableImplicitLibraryPacksFolder>true</DisableImplicitLibraryPacksFolder><GetPackageVersionDependsOn>Mine</GetPackageVersionDependsOn>", r#"<Target Name="Mine"><PropertyGroup><PackageVersion>2</PackageVersion></PropertyGroup></Target>"#), "kept"),
+        ("places", project("<UseArtifactsOutput>true</UseArtifactsOutput><ArtifactsPath>$(MSBuildThisFileDirectory)out</ArtifactsPath>", ""), "kept"),
+        ("own", project("<Mine>LOUD</Mine><DefineConstants>$(DefineConstants);$(Mine)</DefineConstants>", ""), "broken"), ("release", project(r#"<DefineConstants Condition="'$(Configuration)' == 'Release'">$(DefineConstants);LOUD</DefineConstants>"#, ""), "broken"),
+        // The constants that only a target adds
+        ("implicit", project("<DefineConstants>A</DefineConstants>", ""), "broken"), ("none", project("<DefineConstants>A</DefineConstants><DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>", ""), "kept"),
+        ("page", project("<CodePage>1252</CodePage>", ""), "open"), ("signatures", project("<RealSig>true</RealSig>", ""), "open"), ("writes", project("<GeneratedAssemblyInfoFile>A.fs</GeneratedAssemblyInfoFile>", ""), "open"), ("replaced", project("<CompileDependsOn>CoreCompile</CompileDependsOn>", ""), "open"),
+        ("woven", project("", &weave(r#"AfterTargets="Compile""#)), "open"), ("packs", project("", &weave(r#"AfterTargets="Pack""#)), "kept"),
+    ];
+    let all = at_once_for_tests(&all, |(name, text, wanted)| {
+        let (said, notes) = said_of(&dir.join(name), &[("P.fsproj", text), ("A.fs", A)]);
+        (said["f"] != *wanted).then(|| format!("{name}: {said:?} {notes:?}"))
+    });
+    assert!(all.iter().all(|one| one.is_none()), "{all:?}");
+    // Without `TRACE`, nobody calls `Trace.WriteLine`
+    for (more, wanted) in [("", false), ("<DisableDiagnosticTracing>true</DisableDiagnosticTracing>", true)] {
+        let (said, _) = said_of(&dir.join("trace"), &[("P.fsproj", &project(more, "")), ("A.fs", A)]);
+        assert_eq!(said["g"] == "kept", wanted, "{said:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What 0.0.6 gave an answer for keeps it. In a web project, the trace through .NET's own files finds nearly everything on a way to the compiler, and in any other one, a pattern for files
+/// that don't count looked like the name of a source file. What was open before stays open in both.
+#[test]
+fn what_was_let_through_before_the_trace() {
+    let dir = test_kept("letthrough");
+    let project = |sdk: &str, props: &str, items: &str| format!(r#"<Project Sdk="{sdk}"><PropertyGroup><TargetFramework>net10.0</TargetFramework><Mine>$(Configuration)</Mine>{props}</PropertyGroup><ItemGroup><Compile Include="A.fs" />{items}</ItemGroup></Project>"#);
+    let (web, usual) = ("Microsoft.NET.Sdk.Web", "Microsoft.NET.Sdk");
+    let all = [
+        ("properties", project(web, "<DebugType>portable</DebugType><GenerateDocumentationFile>true</GenerateDocumentationFile>", ""), "kept"), ("items", project(web, "", r#"<Content Update="a.json" CopyToOutputDirectory="Always" /><None Include="b.txt" />"#), "kept"),
+        ("excludes", project(usual, "<DefaultItemExcludes>$(DefaultItemExcludes);t/**/*.fs</DefaultItemExcludes>", ""), "kept"), ("page", project(web, "<DebugType>portable</DebugType><CodePage>1252</CodePage>", ""), "open"),
+        ("defines", project(web, "<DebugType>portable</DebugType><DefineConstants>$(DefineConstants);LOUD</DefineConstants>", ""), "broken"),
+    ];
+    let all = at_once_for_tests(&all, |(name, text, wanted)| {
+        let (said, notes) = said_of(&dir.join(name), &[("P.fsproj", text), ("A.fs", "module A\n// holds: uses nothing\nlet f () =\n#if LOUD\n    printfn \"loud\"\n#endif\n    1\n")]);
+        (said["f"] != *wanted).then(|| format!("{name}: {said:?} {notes:?}"))
+    });
+    assert!(all.iter().all(|one| one.is_none()), "{all:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Each of these waits for a compiler of its own.
+fn at_once_for_tests<T: Sync, R: Send>(all: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    project::at_once(all, 1, ask).into_iter().map(Option::unwrap).collect()
 }
 
 /// What nearly every project with tests has: a target of a package that adds the beginning of the program, and others that run something for a version or a path. They only look like the
@@ -3507,7 +3577,7 @@ let callsQualified (a: int (* holds: 0..=12 *)) : int = M.a a 200
     for name in ["fiPure", "actRead", "weakText", "readExit"] {
         assert_eq!(by(name).promise(), Some("kept"), "{name}={:?}", by(name));
     }
-    // Whether a debugger is there gets decided outside of the program, so `isDbg` needs `process`: decided on 1 January, see the word `process` in `tasks/words.md`
+    // Whether a debugger is there gets decided outside of the program, so `isDbg` needs `process`: decided on 1 January, see the word `process` in our list of words
     for name in ["fiExists", "diExists", "writeExit", "linesLater", "isDbg"] {
         assert_eq!(by(name).promise(), Some("broken"), "{name}={:?}", by(name));
     }
@@ -4162,7 +4232,7 @@ fn packages(dir: &Path, all: &[(String, &[u8], &[u8])]) -> String {
     all.iter().map(|one| format!(r#"<PackageReference Include="{}" Version="1" />"#, one.0)).collect()
 }
 
-fn fsproj(file: &Path, items: &str) {
+pub(super) fn fsproj(file: &Path, items: &str) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, format!(r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>"#)).unwrap();
 }
@@ -4908,6 +4978,49 @@ fn a_damaged_compiler_gets_made_anew() {
             std::fs::write(&file, &bytes).unwrap();
             assert_eq!(works(), serde_json::json!([]), "{how}: {}", file.display());
             assert!(std::fs::read(&file).unwrap() != bytes, "{how}: {} is still damaged", file.display());
+        }
+    }
+}
+
+/// For looking at it: `NAMES="Version GenerateAssemblyInfo" ./test.sh where_names_lead --ignored --nocapture`. Without names, all those that .NET's own files ask for.
+#[test]
+#[ignore = "only shows something"]
+fn where_names_lead() {
+    let dir = test_kept("leads");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("P.fsproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>").unwrap();
+    let sdk = Sdk::find().unwrap();
+    let own = sdk.fsharp.parent().unwrap();
+    let out = sdk.command().env("MSBuildSDKsPath", own.join("Sdks")).env("MSBuildExtensionsPath", own.join("")).arg("exec").arg(own.join("MSBuild.dll")).arg(dir.join("P.fsproj")).args(["-nologo", "-preprocess"]).output().unwrap();
+    let its = targets::its_own(&String::from_utf8_lossy(&out.stdout), &project::real(sdk.dotnet.parent().unwrap()));
+    let begun = std::time::Instant::now();
+    let reach = reach::Reach::of(&its).unwrap();
+    println!("{} files, {:?}", its.len(), begun.elapsed());
+    let named: Vec<String> = std::env::var("NAMES").map(|one| one.split_whitespace().map(|one| one.to_lowercase()).collect()).unwrap_or_else(|_| reach.names().map(|one| one.trim_start_matches(['$', '@']).to_string()).collect());
+    for one in named {
+        for kind in ["$", "@"] {
+            let name = format!("{kind}{one}");
+            if reach.is_asked(&name) {
+                println!("{name}\t{:?}{}", reach.leads(&name), if reach.is_order(&name) { "\torder" } else { "" });
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// For `handover/dotnet/real_projects`: what each build of a project gets, as `holds` sees it, one JSON object each. `PLAN_OF=FOLDER`.
+#[test]
+#[ignore = "only shows something"]
+fn what_a_project_gets() {
+    let Some(folder) = std::env::var_os("PLAN_OF") else { return };
+    match project::plan(Path::new(&folder), &Sdk::find().unwrap()) {
+        Err(why) => println!("{}", serde_json::json!({ "failed": why.what })),
+        Ok(plans) => {
+            for one in &plans.all {
+                let leans: Vec<&String> = one.leans.iter().map(|at| &plans.all[*at].name).collect();
+                println!("{}", serde_json::json!({ "file": one.file, "target": one.target, "release": one.is_release, "args": one.args, "files": one.files, "libraries": one.others, "runs": one.runs, "leans": leans, "core": format!("{:?}", one.core), "friends": one.friends, "odd": one.odd, "hidden": one.hidden, "read only": one.is_only_read }));
+            }
+            plans.troubles.iter().for_each(|one| println!("{}", serde_json::json!({ "trouble": one.what, "note": one.is_note })));
         }
     }
 }

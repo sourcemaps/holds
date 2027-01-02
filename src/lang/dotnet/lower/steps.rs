@@ -266,7 +266,7 @@ impl Body<'_, '_> {
                         let exception = self.class("System.Exception");
                         let handler = self.start(self.code.clauses[clause].handler.start, outer.clone(), &[Item { val: error, ty: exception, is_exact: false }])?;
                         self.end(End::Goto(handler));
-                        self.now = other as usize;
+                        self.now = other.at();
                         let error = self.load(Kind::Address, self.errors[clause].clone(), false);
                         self.goes_wrong(clause + 1, from, &outer, error)?;
                     }
@@ -324,6 +324,8 @@ impl Body<'_, '_> {
                     let called = self.chosen(called, constrained.as_ref())?.map_err(|_| "hands on a function of a type that isn't known here")?;
                     self.starts_for(&called)?;
                     let symbol = self.maker.symbol(&called);
+                    // Nobody knows what it gets when somebody runs it
+                    let symbol = self.with_inputs(&called, symbol);
                     self.stack.push(Item { val: Val::Sym(symbol, 0), ty: Ty::Code, is_exact: true });
                 }
                 _ => return Err("hands on a function that nobody can find".into()),
@@ -971,7 +973,9 @@ impl Body<'_, '_> {
                 // What this class itself does there is only one of many things that can happen
                 let name = format!("{}{}", self.maker.shapes.world.symbol(&called), library::BELOW);
                 let symbol = self.maker.unit.symbol(&name);
+                let symbol = self.by_inputs(&called, symbol);
                 self.mention(Val::Sym(symbol, 0));
+                self.asks_beside(&called);
                 below = Some(symbol);
             }
             is_virtual = !self.maker.shapes.below(&called.of).is_empty();
@@ -984,7 +988,7 @@ impl Body<'_, '_> {
                 self.throw_if(is_null, "System.NullReferenceException")?;
             }
             if this.is_exact {
-                below = below.or_else(|| self.in_memory(&this.ty, &called));
+                below = below.or_else(|| self.in_memory(&this.ty, &called).map(|one| self.by_inputs(&called, one)));
             }
             return self.call_known(&called, &sig, given, Some(&this), &args, below);
         }
@@ -993,7 +997,9 @@ impl Body<'_, '_> {
         if is_system && below.is_none() && !library::is_only_a_shape(&mut self.maker.shapes.world, &called) {
             // The object could also be one of the library's own, so what the library does behind this name counts as well
             let symbol = self.maker.symbol(&called);
+            let symbol = self.by_inputs(&called, symbol);
             self.mention(Val::Sym(symbol, 0));
+            self.asks_beside(&called);
         }
         self.run_it(Who::Value(code), given, &sig.gives)
     }
@@ -1014,17 +1020,17 @@ impl Body<'_, '_> {
         }
         self.end(End::Switch { on: number, bits: 32, cases, other: Jump { to: other, with: vec![] } });
         for (runs, block) in blocks {
-            self.now = block as usize;
+            self.now = block.at();
             self.call_known(&runs, sig, given.clone(), Some(this), args, None)?;
             let with = if kind == Kind::Nothing { vec![] } else { vec![self.pop()?] };
             let with = with.iter().map(|one| self.fit(one, &sig.gives)).collect();
             self.end(End::Goto(Jump { to: done, with }));
         }
         // Nobody comes here with an object that's of this type
-        self.now = other as usize;
+        self.now = other.at();
         let val = self.unknown(kind.clone(), "comes from an object of a class that nobody here knows", true);
         self.end(End::Goto(Jump { to: done, with: if kind == Kind::Nothing { vec![] } else { vec![val] } }));
-        self.now = done as usize;
+        self.now = done.at();
         self.push(Val::Reg(result), &sig.gives, false);
         Ok(())
     }
@@ -1148,7 +1154,7 @@ impl Body<'_, '_> {
         let types: Vec<Ty> = this.into_iter().chain(args).map(|one| one.ty.clone()).chain(args_of(&called.of).iter().chain(&*called.args).chain(&sig.takes).cloned()).collect();
         let what = types.iter().fold(0, |all, one| all | shapes.finished_in(one)) & from_outside;
         if what != 0 {
-            let name = self.maker.unit.symbols[symbol as usize].name.clone();
+            let name = self.maker.unit.symbols[symbol.at()].name.clone();
             self.maker.shapes.finished_calls.push((self.method, name, what));
         }
     }
@@ -1182,14 +1188,58 @@ impl Body<'_, '_> {
 
     /// Will this function never have a body in here? Whether it has got one already only says who was there first.
     fn has_no_body(&self, called: &Method, symbol: SymId) -> bool {
-        self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere && !self.maker.seen.contains(called)
+        self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere && !self.maker.seen.contains(called)
+    }
+
+    /// `symbol` stands for `called` in this step. If the list says that its inputs decide what it needs, what's known about them is written behind the name. A function that has a body in here keeps its name, or nobody would find that.
+    fn with_inputs(&mut self, called: &Method, symbol: SymId) -> SymId {
+        if self.has_no_body(called, symbol) {
+            return self.by_inputs(called, symbol);
+        }
+        self.asks_beside(called);
+        symbol
+    }
+
+    /// A small call beside the real one, which gets nothing and does nothing. It only says what the inputs of `called` need, and if nobody knows that.
+    fn asks_beside(&mut self, called: &Method) {
+        if self.is_of_dotnet() {
+            return;
+        }
+        if let Some((how, true)) = self.how_by_inputs(called) {
+            let name = format!("{}{}{how}", self.maker.shapes.world.symbol(called), library::BESIDE);
+            let beside = self.maker.unit.symbol(&name);
+            self.emit(What::Call { to: None, kind: Kind::Nothing, who: Who::Known(beside), args: vec![], if_crash: None });
+        }
+    }
+
+    fn by_inputs(&mut self, called: &Method, symbol: SymId) -> SymId {
+        let Some((how, _)) = self.how_by_inputs(called) else { return symbol };
+        let name = format!("{}{how}", self.maker.unit.symbols[symbol.at()].name);
+        self.maker.unit.symbol(&name)
+    }
+
+    /// What stands behind the name then, and whether it may need anything.
+    fn how_by_inputs(&mut self, called: &Method) -> Option<(String, bool)> {
+        let world = &mut self.maker.shapes.world;
+        let list = world.list.filter(|list| list.asks_inputs(world, called))?;
+        // .NET's own code often only hands on what it has got from somebody else. The function of .NET that the project calls has a line of its own, with everything below it
+        if self.is_of_dotnet() {
+            return list.has_rules(&mut self.maker.shapes.world, called).then(|| (super::super::listed::SAID_ABOVE.into(), false));
+        }
+        let here = self.own_steps();
+        let world = &mut self.maker.shapes.world;
+        let (given, needs_any) = list.given(world, here.as_ref().map(|one| (&one.0, one.1)), called)?;
+        let shown = given.shown();
+        world.given.insert(shown.clone(), given);
+        Some((format!("{}{shown}", super::super::listed::BY_INPUT), needs_any))
     }
 
     fn call_by_name(&mut self, called: &Method, sig: &Signature, mut given: Vec<(Val, Kind)>, this: Option<&Item>, args: &[Item], by: Option<SymId>) -> Res<()> {
         let mut symbol = by.unwrap_or_else(|| self.maker.symbol(called));
+        let mut whose = called.clone();
         if let Some(this) = this.filter(|_| by.is_none() && self.has_no_body(called, symbol)) {
-            let seen = self.maker.shapes.world.seen_from(called.clone(), &this.ty);
-            symbol = self.maker.symbol(&seen);
+            whose = self.maker.shapes.world.seen_from(called.clone(), &this.ty);
+            symbol = self.maker.symbol(&whose);
         }
         self.ask_for_seed(called, None, args);
         if self.code.ops.binary_search_by_key(&self.at, |one| one.at).is_ok_and(|at| library::has_awaited(&mut self.maker.shapes.world, self.method, self.env, &self.code.ops, at, called)) {
@@ -1204,6 +1254,8 @@ impl Body<'_, '_> {
             let name = format!("{}{}", self.maker.shapes.world.symbol(called), library::EXACT);
             symbol = self.maker.unit.symbol(&name);
         }
+        // Somebody who has already found out more about this call has given it another name
+        let is_plain = by.is_none() && symbol == self.maker.symbol(&whose);
         // `fprintf` takes any writer, and this one only keeps what it gets
         let world = &mut self.maker.shapes.world;
         if world.row(called.key).name.contains("ToTextWriter") && world.is_system(&called.of, &["Microsoft.FSharp.Core.ExtraTopLevelOperators", "Microsoft.FSharp.Core.PrintfModule"])
@@ -1219,11 +1271,15 @@ impl Body<'_, '_> {
             symbol = self.maker.unit.symbol(&name);
         }
         if by.is_none() && self.maker.symbol(called) == symbol && self.has_no_body(called, symbol) && self.hands_no_code(called, sig, this, args) {
-            let name = format!("{}{}", self.maker.unit.symbols[symbol as usize].name, library::NONE_TO_CALL);
+            let name = format!("{}{}", self.maker.unit.symbols[symbol.at()].name, library::NONE_TO_CALL);
             symbol = self.maker.unit.symbol(&name);
         }
+        // The last one, since all of the above ask for the plain name
+        if is_plain {
+            symbol = self.with_inputs(&whose, symbol);
+        }
         self.hands_finished(called, sig, symbol, this, args);
-        if self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere && (by.is_some() || !self.maker.seen.contains(called)) {
+        if self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere && (by.is_some() || !self.maker.seen.contains(called)) {
             let mut types: Vec<Ty> = this.into_iter().chain(args).map(|one| one.ty.clone()).collect();
             types.extend(args_of(&called.of).iter().chain(&*called.args).chain(&sig.takes).cloned());
             let is_entered = by.is_none() && library::is_entered(&mut self.maker.shapes.world, called);
@@ -1326,10 +1382,10 @@ impl Body<'_, '_> {
         let when = self.unknown(Kind::Num(1), "may be when the class starts", true);
         let (starts, done) = (self.block(vec![]), self.block(vec![]));
         self.end(End::If { when, yes: Jump { to: starts, with: vec![] }, no: Jump { to: done, with: vec![] } });
-        self.now = starts as usize;
+        self.now = starts.at();
         self.emit(What::Call { to: None, kind: Kind::Nothing, who: Who::Known(symbol), args: vec![], if_crash });
         self.end(End::Goto(Jump { to: done, with: vec![] }));
-        self.now = done as usize;
+        self.now = done.at();
     }
 
     /// A method may also be the first one that needs its own class. This is the only step in its first block, so that `drop_harmless_starts` finds it.
@@ -1342,7 +1398,7 @@ impl Body<'_, '_> {
                 // Nothing in the method can catch what goes wrong there
                 if !is_sure {
                     self.may_start(symbol, None);
-                    self.lazy_starts.push(self.now as BlockId - 1);
+                    self.lazy_starts.push(BlockId::new(self.now - 1));
                     return;
                 }
                 self.emit(What::Call { to: None, kind: Kind::Nothing, who: Who::Known(symbol), args: vec![], if_crash: None });
@@ -1362,13 +1418,13 @@ impl Body<'_, '_> {
         let (writes, done) = (self.block(vec![]), self.block(vec![]));
         let when = self.unknown(Kind::Num(1), "may be when somebody writes there by its address", true);
         self.end(End::If { when, yes: Jump { to: writes, with: vec![] }, no: Jump { to: done, with: vec![] } });
-        self.now = writes as usize;
+        self.now = writes.at();
         for one in all {
             let (val, at) = (self.unknown(Kind::Num(8), "is what somebody may have written there by its address", true), self.address(one)?);
             self.store(Kind::Num(8), val, at);
         }
         self.end(End::Goto(Jump { to: done, with: vec![] }));
-        self.now = done as usize;
+        self.now = done.at();
         Ok(())
     }
 
@@ -1507,10 +1563,10 @@ impl Body<'_, '_> {
         let (some, done) = (self.block(vec![]), self.block(vec![(to, Kind::Address)]));
         let is_there = self.compare(Compare::Differs, 64, list.val.clone(), Val::Num(0, 64));
         self.end(End::If { when: is_there, yes: Jump { to: some, with: vec![] }, no: Jump { to: done, with: vec![Val::Num(0, 64)] } });
-        self.now = some as usize;
+        self.now = some.at();
         let items = self.head_of(&list.val, ADDRESS, Kind::Address, false);
         self.end(End::Goto(Jump { to: done, with: vec![items] }));
-        self.now = done as usize;
+        self.now = done.at();
         Val::Reg(to)
     }
 
@@ -1561,14 +1617,14 @@ impl Body<'_, '_> {
         let result = self.reg();
         let done = self.block(if kind == Kind::Nothing { vec![] } else { vec![(result, kind.clone())] });
         for (block, target) in [(with, Some(target)), (without, None)] {
-            self.now = block as usize;
+            self.now = block.at();
             let args = target.into_iter().map(|one| (one, Kind::Address)).chain(given.iter().cloned()).collect();
             let if_crash = self.if_crash()?;
             let to = (kind != Kind::Nothing).then(|| self.reg());
             self.emit(What::Call { to, kind: kind.clone(), who: Who::Value(code.clone()), args, if_crash });
             self.end(End::Goto(Jump { to: done, with: to.map(Val::Reg).into_iter().collect() }));
         }
-        self.now = done as usize;
+        self.now = done.at();
         self.push(Val::Reg(result), gives, false);
         Ok(())
     }
@@ -1655,10 +1711,10 @@ impl Body<'_, '_> {
         let (own, class) = (world.itself((self.method.0, own.class)), world.shown(ty));
         let name = format!("the {class} made at {} of {}", self.at, self.maker.shapes.world.shown(&own));
         let symbol = self.maker.unit.symbol(&name);
-        if self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere {
+        if self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere {
             let parts = vec![(0, Val::Sym(self.maker.table(ty), 0), Kind::Address), (NUMBER, Val::Num(self.maker.shapes.number(ty) as u128, 32), Kind::Num(32))];
             self.maker.unit.add_global(Global { symbol, size: FIELDS, align: 8, parts, is_constant: true, may_get_code: false, place: WHERE });
-            self.maker.unit.symbols[symbol as usize].is_private = true;
+            self.maker.unit.symbols[symbol.at()].is_private = true;
         }
         Some(Val::Sym(symbol, 0))
     }
@@ -1676,9 +1732,9 @@ impl Body<'_, '_> {
         }
         let name = format!("the case {} of {}", self.maker.shapes.world.class_of(of)?.fields[field].name, self.maker.shapes.world.shown(of));
         let symbol = self.maker.unit.symbol(&name);
-        if self.maker.unit.symbols[symbol as usize].is == Is::Elsewhere {
+        if self.maker.unit.symbols[symbol.at()].is == Is::Elsewhere {
             self.maker.unit.add_global(Global { symbol, size: laid.size, align: 8, parts, is_constant: true, may_get_code: false, place: WHERE });
-            self.maker.unit.symbols[symbol as usize].is_private = true;
+            self.maker.unit.symbols[symbol.at()].is_private = true;
         }
         Some(Val::Sym(symbol, 0))
     }
@@ -1698,7 +1754,7 @@ impl Body<'_, '_> {
         let when = self.unknown(Kind::Num(1), "may get finalized", true);
         let (runs, done) = (self.block(vec![]), self.block(vec![]));
         self.end(End::If { when, yes: Jump { to: runs, with: vec![] }, no: Jump { to: done, with: vec![] } });
-        self.now = runs as usize;
+        self.now = runs.at();
         let copy = self.object(ty)?;
         for one in self.maker.shapes.laid(ty).iter().flat_map(|one| &one.fields) {
             let (kind, at) = (self.kind(&one.ty), self.further(&copy, one.at));
@@ -1707,7 +1763,7 @@ impl Body<'_, '_> {
         }
         self.emit(What::Call { to: None, kind: Kind::Nothing, who: Who::Known(symbol), args: vec![(copy, Kind::Address)], if_crash: None });
         self.end(End::Goto(Jump { to: done, with: vec![] }));
-        self.now = done as usize;
+        self.now = done.at();
         Ok(())
     }
 
@@ -1759,10 +1815,10 @@ impl Body<'_, '_> {
         if let Some(start) = steps.pop_if(|one| matches!(&one.what, What::Call { to: None, args, .. } if args.is_empty())) {
             let (own, next) = (self.block(vec![]), self.block(vec![]));
             self.end(End::Goto(Jump { to: own, with: vec![] }));
-            self.now = own as usize;
+            self.now = own.at();
             self.emit(start.what);
             self.end(End::Goto(Jump { to: next, with: vec![] }));
-            self.now = next as usize;
+            self.now = next.at();
             self.lazy_starts.push(own);
         }
         self.others_run();
@@ -1779,7 +1835,7 @@ impl Body<'_, '_> {
         let (kind, symbol) = (self.kind(&sig.gives), self.maker.symbol(&run));
         // Others may have wanted it before. But the first time, it's this one
         let name = self.maker.unit.symbol(&format!("{}.{} is there", self.maker.shapes.world.shown(&of), field));
-        if self.maker.unit.symbols[name as usize].is == Is::Elsewhere {
+        if self.maker.unit.symbols[name.at()].is == Is::Elsewhere {
             self.maker.unit.add_global(Global { symbol: name, size: 1, align: 1, parts: vec![], is_constant: false, may_get_code: false, place: WHERE });
         }
         let is_there = self.load(Kind::Num(8), Val::Sym(name, 0), false);
@@ -1788,23 +1844,23 @@ impl Body<'_, '_> {
         let (first, later) = (self.block(vec![]), self.block(vec![]));
         let done = self.block(vec![(result, kind.clone())]);
         self.end(End::If { when, yes: Jump { to: first, with: vec![] }, no: Jump { to: later, with: vec![] } });
-        self.now = first as usize;
+        self.now = first.at();
         let if_crash = self.if_crash()?;
         self.emit(What::Call { to: Some(made), kind: kind.clone(), who: Who::Known(symbol), args: given, if_crash });
         self.store(Kind::Num(8), Val::Num(1, 8), Val::Sym(name, 0));
         self.end(End::Goto(Jump { to: done, with: vec![Val::Reg(made)] }));
-        self.now = later as usize;
+        self.now = later.at();
         // It may have crashed for whoever came first, and then it does so for everybody
         let when = self.unknown(Kind::Num(1), "may have crashed before", true);
         let (bad, good) = (self.block(vec![]), self.block(vec![]));
         self.end(End::If { when, yes: Jump { to: bad, with: vec![] }, no: Jump { to: good, with: vec![] } });
-        self.now = bad as usize;
+        self.now = bad.at();
         let error = self.unknown(Kind::Address, CAUGHT, true);
         self.throw(error)?;
-        self.now = good as usize;
+        self.now = good.at();
         let val = self.unknown(kind, "is what somebody has made before", true);
         self.end(End::Goto(Jump { to: done, with: vec![val] }));
-        self.now = done as usize;
+        self.now = done.at();
         self.push(Val::Reg(result), &sig.gives, false);
         Ok(true)
     }

@@ -18,13 +18,25 @@ pub struct Found {
     pub unclear: Vec<String>,
     /// And what one file surely gets as well, such as by `src/fast.o: CFLAGS += -funsigned-char`. Nobody ever compiles it without that, so nobody looks at it without that here either.
     pub own: Vec<(PathBuf, Vec<Word>)>,
+    /// See `Options::is_foreign`.
+    pub is_foreign: bool,
 }
 
 const FOLDERS: [&str; 4] = ["-I", "-isystem", "-iquote", "-idirafter"];
 const MAKE: [&str; 5] = ["GNUmakefile", "makefile", "Makefile", "src/Makefile", "src/makefile"];
 
 pub fn has_one(root: &Path) -> bool {
-    MAKE[..3].iter().chain(&["CMakeLists.txt", "meson.build"]).any(|one| root.join(one).is_file())
+    all_beside(root).any(|one| one.is_file())
+}
+
+fn all_beside(root: &Path) -> impl Iterator<Item = PathBuf> {
+    MAKE[..3].iter().chain(&["CMakeLists.txt", "meson.build"]).map(move |one| root.join(one))
+}
+
+/// `add_subdirectory(util)`, `$(MAKE) -C util`: does a build file here say anything about the folder with this name? Where it gets its folders from somewhere, it may.
+pub fn leads_to(root: &Path, name: &str) -> bool {
+    let from_elsewhere = |line: &str| ["include ", "-include ", "sinclude ", "include("].iter().any(|one| line.trim_start().starts_with(one)) || ["*", "$(shell", "foreach"].iter().any(|one| line.contains(one));
+    all_beside(root).filter_map(|one| walk::read(&one).ok()).any(|one| String::from_utf8_lossy(&one).lines().any(|line| line.contains(name) || from_elsewhere(line)))
 }
 
 /// `files`: what gets compiled there.
@@ -336,6 +348,7 @@ fn makefile(text: &str, folder: &Path, files: &[PathBuf]) -> Found {
         let mut maybe = vec![];
         for (text, known, into) in [(certain, &always as &dyn Fn(&str) -> Option<String>, &mut found.always), (possible, &any, &mut maybe)] {
             let words = split(&expand(text, known, 9));
+            found.is_foreign |= name == "CC" && options::is_foreign(&words);
             sort(&if name == "CC" { of_compiler(&words) } else { words }, folder, true, into, &mut found.unclear);
         }
         // The others are in there anyway, with those of all variables
@@ -345,6 +358,7 @@ fn makefile(text: &str, folder: &Path, files: &[PathBuf]) -> Found {
     for one in recipes.iter().flat_map(|one| commands(one)).filter(compiles).filter(|one| !alone.commands.contains_key(one.trim())) {
         let words = split(&expand(one, &any, 9));
         let of_compiler = for_compiler(&words);
+        found.is_foreign |= of_compiler.is_some() && options::is_foreign(&words);
         sort(of_compiler.unwrap_or(&words), folder, of_compiler.is_some(), &mut found.sometimes, &mut found.unclear);
     }
     for one in known.iter().filter(|one| !settled.contains(one.0)).flat_map(|one| one.1) {

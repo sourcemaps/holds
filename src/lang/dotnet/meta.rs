@@ -469,6 +469,16 @@ impl Image {
         self.num(one.at + (row as usize - 1) * one.row_size + at, size)
     }
 
+    /// The number that the compiler has given to exactly this file. Another build has another one, even of the same source with other options.
+    pub fn id(&self) -> Option<&[u8]> {
+        self.data.get(self.ids.clone())?.chunks_exact(16).nth((self.raw(0x00, 1, 2) as usize).checked_sub(1)?)
+    }
+
+    /// For which machine and system it's made, as it stands at the beginning of the file: 0x8664 for x64, turned around by 0x7B79 if that's Linux. What runs everywhere has 0x14C.
+    pub fn machine(&self) -> u32 {
+        self.num(self.num(0x3C, 4) as usize + 4, 2)
+    }
+
     /// The four numbers of this library's own version.
     pub fn version(&self) -> Vec<u32> {
         let own = &self.tables[ASSEMBLY as usize];

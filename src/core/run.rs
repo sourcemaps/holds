@@ -11,7 +11,7 @@ use super::terms::{FloatOp, Op, Range, Term, Terms, mask};
 use super::view::{Body, Eyes, Here, View};
 use super::words::Needs;
 use super::work::{self, TOO_LONG};
-use crate::lang::{Does, Outside};
+use super::look::{Does, Outside};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
@@ -194,7 +194,7 @@ impl Path {
     /// About how many bytes it takes that no other path has as well, once each of them has gone on for a bit.
     fn room(&self) -> usize {
         let registers: usize = self.frames.iter().map(|one| one.registers.len()).sum();
-        registers * size_of::<Value>() + self.memory.facts.size() * size_of::<(Term, Range)>() + self.memory.count() as usize * size_of::<usize>()
+        registers * size_of::<Value>() + self.memory.facts.size() * size_of::<(Term, Range)>() + self.memory.count() * size_of::<usize>()
     }
 
     /// The same place, with another memory.
@@ -381,10 +381,10 @@ impl<'a> Machine<'a> {
         }
         let mut registers = vec![Value::One(Atom::Junk); function.registers as usize];
         for ((reg, _), arg) in std::iter::zip(&function.params, args) {
-            registers[*reg as usize] = arg;
+            registers[reg.at()] = arg;
         }
         let place = function.place;
-        path.frames.push(Frame { fun, body: function, registers: registers.into(), block: 0, step: 0, place, through: None, to, if_crash, rooms: vec![], rounds: Rc::default() });
+        path.frames.push(Frame { fun, body: function, registers: registers.into(), block: BlockId::new(0), step: 0, place, through: None, to, if_crash, rooms: vec![], rounds: Rc::default() });
         Ok(())
     }
 
@@ -508,7 +508,7 @@ impl<'a> Machine<'a> {
                 Err(Stop::GiveUp(why)) => return self.gave_up(&path, why),
                 Err(Stop::Fork(_)) if self.example.is_some() => return self.ended(&path, Some("depends on something that isn't an input".into())),
                 Err(Stop::Fork(choices)) => {
-                    work::spend(choices.len() * (4 + 2 * path.frames.len() + path.memory.count() as usize / 16));
+                    work::spend(choices.len() * (4 + 2 * path.frames.len() + path.memory.count() / 16));
                     if todo.len() * path.room() > MOST_WAITING {
                         self.too_much(&path);
                         return self.ended(&path, Some(TOO_LONG.into()));
@@ -536,14 +536,14 @@ impl<'a> Machine<'a> {
 
     fn next_step(&self, path: &Path) -> Option<What> {
         let frame = path.frames.last()?;
-        frame.body.blocks[frame.block as usize].steps.get(frame.step).map(|one| one.what.clone())
+        frame.body.blocks[frame.block.at()].steps.get(frame.step).map(|one| one.what.clone())
     }
 
     fn explain(&self, path: &Path, why: &str) {
         eprintln!("  gave up: {why}");
         for frame in path.frames.iter().rev().take(12) {
             let name = self.eyes.view.explained(frame.body.name());
-            let step = frame.body.blocks[frame.block as usize].steps.get(frame.step);
+            let step = frame.body.blocks[frame.block.at()].steps.get(frame.step);
             eprintln!("    in {name} at {}:{}: {:?}", frame.body.here.file(frame.place), frame.place.line, step.map(|one| &one.what));
         }
     }
@@ -558,6 +558,13 @@ impl<'a> Machine<'a> {
     /// It's in a fetched body, and `outside` has already said what that needs. What it calls itself only gives values that nobody knows.
     fn is_said(&self, path: &Path) -> bool {
         path.frames.iter().rev().take_while(|one| self.eyes.is_fetched(one.fun.into())).any(|one| self.eyes.view.outside(one.body.name()).is_some())
+    }
+
+    /// A list may say that it needs something which its own body doesn't show. Then getting here is all that there's to see of that, and it may be the end of this path.
+    fn ends_by_list(&mut self, path: &Path, fun: Fun) -> bool {
+        let (hidden, is_unsure) = self.eyes.hidden(fun);
+        self.checks.has_unseen |= is_unsure;
+        !self.is_said(path) && self.uses(path, hidden)
     }
 
     /// This one isn't looked into. What another try has seen in it can happen here too.
@@ -613,7 +620,7 @@ impl<'a> Machine<'a> {
     fn step(&mut self, path: &mut Path, until: Until) -> Res<Next> {
         let frame = path.frames.last_mut().unwrap();
         let body = frame.body.clone();
-        let block = &body.blocks[frame.block as usize];
+        let block = &body.blocks[frame.block.at()];
         let Some(step) = block.steps.get(frame.step) else { return self.end_of_block(path, &block.end, until) };
         frame.place = step.place;
         if let What::Call { to, kind, who, args, if_crash } = &step.what {
@@ -630,13 +637,13 @@ impl<'a> Machine<'a> {
 
     fn set(&mut self, path: &mut Path, to: Reg, value: Value) {
         let frame = path.frames.last_mut().unwrap();
-        Rc::make_mut(&mut frame.registers)[to as usize] = value;
+        Rc::make_mut(&mut frame.registers)[to.at()] = value;
     }
 
     fn val(&mut self, path: &mut Path, val: &Val) -> Res<Value> {
         let frame = path.frames.last().unwrap();
         Ok(match val {
-            Val::Reg(at) => frame.registers[*at as usize].clone(),
+            Val::Reg(at) => frame.registers[at.at()].clone(),
             Val::Unknown(kind, _) => self.any_value(&mut path.memory, kind),
             Val::Many(all) => {
                 let mut found = vec![];
@@ -645,7 +652,7 @@ impl<'a> Machine<'a> {
                 }
                 Value::Many(found.into())
             }
-            other => {
+            other @ (Val::Num(..) | Val::Float(..) | Val::Sym(..) | Val::Undefined(_)) => {
                 let unit = frame.fun.0;
                 if matches!(other, Val::Sym(..) | Val::Many(_)) {
                     self.naming = self.owned(path).map(|one| (one.fun, one.place.line));
@@ -828,6 +835,7 @@ impl<'a> Machine<'a> {
                 for &at in at {
                     value = match &value {
                         Value::Many(all) if (at as usize) < all.len() => all[at as usize].clone(),
+                        // any other: ends as unknown
                         _ => return give_up("takes a part of something odd"),
                     };
                 }
@@ -957,7 +965,7 @@ impl<'a> Machine<'a> {
                 return Ok(Atom::Junk);
             }
             (Math::Sub, Atom::Ptr(one, at), Atom::Ptr(other, other_at)) if one == other => {
-                if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
+                if big.counts_unsigned() {
                     let is_big = self.is_before(memory, one, at, other_at, false, false)?;
                     self.is_too_big(memory, is_big, big == Big::CrashesU, big != Big::CrashesU)?;
                 }
@@ -998,7 +1006,7 @@ impl<'a> Machine<'a> {
             Math::Leading => return Ok(Atom::Num(terms.make(Op::Leading, bits, &[a]))),
             Math::Reversed => return Ok(Atom::Num(terms.make(Op::Reversed, bits, &[a]))),
         };
-        let (crashes, undefined) = (matches!(big, Big::CrashesS | Big::CrashesU), !matches!(big, Big::CrashesS | Big::CrashesU | Big::Wraps));
+        let (crashes, undefined) = (big.crashes(), big.is_undefined());
         match op {
             Math::DivU | Math::DivS | Math::RemU | Math::RemS => {
                 let is_zero = terms.is(b, 0);
@@ -1022,11 +1030,11 @@ impl<'a> Machine<'a> {
                     self.need(memory, fine, "may shift by too many bits")?;
                 }
             }
-            _ => {}
+            Math::Add | Math::Sub | Math::Mul | Math::And | Math::Or | Math::Xor | Math::Shl | Math::ShrU | Math::ShrS | Math::Ones | Math::Leading | Math::Reversed => {}
         }
         let result = self.terms.make(term_op, bits, &[a, b]);
         if matches!(op, Math::Add | Math::Sub | Math::Mul) {
-            for (signed, counts) in [(true, matches!(big, Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth)), (false, matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth))] {
+            for (signed, counts) in [(true, big.counts_signed()), (false, big.counts_unsigned())] {
                 if counts {
                     let is_big = self.wraps(op, bits, a, b, result, signed)?;
                     self.is_too_big(memory, is_big, crashes, undefined)?;
@@ -1038,12 +1046,12 @@ impl<'a> Machine<'a> {
 
     /// From one place to the next, as a calculation with numbers. It wraps if the second pair stands the wrong way round.
     fn steps_too_far(&mut self, memory: &mut Memory, obj: Obj, (from, to): (Term, Term), wrong: (Term, Term), big: Big) -> Res<()> {
-        let (crashes, undefined) = (matches!(big, Big::CrashesS | Big::CrashesU), !matches!(big, Big::CrashesS | Big::CrashesU | Big::Wraps));
-        if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
+        let (crashes, undefined) = (big.crashes(), big.is_undefined());
+        if big.counts_unsigned() {
             let is_big = self.is_before(memory, obj, wrong.0, wrong.1, false, false)?;
             self.is_too_big(memory, is_big, crashes, undefined)?;
         }
-        if matches!(big, Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth) {
+        if big.counts_signed() {
             // Two addresses in the same thing are less than half of all numbers apart
             let is_in = self.is_in(memory, obj, to)?;
             if memory.facts.decide(&mut self.terms, is_in) != Some(true) {
@@ -1080,13 +1088,14 @@ impl<'a> Machine<'a> {
                 let same = terms.equal(exact, wide);
                 terms.not(same)
             }
-            _ => {
+            (Math::Add | Math::Sub, true) => {
                 let zero = terms.number(0, bits);
                 let b_below = terms.less(b, zero, true);
                 let (smaller, bigger) = (terms.less(result, a, true), terms.less(a, result, true));
                 let (if_below, if_not) = if op == Math::Add { (bigger, smaller) } else { (smaller, bigger) };
                 terms.make(Op::If, 1, &[b_below, if_below, if_not])
             }
+            _ => return give_up("does something that can be too big in a way of its own"),
         })
     }
 
@@ -1266,7 +1275,7 @@ impl<'a> Machine<'a> {
         let frame = path.frames.last_mut().unwrap();
         let body = frame.body.clone();
         (frame.block, frame.step) = (jump.to, 0);
-        for ((reg, _), value) in std::iter::zip(&body.blocks[jump.to as usize].params, values) {
+        for ((reg, _), value) in std::iter::zip(&body.blocks[jump.to.at()].params, values) {
             self.set(path, *reg, value);
         }
         Ok(())
@@ -1322,6 +1331,7 @@ impl<'a> Machine<'a> {
                     self.checks.has_unseen = true;
                     return self.unseen(path, None, to, kind, &args, if_crash);
                 }
+                // any other: ends as unknown
                 _ => {
                     self.has_lost_call = true;
                     return give_up("calls an address that nobody knows");
@@ -1343,7 +1353,7 @@ impl<'a> Machine<'a> {
                 let step = path.frames.last().unwrap().step;
                 let next = self.unseen(path, Some(fun), to, kind, &args, if_crash)?;
                 let has_crashed = path.frames.last().unwrap().step != step + 1;
-                if !has_crashed && let Some(Value::One(Atom::Num(number))) = to.map(|to| path.frames.last().unwrap().registers[to as usize].clone()) {
+                if !has_crashed && let Some(Value::One(Atom::Num(number))) = to.map(|to| path.frames.last().unwrap().registers[to.at()].clone()) {
                     for rule in rules.unwrap_or_default() {
                         let Test::Ranges(ranges, signed) = &rule.test else { continue };
                         let fits = self.fits(number, ranges, *signed);
@@ -1375,6 +1385,12 @@ impl<'a> Machine<'a> {
         {
             return Ok(Next::Ends);
         }
+        if let Target::Fun(fun) = target
+            && !is_ours
+            && self.ends_by_list(path, fun)
+        {
+            return Ok(Next::Ends);
+        }
         let is_known = known.is_some();
         if *name == *MORE_INPUTS && self.leads_nowhere(&pieces_of(&args)) {
             self.pass_by(path, to, junk(kind));
@@ -1384,7 +1400,8 @@ impl<'a> Machine<'a> {
             Some(Outside { does: Does::Anything, .. }) | None => {}
             Some(known) => {
                 // It may change nothing itself, but it can still call what it's handed
-                if known.calls_handed() || matches!(known.does, Does::Crashes | Does::Ends | Does::Answers | Does::Nothing | Does::Undefined) {
+                let is_all_it_does = matches!(known.does, Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. } | Does::ComparesBytes);
+                if known.calls_handed() || !is_all_it_does {
                     self.handed_away(path, None, &args);
                 }
                 // In an example, the others may as well do nothing. That's a real run, too
@@ -1396,6 +1413,11 @@ impl<'a> Machine<'a> {
         }
         if target == Target::Outside && self.eyes.view.is_followed(&name) && let Some(found) = self.eyes.fetch(&name) {
             target = found;
+            if let Target::Fun(fun) = target
+                && self.ends_by_list(path, fun)
+            {
+                return Ok(Next::Ends);
+            }
         }
         self.checks.has_unseen |= !is_known && target == Target::Outside;
         let Target::Fun(fun) = target else { return self.unseen(path, None, to, kind, &args, if_crash) };
@@ -1434,7 +1456,7 @@ impl<'a> Machine<'a> {
     fn looks_into(&mut self, path: &Path, at: Atom) -> Res<()> {
         match at {
             Atom::Ptr(obj, _) if let Some(&needs) = self.needing.get(&obj) && self.uses(path, needs) => Err(Stop::Over),
-            _ => Ok(()),
+            Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) | Atom::Junk => Ok(()),
         }
     }
 
@@ -1650,8 +1672,8 @@ impl<'a> Machine<'a> {
     fn leads_by_number(&self, memory: &Memory, here: &Here, ty: TypeId, part: &Part, arg: &Value) -> bool {
         self.any_behind(memory, here, ty, part, arg, &mut |one, leaf| {
             let leads = match one.val {
-                Atom::Later(source) => matches!(self.eyes.here(self.about(source).unit).types()[self.about(source).ty as usize], Type::Address { .. } | Type::List { .. } | Type::Code),
-                other => self.leads_on(other),
+                Atom::Later(source) => matches!(self.eyes.here(self.about(source).unit).types()[self.about(source).ty.at()], Type::Address { .. } | Type::List { .. } | Type::Code),
+                other @ (Atom::Num(_) | Atom::Ptr(..) | Atom::Code(_) | Atom::Handed(_) | Atom::Junk) => self.leads_on(other),
             };
             leads && match leaf {
                 Leaf::Number { .. } => true,
@@ -1815,7 +1837,7 @@ pub fn leaves(here: &Here, ty: TypeId, (from, to): (u64, u64), is_sure: bool, se
         return;
     }
     let inside = |at: u64| (from.saturating_sub(at), to.saturating_sub(at));
-    match &here.types()[ty as usize] {
+    match &here.types()[ty.at()] {
         Type::Num { only, .. } => see(Leaf::Number { is_any: only.is_none(), is_sure }, None),
         Type::Float { .. } | Type::Unknown { .. } => see(Leaf::Number { is_any: true, is_sure }, None),
         Type::Address { to, .. } => see(Leaf::Address, Some((*to, false))),
@@ -1847,7 +1869,7 @@ pub fn has_own(here: &Here, ty: TypeId) -> bool {
     while let Some(one) = todo.pop() {
         work::spend(1);
         let mut more = |one: TypeId| if seen.insert(one) { todo.push(one) };
-        match &here.types()[one as usize] {
+        match &here.types()[one.at()] {
             Type::Address { access, .. } | Type::List { access, .. } if *access == Access::Alone => return true,
             Type::Num { .. } | Type::Float { .. } | Type::Address { .. } | Type::List { .. } | Type::Code | Type::Unknown { .. } => {}
             Type::Array { item, .. } => more(*item),
@@ -1865,13 +1887,14 @@ pub fn is_plain(here: &Here, ty: TypeId, is_fixed: bool, seen: &mut Vec<(TypeId,
     }
     seen.push((ty, is_fixed));
     let is_fixed_there = |access: Access| access == Access::Fixed || is_fixed && access == Access::Alone;
-    match &here.types()[ty as usize] {
-        Type::Num { .. } | Type::Float { .. } => true,
-        Type::Address { to, access, .. } => is_fixed_there(*access) && is_plain(here, *to, true, seen),
-        Type::List { item, access, .. } => is_fixed_there(*access) && is_plain(here, *item, true, seen),
-        Type::Array { item, .. } => is_plain(here, *item, is_fixed, seen),
-        Type::Struct { fields, .. } => fields.iter().all(|one| is_plain(here, one.ty, is_fixed, seen)),
-        Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).all(|one| is_plain(here, one.ty, is_fixed, seen)),
+    match &here.types()[ty.at()] {
+        // Each field by its name, since a new one could say that somebody else may change something
+        Type::Num { bits: _, signed: _, only: _, shown: _ } | Type::Float { bits: _ } => true,
+        Type::Address { to, access, may_be_null: _ } => is_fixed_there(*access) && is_plain(here, *to, true, seen),
+        Type::List { item, access, size: _, address_at: _, count_at: _, room_at: _, is_text: _ } => is_fixed_there(*access) && is_plain(here, *item, true, seen),
+        Type::Array { item, count: _ } => is_plain(here, *item, is_fixed, seen),
+        Type::Struct { fields, name: _, size: _ } => fields.iter().all(|one| is_plain(here, one.ty, is_fixed, seen)),
+        Type::Choice { cases, name: _, size: _, tag_at: _, tag_bits: _ } => cases.iter().flat_map(|one| &one.fields).all(|one| is_plain(here, one.ty, is_fixed, seen)),
         Type::Code => false,
         Type::Unknown { size, .. } => *size == 0,
     }

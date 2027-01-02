@@ -118,11 +118,11 @@ pub fn end(unit: &mut Unit, (rooms, scopes): &(Vec<(Scope, Vec<Room>)>, Scopes),
     // What stands behind `...` isn't handed over yet, and belongs to the call right behind it
     let more = unit.symbols.iter().position(|one| *one.name == *MORE_INPUTS);
     let is_call = |step: &Step| match &step.what {
-        What::Call { who: Who::Known(name), .. } => Some(*name as usize) != more,
+        What::Call { who: Who::Known(name), .. } => Some(name.at()) != more,
         other => matches!(other, What::Call { .. } | What::Unknown { is_harmless: false, .. }),
     };
     let looks: Vec<bool> = unit.symbols.iter().map(|one| one.is == Is::Elsewhere && only_looks(&one.name) && !declared.contains(&one.name)).collect();
-    let only_looks = |step: &Step| matches!(step.what, What::Call { who: Who::Known(name), .. } if looks[name as usize]);
+    let only_looks = |step: &Step| matches!(step.what, What::Call { who: Who::Known(name), .. } if looks[name.at()]);
     for (function, (own, rooms)) in std::iter::zip(&mut unit.functions, rooms).filter(|one| one.0.is_ours) {
         let owns = function.blocks[0].steps.iter().filter_map(|one| if let What::Room { to, size, .. } = &one.what { Some((*to, size.clone())) } else { None });
         let rooms: Vec<_> = std::iter::zip(owns, rooms).map(|((to, size), is)| (to, size, is)).collect();
@@ -224,7 +224,7 @@ fn before_each(function: &Function, begin: u8, next: impl Fn(&Step, u8) -> u8) -
     found[0] = begin;
     while let Some(block) = todo.pop() {
         let now = function.blocks[block].steps.iter().fold(found[block], |now, one| next(one, now));
-        for to in jumps(&function.blocks[block].end).iter().map(|one| one.to as usize) {
+        for to in jumps(&function.blocks[block].end).iter().map(|one| one.to.at()) {
             if found[to] | now != found[to] {
                 found[to] |= now;
                 todo.push(to);
@@ -339,7 +339,7 @@ fn unchanged(function: &mut Function, room: Reg, (kind, first): &(Kind, Val), be
                 one.steps.insert(at, Step { place: one.steps[at - 1].place, what });
                 at += 1;
             } else if was_there && now == 1 && may_change {
-                let (place, value, is_so) = (step.place, function.registers, function.registers + 1);
+                let (place, value, is_so) = (step.place, Reg::after(function.registers), Reg::after(function.registers + 1));
                 function.registers += 2;
                 let new = [
                     What::Load { to: value, kind: kind.clone(), at: Val::Reg(room), null_crashes: true, is_head: false },

@@ -8,7 +8,7 @@ use super::form::Unit;
 use super::form::SymId;
 use super::rules::names_of;
 use super::view::View;
-use crate::lang::{Listed, Passing};
+use super::look::{Listed, Passing};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
@@ -97,7 +97,7 @@ fn of_unit(unit: &Unit) -> Marks {
     let mut last = vec![0u32; symbols.len()];
     let mut marked = |number: usize, own: SymId, text: u64, each: &dyn Fn(&mut dyn FnMut(SymId))| {
         let mut names = vec![];
-        each(&mut |name| if std::mem::replace(&mut last[name as usize], number as u32 + 1) != number as u32 + 1 { names.push(name) });
+        each(&mut |name| if std::mem::replace(&mut last[name.at()], number as u32 + 1) != number as u32 + 1 { names.push(name) });
         let mark = mark((all, text, unit.name(own), names.iter().map(|one| unit.name(*one)).collect::<Vec<_>>()));
         Marked { mark, names }
     };

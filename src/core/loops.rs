@@ -4,7 +4,7 @@
 use super::ask::Seen;
 use super::facts::Found;
 use super::form::{Access, Block, BlockId, End, Function, Reg, Type, What, Who};
-use super::memory::{About, Atom, GLOBAL, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way};
+use super::memory::{About, Atom, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way};
 use super::needs::vals_of;
 use super::program::{Fun, names_in};
 use super::run::{Again, Machine, Next, Path, Res, Stop, Until, give_up, has_own, pieces_of};
@@ -63,7 +63,7 @@ impl Change {
 /// How many objects and unknown things there were before the loop. All others came up later, and in the next round there are others instead of them.
 #[derive(Clone, Copy)]
 struct Known {
-    objects: Obj,
+    objects: usize,
     unknowns: u32,
     /// How often this loop was tried before.
     tries: usize,
@@ -83,6 +83,7 @@ fn left_of(one: &Piece, others: &[Piece]) -> Piece {
     let is_same = |other: &Piece, obj: Obj| (other.at, other.size) == (one.at, one.size) && matches!(other.val, Atom::Ptr(to, _) if to == obj);
     match one.val {
         Atom::Ptr(obj, at) if others.iter().any(|other| is_same(other, obj)) => Piece { val: Atom::Num(at), ..*one },
+        // any other: all of it is lost then
         _ => *one,
     }
 }
@@ -145,7 +146,7 @@ enum Guess {
 
 /// Where it can go on behind this block, also after a crash.
 pub fn behind(block: &Block) -> Vec<BlockId> {
-    let calls = block.steps.iter().filter_map(|one| if let What::Call { if_crash: Some(jump), .. } = &one.what { Some(jump.to) } else { None });
+    let calls = block.steps.iter().filter_map(|one| one.what.if_crash()).map(|jump| jump.to);
     targets(&block.end).into_iter().chain(calls).collect()
 }
 
@@ -168,8 +169,8 @@ fn find(function: &Function) -> Loops {
     seen[0] = true;
     while let Some((at, next)) = todo.last_mut() {
         match next.pop() {
-            Some(one) if !std::mem::replace(&mut seen[one as usize], true) => {
-                let one = one as usize;
+            Some(one) if !std::mem::replace(&mut seen[one.at()], true) => {
+                let one = one.at();
                 todo.push((one, after(one)));
             }
             Some(_) => {}
@@ -181,7 +182,7 @@ fn find(function: &Function) -> Loops {
     }
     let mut before: Vec<Vec<usize>> = vec![vec![]; blocks.len()];
     for &at in &order {
-        after(at).into_iter().for_each(|one| before[one as usize].push(at));
+        after(at).into_iter().for_each(|one| before[one.at()].push(at));
     }
     let mut number = vec![usize::MAX; blocks.len()];
     order.iter().enumerate().for_each(|(at, one)| number[*one] = at);
@@ -208,16 +209,16 @@ fn find(function: &Function) -> Loops {
     for &at in &order {
         for first in after(at) {
             let mut one = at;
-            while one != first as usize && one != 0 {
+            while one != first.at() && one != 0 {
                 one = above[one];
             }
-            if one != first as usize {
+            if one != first.at() {
                 continue;
             }
             let inside = all.entry(first).or_insert_with(|| FxHashSet::from_iter([first]));
             let mut todo = vec![at];
             while let Some(one) = todo.pop() {
-                if inside.insert(one as BlockId) {
+                if inside.insert(BlockId::new(one)) {
                     todo.extend(&before[one]);
                 }
             }
@@ -248,7 +249,7 @@ impl Machine<'_> {
         let blocks = &function.blocks;
         let (mut seen, mut todo, mut names, mut matters) = (FxHashSet::from_iter([to]), vec![to], FxHashSet::default(), false);
         while let Some(one) = todo.pop().filter(|_| !matters) {
-            let block = &blocks[one as usize];
+            let block = &blocks[one.at()];
             matters |= matches!(block.end, End::Give(_));
             let mut next = targets(&block.end);
             for step in &block.steps {
@@ -259,7 +260,7 @@ impl Machine<'_> {
                         next.extend(if_crash.iter().map(|one| one.to));
                     }
                     What::Unknown { is_harmless: false, .. } => matters = true,
-                    _ => {}
+                    What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Unknown { .. } | What::Assume { .. } => {}
                 }
                 vals_of(&step.what, &mut |val| names_in(val, &mut |name| _ = names.insert(name)));
             }
@@ -428,7 +429,7 @@ impl Machine<'_> {
     fn stays_true(&mut self, guess: &Guess, ends: &[(Path, Vec<Option<Term>>)], begun: &[Option<Term>]) -> Res<bool> {
         let before = self.guessed(guess, begun);
         for (end, values) in ends {
-            work::spend(80 + end.memory.count() as usize);
+            work::spend(80 + end.memory.count());
             if work::is_out() {
                 return Ok(false);
             }
@@ -454,7 +455,7 @@ impl Machine<'_> {
     /// and how many numbers had a name before.
     fn look_before(&mut self, path: &mut Path, back: &[Path], known: (u32, u32), before: Known) -> Res<bool> {
         let mut found = false;
-        let is_own = |one: Source| matches!(self.eyes.here(self.about(one).unit).types()[self.about(one).ty as usize], Type::Address { access: Access::Alone, .. } | Type::List { access: Access::Alone, .. });
+        let is_own = |one: Source| matches!(self.eyes.here(self.about(one).unit).types()[self.about(one).ty.at()], Type::Address { access: Access::Alone, .. } | Type::List { access: Access::Alone, .. });
         let changed: Vec<Source> = back.iter().flat_map(|one| one.memory.changed_behind(is_own)).collect();
         for source in changed {
             let (mut first, mut list) = (source, None);
@@ -516,7 +517,7 @@ impl Machine<'_> {
     /// which says the same. True if there was something.
     fn take_apart(&mut self, path: &mut Path, back: &[Path]) -> Res<bool> {
         let mut found = vec![];
-        for obj in 0..path.memory.count() {
+        for obj in path.memory.all() {
             let Some(old) = path.memory.peek(obj) else { continue };
             for end in back {
                 let Some(new) = end.memory.peek(obj).filter(|one| !Rc::ptr_eq(one, old) && one.is_like(old)) else { continue };
@@ -530,7 +531,7 @@ impl Machine<'_> {
             let Atom::Later(source) = piece.val else { continue };
             let (here, ty) = (self.eyes.here(self.about(source).unit), self.about(source).ty);
             // Nobody knows which of several it is, so that would be one path for each
-            if matches!(here.types()[ty as usize], Type::Choice { .. }) && !has_own(&here, ty) {
+            if matches!(here.types()[ty.at()], Type::Choice { .. }) && !has_own(&here, ty) {
                 continue;
             }
             let parts = self.open(&mut path.memory, source)?;
@@ -551,14 +552,14 @@ impl Machine<'_> {
     }
 
     fn register(path: &Path, at: Reg) -> Atom {
-        match path.frames.last().unwrap().registers[at as usize] {
+        match path.frames.last().unwrap().registers[at.at()] {
             Value::One(one) => one,
             Value::Many(_) => Atom::Junk,
         }
     }
 
     fn set_register(path: &mut Path, at: Reg, atom: Atom) {
-        Rc::make_mut(&mut path.frames.last_mut().unwrap().registers)[at as usize] = Value::One(atom);
+        Rc::make_mut(&mut path.frames.last_mut().unwrap().registers)[at.at()] = Value::One(atom);
     }
 
     /// The path before the loop, with everything that changes in it as something unknown, for which the guesses are true.
@@ -758,6 +759,7 @@ impl Machine<'_> {
                     let pieces = self.read(&mut path.memory, obj, at, 8)?;
                     self.atom(&mut path.memory, pieces, 8)?
                 }
+                // any other: nobody knows then what's there
                 _ => Atom::Junk,
             };
             values.push(match (atom, change) {
@@ -774,10 +776,10 @@ impl Machine<'_> {
     /// that isn't the same before and after is in `left`.
     fn compare_paths(&mut self, start: &Path, end: &Path, first: BlockId, changes: &mut Vec<Change>, left: &mut Left) -> Res<()> {
         let mut add = |change: Change| add(changes, change);
-        work::spend(20 + 4 * start.memory.count() as usize);
+        work::spend(20 + 4 * start.memory.count());
         let frame = start.frames.last().unwrap();
-        for (reg, _) in &frame.body.blocks[first as usize].params {
-            let (old, new) = (&frame.registers[*reg as usize], &end.frames.last().unwrap().registers[*reg as usize]);
+        for (reg, _) in &frame.body.blocks[first.at()].params {
+            let (old, new) = (&frame.registers[reg.at()], &end.frames.last().unwrap().registers[reg.at()]);
             if old == new {
                 continue;
             }
@@ -793,7 +795,7 @@ impl Machine<'_> {
             }
         }
         let locals: FxHashSet<Obj> = start.frames.iter().flat_map(|one| one.rooms.iter().copied()).collect();
-        for obj in 0..start.memory.count() {
+        for obj in start.memory.all() {
             let Some(old) = start.memory.peek(obj) else { continue };
             let Some(new) = end.memory.peek(obj) else {
                 if locals.contains(&obj) {
@@ -866,6 +868,7 @@ impl Machine<'_> {
                     Atom::Num(_) if self.shows_unset => add(Change::Unset(obj, piece.at, piece.size))?,
                     Atom::Num(_) => add(Change::Number(obj, piece.at, piece.size))?,
                     Atom::Junk => {}
+                    // any other: ends as unknown
                     _ => return give_up("changes an address in a loop"),
                 }
             }
@@ -939,7 +942,7 @@ impl Machine<'_> {
             is_new |= match one {
                 Atom::Ptr(obj, _) => path.memory.peek(obj).is_some_and(|one| one.access == Access::Alone),
                 Atom::Later(source) => !path.memory.is_open(source),
-                _ => false,
+                Atom::Num(_) | Atom::Code(_) | Atom::Handed(_) | Atom::Junk => false,
             };
             self.lose_one(&mut path.memory, one)?;
         }
@@ -958,9 +961,9 @@ impl Machine<'_> {
                 Atom::Ptr(..) | Atom::Num(_) => {
                     found.extend(self.codes_in(one).map(Atom::Code));
                     for obj in self.objects_in(one).into_iter().filter(|one| seen.insert(*one)) {
-                        match start.peek(obj).filter(|_| obj < known.objects) {
+                        match start.peek(obj).filter(|_| obj.at() < known.objects) {
                             // Something constant, such as a table with functions in it
-                            _ if obj >= GLOBAL => found.push(Atom::Ptr(obj, zero)),
+                            _ if obj.is_global() => found.push(Atom::Ptr(obj, zero)),
                             Some(object) if object.access != Access::Alone => {}
                             Some(_) => found.push(Atom::Ptr(obj, zero)),
                             None => todo.extend(now.peek(obj).into_iter().flat_map(|one| now.content(one)).map(|one| one.val)),
@@ -1002,7 +1005,7 @@ impl Machine<'_> {
                     let above = about.from?;
                     known = if matches!(self.about(above).way, Way::Behind | Way::Unknown(..)) { self.about(above).from? } else { above };
                 }
-                _ => {}
+                Way::Input(_) | Way::Unknown(..) | Way::Field(..) | Way::At(_) | Way::Behind => {}
             }
             let Some(above) = about.from else { return Some((known, known == source)) };
             one = above;
@@ -1039,7 +1042,7 @@ impl Machine<'_> {
         let numbers: Vec<(u8, u128)> = self.terms.numbers();
         // Numbers that stay the same meanwhile: lengths, limits
         let mut limits: Vec<Term> = vec![];
-        for obj in 0..path.memory.count() {
+        for obj in path.memory.all() {
             let Some(object) = path.memory.peek(obj) else { continue };
             limits.push(object.size);
             limits.extend(object.pieces.iter().filter_map(|one| if let Atom::Num(bits) | Atom::Ptr(_, bits) = one.val { Some(bits) } else { None }));
@@ -1116,6 +1119,7 @@ impl Machine<'_> {
         let atom = match change {
             Change::Moves(obj, at) => path.memory.peek(*obj)?.pieces.iter().find(|one| one.at == *at)?.val,
             Change::RegisterMoves(reg) => Self::register(path, *reg),
+            // any other: then there's no guess about it
             _ => return None,
         };
         let Atom::Ptr(to, _) = atom else { return None };
@@ -1125,22 +1129,22 @@ impl Machine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, add};
+    use super::{Change, Obj, Reg, add};
 
     /// Whatever was found to change is still unknown in the end, in whichever order that came up.
     #[test]
     fn no_change_gets_lost() {
-        let all: Vec<Change> = [1, 2, 4, 8].into_iter().flat_map(|size| (0..=16 - size).map(move |at| Change::Number(0, at, size))).chain([
-            Change::Unset(0, 4, 4), Change::Unset(0, 5, 1), Change::Moves(1, 0), Change::Elsewhere(1, 0), Change::Moves(1, 8), Change::All(0), Change::All(1), Change::Gone(0), Change::Turns, Change::Register(3),
+        let all: Vec<Change> = [1, 2, 4, 8].into_iter().flat_map(|size| (0..=16 - size).map(move |at| Change::Number(Obj::own(0), at, size))).chain([
+            Change::Unset(Obj::own(0), 4, 4), Change::Unset(Obj::own(0), 5, 1), Change::Moves(Obj::own(1), 0), Change::Elsewhere(Obj::own(1), 0), Change::Moves(Obj::own(1), 8), Change::All(Obj::own(0)), Change::All(Obj::own(1)), Change::Gone(Obj::own(0)), Change::Turns, Change::Register(Reg::new(3)),
         ]).collect();
         // What does it say about each byte? The more, the less is known
-        let known = |changes: &[Change], obj: u32, at: u64| {
-            let is_here = |one: &&Change| one.room().is_some_and(|room| room.0 == obj && room.1.is_none_or(|one| (one.0..one.1).contains(&at)));
+        let known = |changes: &[Change], obj: usize, at: u64| {
+            let is_here = |one: &&Change| one.room().is_some_and(|room| room.0 == Obj::own(obj) && room.1.is_none_or(|one| (one.0..one.1).contains(&at)));
             changes.iter().filter(is_here).map(|one| match one {
                 Change::Gone(_) => 4,
                 Change::All(_) => 3,
                 Change::Unset(..) | Change::Elsewhere(..) => 2,
-                _ => 1,
+                Change::Register(_) | Change::RegisterMoves(_) | Change::Number(..) | Change::Moves(..) | Change::Turns => 1,
             }).max().unwrap_or(0)
         };
         let mut random = 1u64;

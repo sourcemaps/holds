@@ -1,0 +1,35 @@
+c, the kit `ef98c73`: NOT DONE YET, step 4, 147 left of 280, so the long run notices at least this much
+  what it's chosen from, because the language's own tests get there: 1587 of 1872 checks in the language's part, 3228 of 4493 in the core, and 894 lines of the tables. 1218 of these checks came with a repair after a review
+  1. faults that `holds` has had: 35 of 57 (61 %), and 30 (52 %) in a short run
+  2. checks taken out by chance: 27 of 52 (51 %), and 25 (48 %) in a short run
+  both together, with those that are in both counted once: 52 of 95 (54 %), and 46 (48 %) in a short run
+     (31 more only give no answer any more, and 404 make no difference that anybody has a program for)
+     in the part of the language: 10 of 22 (45 %), and 9 (40 %) in a short run, out of 120 tried
+     in the core: 14 of 19 (73 %), and 14 (73 %) in a short run, out of 120 tried
+     in the tables about the library: 3 of 11 (27 %), and 2 (18 %) in a short run, out of 50 tried
+  How many chances it takes until 95 of 100 such faults have shown, among those that the kit notices anywhere:
+     dice: 11 of 24 show there. Chances that it takes: 154 for the middle one, 544 for nine of ten; in the piece of the language where it shows best: 32 for the middle one, 177 for nine of ten
+     numbers: 3 of 24 show there. Chances that it takes: 88 for the middle one, 177 for nine of ten
+     memory: 3 of 24 show there. Chances that it takes: 136 for the middle one, 273 for nine of ten
+     ways: 11 of 24 show there. Chances that it takes: 99 for the middle one, 602 for nine of ten
+  Lines of the tables about the library that the language's own tests get to: 894. The kit has got to 655 of them so far
+  What it misses, by file:
+    8 the tables about the library, 5 of them never reached
+    5 src/core/memory.rs, 3 of them never reached
+    4 src/lang/c/order.rs, 1 of them never reached
+    3 src/lang/c/names.rs, 0 of them never reached
+    3 src/lang/c/later.rs, 0 of them never reached
+    3 src/lang/c/calls.rs, 1 of them never reached
+    3 src/lang/c/exact.rs, 1 of them never reached
+    2 src/lang/c/sequence.rs, 1 of them never reached
+    2 src/lang/c/mod.rs, 2 of them never reached
+    1 src/lang/c/leads.rs, 0 of them never reached
+    1 src/lang/c/lives.rs, 1 of them never reached
+    1 src/lang/c/another.rs, 1 of them never reached
+    1 src/core/ask.rs, 1 of them never reached
+    1 src/llvm/text.rs, 1 of them never reached
+    1 src/lang/c/options.rs, 1 of them never reached
+    1 src/lang/c/unread.rs, 1 of them never reached
+    1 src/core/needs.rs, 1 of them never reached
+    1 src/core/loops.rs, 0 of them never reached
+    1 src/core/run.rs, 0 of them never reached

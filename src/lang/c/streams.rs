@@ -71,9 +71,9 @@ impl<'a> Streams<'a> {
         }
         let begins_with_null = |one: &Global| one.parts.is_empty() && one.size == 8;
         unit.globals.iter().flat_map(|one| &one.parts).for_each(|one| see(&one.1));
-        let is_own = |name: &SymId| unit.symbols[*name as usize].is_private && !open.contains(name) && !reached.contains(&*unit.symbols[*name as usize].name);
-        all.calls.retain(|name, _| is_own(name) && matches!(unit.symbols[*name as usize].is, Is::Function(_)));
-        all.kept.retain(|name, _| is_own(name) && matches!(unit.symbols[*name as usize].is, Is::Global(at) if begins_with_null(&unit.globals[at as usize])));
+        let is_own = |name: &SymId| unit.symbols[name.at()].is_private && !open.contains(name) && !reached.contains(&*unit.symbols[name.at()].name);
+        all.calls.retain(|name, _| is_own(name) && matches!(unit.symbols[name.at()].is, Is::Function(_)));
+        all.kept.retain(|name, _| is_own(name) && matches!(unit.symbols[name.at()].is, Is::Global(at) if begins_with_null(&unit.globals[at as usize])));
         all
     }
 
@@ -104,13 +104,13 @@ impl<'a> Streams<'a> {
         // From several branches
         let comes_in = |one: &Block| one.params.iter().position(|one| one.0 == reg);
         if let Some((block, place)) = function.blocks.iter().enumerate().find_map(|(block, one)| Some((block, comes_in(one)?))) {
-            let jumps = function.blocks.iter().flat_map(|one| super::order::jumps(&one.end)).filter(|one| one.to as usize == block);
+            let jumps = function.blocks.iter().flat_map(|one| super::order::jumps(&one.end)).filter(|one| one.to.at() == block);
             return jumps.map(|one| one.with.get(place).map_or(outside(None), |one| self.find(at, one, deep + 1))).reduce(From::bitor).unwrap_or(outside(None));
         }
         let is_made = |one: &(Place, &Step)| matches!(&one.1.what, What::Call { to: Some(to), .. } | What::Load { to, .. } | What::Choose { to, .. } if *to == reg);
         let Some((place, made)) = steps(function).find(is_made) else { return outside(None) };
         match &made.what {
-            What::Call { who: Who::Known(name), .. } if self.unit.symbols[*name as usize].is == Is::Elsewhere => match super::names::shown(self.unit.name(*name)).as_str() {
+            What::Call { who: Who::Known(name), .. } if self.unit.symbols[name.at()].is == Is::Elsewhere => match super::names::shown(self.unit.name(*name)).as_str() {
                 "popen" => From { popen: true, null: true, ..From::default() },
                 one if OPENS.split(' ').any(|name| name == one) => From { null: true, ..From::default() },
                 _ => outside(None),
@@ -185,10 +185,10 @@ fn may_be_null(function: &Function, room: Reg, nulls: &FxHashSet<Place>, place: 
                 End::If { when: Val::Reg(when), yes, no } if yes.to != no.to => asks.contains(&(*when, std::ptr::eq(jump, yes))),
                 _ => false,
             };
-            let (old, new) = (&mut begins[jump.to as usize], is_null && !surely_not);
+            let (old, new) = (&mut begins[jump.to.at()], is_null && !surely_not);
             if old.is_none_or(|old| new && !old) {
                 *old = Some(new);
-                next.push(jump.to as usize);
+                next.push(jump.to.at());
             }
         }
     }
@@ -268,14 +268,14 @@ pub fn note(unit: &Unit, declared: &[Text], reached: &FxHashSet<&str>) -> Vec<Tr
     for (at, function) in unit.functions.iter().enumerate() {
         for step in function.blocks.iter().flat_map(|one| &one.steps) {
             let What::Call { who: Who::Known(name), args, .. } = &step.what else { continue };
-            let library = &unit.symbols[*name as usize].name;
+            let library = &unit.symbols[name.at()].name;
             let mut add = |what: Text, exchanged: Option<Text>| {
                 let new = Trust { function: at as u32, what, exchanged };
                 if !found.contains(&new) {
                     found.push(new);
                 }
             };
-            let stream = match takes.get(*name as usize) {
+            let stream = match takes.get(name.at()) {
                 Some(Takes::AllStreams) => None,
                 Some(Takes::Input(at)) => args.get(*at).map(|one| &one.0),
                 Some(Takes::Standard) => {

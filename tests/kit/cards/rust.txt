@@ -1,0 +1,20 @@
+rust, the kit `ef98c73`: NOT DONE YET, step 4, 146 left of 219, so the long run notices at least this much
+  what it's chosen from, because the language's own tests get there: 1985 of 2536 checks in the language's part, 3365 of 4493 in the core, and 416 lines of the tables. 1341 of these checks came with a repair after a review
+  1. faults that `holds` has had: 13 of 29 (44 %), and 11 (37 %) in a short run
+  2. checks taken out by chance: 16 of 30 (53 %), and 12 (40 %) in a short run
+  both together, with those that are in both counted once: 28 of 57 (49 %), and 22 (38 %) in a short run
+     (50 more only give no answer any more, and 423 make no difference that anybody has a program for)
+     in the part of the language: 4 of 7 (57 %), and 4 (57 %) in a short run, out of 120 tried
+     in the core: 7 of 8 (87 %), and 6 (75 %) in a short run, out of 120 tried
+     in the tables about the library: 5 of 15 (33 %), and 2 (13 %) in a short run, out of 50 tried
+  Lines of the tables about the library that the language's own tests get to: 416. The kit has got to 288 of them so far
+  What it misses, by file:
+   10 the tables about the library, 6 of them never reached
+    5 src/lang/rust/memory.rs, 4 of them never reached
+    4 src/lang/rust/list.rs, 1 of them never reached
+    3 src/lang/rust/share.rs, 2 of them never reached
+    3 src/core/needs.rs, 0 of them never reached
+    1 src/lang/rust/room.rs, 0 of them never reached
+    1 src/core/memory.rs, 0 of them never reached
+    1 src/lang/rust/library.rs, 0 of them never reached
+    1 src/core/rules.rs, 1 of them never reached

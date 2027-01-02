@@ -43,10 +43,13 @@ pub struct Raw {
     registers: u32,
     blocks: Vec<Block>,
     looks: Vec<Reg>,
+    /// From what on nobody can read it. Then the blocks only say that it may do anything.
+    unread: Option<String>,
 }
 
 /// So that a number behind `!dbg` can be told apart from a place.
 const NUMBER: u32 = u32::MAX;
+const UNREAD: &str = "nobody here can read what the compiler says about it";
 const TOO_WIDE: &str = "something that's too wide to work with";
 /// With `-ffast-math`, nobody can say what comes out.
 const ANY_WAY: &str = "decimals that may be rounded in any way";
@@ -79,7 +82,7 @@ pub fn read(module: &Module, at: usize) -> Raw {
     let mut cursor = Cursor::new(module.text, from + 1);
     let symbol = module.symbols[cursor.name()];
     let mut reader = Reader {
-        module, cursor, registers: FxHashMap::default(), count: 0, labels: FxHashMap::default(), blocks: vec![], joins: vec![], now: 0, is_over: false, place: Place::default(), trouble: None, rooms: FxHashMap::default(), seen: vec![], begin: at, tag: None, is_check: false, looks: vec![],
+        module, cursor, registers: FxHashMap::default(), count: 0, labels: FxHashMap::default(), blocks: vec![], joins: vec![], now: BlockId::new(0), is_over: false, place: Place::default(), trouble: None, rooms: FxHashMap::default(), seen: vec![], begin: at, tag: None, is_check: false, looks: vec![],
     };
     let params = reader.params();
     // behind the brackets: attributes, `!dbg !5`, and the bracket that opens the body
@@ -87,21 +90,33 @@ pub fn read(module: &Module, at: usize) -> Raw {
     let head = std::str::from_utf8(&reader.cursor.text[reader.cursor.at..line]).unwrap_or("");
     let about = number(head.split("!dbg !").nth(1));
     reader.cursor.at = line;
+    reader.cursor.in_body_of = Some(at);
     reader.body();
+    let place = about.map(|line| Place { file: NUMBER, line }).unwrap_or_default();
+    if let Some(line) = module.unread_in(at) {
+        return Raw { symbol, is_private, about, params, registers: reader.count, blocks: anything(place, module.named_in(at)), looks: vec![], unread: Some(line) };
+    }
     let blocks = match reader.trouble {
         // It isn't left out: it's there, and it says that nobody can read it
         Some(why) => {
-            let place = about.map(|line| Place { file: NUMBER, line }).unwrap_or_default();
             vec![Block { params: vec![], steps: vec![Step { place, what: What::Unknown { to: None, kind: Kind::Nothing, why, is_harmless: false } }], end: End::Never }]
         }
         None => reader.blocks,
     };
-    Raw { symbol, is_private, about, params, registers: reader.count, blocks, looks: reader.looks }
+    Raw { symbol, is_private, about, params, registers: reader.count, blocks, looks: reader.looks, unread: None }
+}
+
+/// A body that nobody can read: it may do anything, and also with everything that it names. So somebody whom nobody knows gets all of that.
+fn anything(place: Place, named: Vec<SymId>) -> Vec<Block> {
+    let unknown = || Val::Unknown(Kind::Address, UNREAD.into());
+    let all = named.into_iter().map(|one| (Val::Sym(one, 0), Kind::Address)).collect();
+    let steps = [What::Unknown { to: None, kind: Kind::Nothing, why: UNREAD.into(), is_harmless: false }, What::Call { to: None, kind: Kind::Nothing, who: Who::Value(unknown()), args: all, if_crash: None }];
+    vec![Block { params: vec![], steps: steps.map(|what| Step { place, what }).into(), end: End::Never }]
 }
 
 /// Puts it into the unit, with what the debug information says.
 pub fn finish<'a>(raw: Raw, unit: &mut Unit, places: &mut Places<'a, '_>, types: &mut Types<'a, '_>) {
-    let Raw { symbol, is_private, about, params, registers, mut blocks, mut looks } = raw;
+    let Raw { symbol, is_private, about, params, registers, mut blocks, mut looks, unread } = raw;
     for step in blocks.iter().flat_map(|one| &one.steps) {
         if let What::Turn { to, how: Turn::Same, from: Kind::Address, into: Kind::Num(64), .. } = &step.what
             && step.place.file == NUMBER
@@ -117,14 +132,17 @@ pub fn finish<'a>(raw: Raw, unit: &mut Unit, places: &mut Places<'a, '_>, types:
         }
     }
     let place = about.map(|id| places.of(id)).unwrap_or_default();
+    if let (Some(line), Some(Step { what: What::Unknown { why, .. }, .. })) = (unread, blocks.first_mut().and_then(|one| one.steps.first_mut())) {
+        *why = format!("nobody here can read what the compiler says about `{}` line {}, from `{line}` on. It may be too old or too new", places.files[place.file as usize].0, place.line).into();
+    }
     let (inputs, answer) = match about {
         Some(id) => inputs(id, &params, types),
         None => (Err("has no debug information".into()), None),
     };
     let is_ours = place.line > 0 && places.files[place.file as usize].1;
-    unit.symbols[symbol as usize].is_private |= is_private;
+    unit.symbols[symbol.at()].is_private |= is_private;
     let params: Vec<(Reg, Kind)> = params.into_iter().map(|one| (one.reg, one.ty.kind())).collect();
-    unit.add_function(Function { symbol, place, is_ours, params, inputs, answer, registers, blocks, looks });
+    unit.add_function(Function { symbol, place, is_ours, params, inputs, answer, registers, blocks: blocks.into(), looks });
 }
 
 /// How far the indexes into the lists of a type can move an address. In C, nobody may go beyond the end of a list that stands in a `struct`, but many programs
@@ -221,7 +239,7 @@ fn inputs(about: u32, params: &[Param], types: &mut Types) -> (Result<Vec<Input>
         let (mut ty, mut size) = (types.of(id), types.size(id));
         // In `int f(x) short x; { .. }`, callers hand over an `int`, and a `double` for a `float`
         if let Some(wide) = params.get(at).map(|one| one.ty.kind()).filter(|one| one.size() > size) {
-            let wide = match (&types.all[ty as usize], wide) {
+            let wide = match (&types.all[ty.at()], wide) {
                 (Type::Num { signed, shown, .. }, Kind::Num(bits)) => Some((Type::Num { bits, signed: *signed, only: None, shown: *shown }, bits)),
                 (Type::Float { .. }, Kind::Float(bits)) => Some((Type::Float { bits }, bits)),
                 _ => None,
@@ -293,7 +311,7 @@ fn members(types: &Types, id: u32) -> Option<[u64; 2]> {
 /// Where the two numbers or addresses lie that this consists of, if it's exactly two.
 fn halves(types: &Types, ty: TypeId) -> Option<[u64; 2]> {
     fn add(types: &Types, ty: TypeId, at: u64, found: &mut Vec<u64>) -> bool {
-        match &types.all[ty as usize] {
+        match &types.all[ty.at()] {
             Type::Num { .. } | Type::Float { .. } | Type::Address { .. } | Type::Code => found.push(at),
             Type::List { size: 16, address_at, count_at, .. } => found.extend([at + address_at, at + count_at]),
             Type::Struct { fields, .. } => return fields.iter().all(|one| add(types, one.ty, at + one.at, found)),
@@ -307,7 +325,7 @@ fn halves(types: &Types, ty: TypeId) -> Option<[u64; 2]> {
 }
 
 fn begins_with_address(types: &Types, ty: TypeId) -> bool {
-    match &types.all[ty as usize] {
+    match &types.all[ty.at()] {
         Type::Address { .. } | Type::Code => true,
         Type::Unknown { size, .. } => *size == 8,
         Type::List { size, .. } => *size == 8,
@@ -320,7 +338,7 @@ fn begins_with_address(types: &Types, ty: TypeId) -> bool {
 impl<'a> Reader<'_, 'a> {
     fn new_register(&mut self) -> Reg {
         self.count += 1;
-        self.count - 1
+        Reg::after(self.count - 1)
     }
 
     /// Does this name stand nowhere in this function but where it's made, and in the instruction that has just been read?
@@ -346,8 +364,8 @@ impl<'a> Reader<'_, 'a> {
         }
         self.blocks.push(Block { params: vec![], steps: vec![], end: End::Never });
         self.joins.push(vec![]);
-        self.labels.insert(name, self.blocks.len() as BlockId - 1);
-        self.blocks.len() as BlockId - 1
+        self.labels.insert(name, BlockId::new(self.blocks.len() - 1));
+        BlockId::new(self.blocks.len() - 1)
     }
 
     fn odd(&mut self, what: impl Into<Text>) {
@@ -388,7 +406,7 @@ impl<'a> Reader<'_, 'a> {
         let mut local = |name: &'a [u8], _: &Ty| {
             Val::Reg(*registers.entry(name).or_insert_with(|| {
                 *count += 1;
-                *count - 1
+                Reg::after(*count - 1)
             }))
         };
         let val = module.val(cursor, ty, &mut local);
@@ -427,11 +445,11 @@ impl<'a> Reader<'_, 'a> {
 
     fn step(&mut self, what: What) {
         let place = self.place;
-        self.blocks[self.now as usize].steps.push(Step { place, what });
+        self.blocks[self.now.at()].steps.push(Step { place, what });
     }
 
     fn end(&mut self, end: End) {
-        self.blocks[self.now as usize].end = end;
+        self.blocks[self.now.at()].end = end;
     }
 
     fn jump(&mut self) -> Jump {
@@ -517,21 +535,21 @@ impl<'a> Reader<'_, 'a> {
         let joins = std::mem::take(&mut self.joins);
         let mut is_whole = true;
         let mut fill = |from: BlockId, jump: &mut Jump, blocks: &[usize]| {
-            let many = blocks[jump.to as usize];
-            jump.with = (0..many).filter_map(|at| joins[jump.to as usize].iter().find(|one| one.0 == from && one.1 == at).map(|one| one.2.clone())).collect();
+            let many = blocks[jump.to.at()];
+            jump.with = (0..many).filter_map(|at| joins[jump.to.at()].iter().find(|one| one.0 == from && one.1 == at).map(|one| one.2.clone())).collect();
             is_whole &= jump.with.len() == many;
         };
         let many: Vec<usize> = self.blocks.iter().map(|one| one.params.len()).collect();
-        for from in 0..self.blocks.len() {
-            for step in &mut self.blocks[from].steps {
+        for from in (0..self.blocks.len()).map(BlockId::new) {
+            for step in &mut self.blocks[from.at()].steps {
                 if let What::Call { if_crash: Some(jump), .. } = &mut step.what {
-                    fill(from as u32, jump, &many);
+                    fill(from, jump, &many);
                 }
             }
-            match &mut self.blocks[from].end {
-                End::Goto(jump) => fill(from as u32, jump, &many),
-                End::If { yes, no, .. } => [yes, no].into_iter().for_each(|jump| fill(from as u32, jump, &many)),
-                End::Switch { cases, other, .. } => cases.iter_mut().map(|one| &mut one.1).chain([other]).for_each(|jump| fill(from as u32, jump, &many)),
+            match &mut self.blocks[from.at()].end {
+                End::Goto(jump) => fill(from, jump, &many),
+                End::If { yes, no, .. } => [yes, no].into_iter().for_each(|jump| fill(from, jump, &many)),
+                End::Switch { cases, other, .. } => cases.iter_mut().map(|one| &mut one.1).chain([other]).for_each(|jump| fill(from, jump, &many)),
                 _ => {}
             }
         }
@@ -550,7 +568,7 @@ impl<'a> Reader<'_, 'a> {
             (None, b"")
         };
         let word = self.cursor.word();
-        let reg = to.unwrap_or(0);
+        let reg = to.unwrap_or(Reg::new(0));
         let tag = self.tag.take();
         match word {
             b"call" | b"tail" | b"musttail" | b"notail" => {
@@ -756,7 +774,7 @@ impl<'a> Reader<'_, 'a> {
                     && self.is_only_here(name)
                 {
                     // So nobody has made a number of it. It's an address that gets compared with null
-                    self.blocks[self.now as usize].steps.pop();
+                    self.blocks[self.now.at()].steps.pop();
                     return self.step(What::Compare { to: reg, op, bits, a: address, b });
                 }
                 self.step(What::Compare { to: reg, op, bits, a, b });
@@ -785,9 +803,9 @@ impl<'a> Reader<'_, 'a> {
             b"phi" => {
                 let is_fast = self.fast();
                 let ty = self.module.ty(&mut self.cursor);
-                let number = self.blocks[self.now as usize].params.len();
+                let number = self.blocks[self.now.at()].params.len();
                 let param = if is_fast { self.new_register() } else { reg };
-                self.blocks[self.now as usize].params.push((param, ty.kind()));
+                self.blocks[self.now.at()].params.push((param, ty.kind()));
                 loop {
                     self.cursor.eat("[");
                     let val = self.val(&ty);
@@ -796,7 +814,7 @@ impl<'a> Reader<'_, 'a> {
                     let name = self.cursor.name();
                     let from = self.label(name);
                     self.cursor.eat("]");
-                    let now = self.now as usize;
+                    let now = self.now.at();
                     self.joins[now].push((from, number, val));
                     if !self.cursor.eat(",") || self.cursor.peek() != b'[' {
                         break;
@@ -859,7 +877,7 @@ impl<'a> Reader<'_, 'a> {
                         _ => Turn::Same,
                     },
                 };
-                let steps = &mut self.blocks[self.now as usize].steps;
+                let steps = &mut self.blocks[self.now.at()].steps;
                 if let (Some(Step { what: What::Load { to, kind: kind @ Kind::Num(8), .. }, place }), Val::Reg(one)) = (steps.last_mut(), &a)
                     && to == one
                     && (self.module.is_c || *place == self.place)
@@ -967,7 +985,7 @@ impl<'a> Reader<'_, 'a> {
     }
 
     fn binary(&mut self, word: &[u8], to: Option<Reg>) {
-        let reg = to.unwrap_or(0);
+        let reg = to.unwrap_or(Reg::new(0));
         let (mut nuw, mut nsw, mut exact) = (false, false, false);
         loop {
             match () {
@@ -1240,6 +1258,8 @@ impl<'a> Reader<'_, 'a> {
                 b"range" | b"dereferenceable" | b"dereferenceable_or_null" | b"nofpclass" | b"addrspace" => {
                     self.cursor.skip_pair();
                 }
+                // How a processor or a system hands things over. The values are the same ones in the same order: `extern "sysv64"` and `extern "win64"`, and those of a machine with 32 bits
+                b"x86_64_sysvcc" | b"win64cc" | b"x86_stdcallcc" | b"x86_fastcallcc" | b"x86_thiscallcc" | b"x86_vectorcallcc" | b"arm_apcscc" | b"arm_aapcscc" | b"arm_aapcs_vfpcc" | b"aarch64_vector_pcs" => {}
                 b"fastcc" | b"coldcc" | b"ccc" | b"preserve_mostcc" | b"preserve_allcc" | b"zeroext" | b"signext" | b"noundef" | b"noalias" | b"nonnull" | b"inreg" | b"tailcc" => {}
                 _ => {
                     self.cursor.at = before;
@@ -1355,7 +1375,7 @@ impl<'a> Reader<'_, 'a> {
         let rest = name.strip_prefix("llvm.").unwrap_or_default(); // any other name if it has no place yet, see `Module::missing`
         let is = |what: &str| rest == what || rest.strip_prefix(what).is_some_and(|one| one.starts_with('.'));
         let arg = |at: usize| args.get(at).map_or(Val::Num(0, 1), |one| one.0.clone());
-        let reg = to.unwrap_or(0);
+        let reg = to.unwrap_or(Reg::new(0));
         let bits = match args.first().map(|one| &one.1) {
             Some(Ty::Int(bits @ ..=128)) => *bits as u8,
             _ => 0,

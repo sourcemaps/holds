@@ -197,10 +197,10 @@ fn all_of(pid: u32) -> Vec<u32> {
 
 fn end(pid: u32) {
     unsafe extern "C" {
-        fn kill(pid: std::ffi::c_int, signal: std::ffi::c_int) -> std::ffi::c_int;
+        safe fn kill(pid: std::ffi::c_int, signal: std::ffi::c_int) -> std::ffi::c_int;
     }
     // 9 ends it, whatever it's doing
-    unsafe { kill(pid as i32, 9) };
+    kill(pid as i32, 9);
 }
 
 #[test]

@@ -103,7 +103,7 @@ impl Here {
     }
 
     /// Where this local is written, if nobody else has its address.
-    fn writes(&self, local: i64) -> Option<Vec<usize>> {
+    pub fn writes(&self, local: i64) -> Option<Vec<usize>> {
         let ops = self.code.ops.iter().enumerate();
         let all: Vec<&Op> = self.code.ops.iter().filter(|one| matches!(one.code, op::STLOC | op::LDLOCA) && one.arg == local).collect();
         (!all.is_empty() && !all.iter().any(|one| one.code == op::LDLOCA)).then(|| ops.filter(|one| one.1.code == op::STLOC && one.1.arg == local).map(|one| one.0).collect())

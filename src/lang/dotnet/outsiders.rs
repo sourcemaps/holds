@@ -50,7 +50,7 @@ struct Search<'a> {
 /// What the project takes for granted, for `Unit::assumed`, which carries it on to everything that builds on it.
 /// `asks_for_null`: in these, it matters whether something is null.
 pub fn assumed(shapes: &mut Shapes, unit: &Unit, made: &[Lowered], asks_for_null: &FxHashSet<Key>) -> Vec<(SymId, Text)> {
-    let symbols: FxHashMap<&str, SymId> = std::iter::zip(unit.symbols.iter().map(|one| &*one.name), 0..).collect();
+    let symbols: FxHashMap<&str, SymId> = std::iter::zip(unit.symbols.iter().map(|one| &*one.name), (0..).map(SymId::new)).collect();
     let mut fields = vec![];
     let for_others = shapes.fields_for_others();
     for key in shapes.own.clone() {
@@ -68,7 +68,7 @@ pub fn assumed(shapes: &mut Shapes, unit: &Unit, made: &[Lowered], asks_for_null
     }
     let (mut is_seen, mut is_shape) = (vec![false; unit.functions.len()], vec![false; unit.functions.len()]);
     for one in made {
-        if let Some(Is::Function(at)) = symbols.get(&*one.symbol).map(|one| unit.symbols[*one as usize].is) {
+        if let Some(Is::Function(at)) = symbols.get(&*one.symbol).map(|one| unit.symbols[one.at()].is) {
             is_shape[at as usize] = shapes.world.row(one.method.key).is(flag::VIRTUAL);
             is_seen[at as usize] = shapes.gives_to_others(&one.method);
         }
@@ -81,7 +81,7 @@ pub fn assumed(shapes: &mut Shapes, unit: &Unit, made: &[Lowered], asks_for_null
         (0..many).for_each(|at| search.follow(at));
     }
     let names: Vec<FxHashSet<SymId>> = unit.functions.iter().map(names_of).collect();
-    let place = |one: SymId| if let Is::Function(at) = unit.symbols[one as usize].is { Some(at as usize) } else { None };
+    let place = |one: SymId| if let Is::Function(at) = unit.symbols[one.at()].is { Some(at as usize) } else { None };
     let starts: Vec<usize> = unit.begins.iter().filter_map(|one| place(*one)).collect();
     let sets = |at: usize| unit.functions[at].blocks.iter().flat_map(|one| &one.steps).filter_map(|one| if let What::Store { at: Val::Sym(to, _), .. } = one.what { Some(to) } else { None });
     let below = |first: usize| {
@@ -226,7 +226,7 @@ impl Search<'_> {
                 if_crash.iter().for_each(|one| self.jump(at, one));
                 let args: Vec<Vec<Lead>> = args.iter().map(|one| self.leads(at, &one.0)).collect();
                 let known = if let Who::Known(one) = who { Some(*one) } else { None };
-                match known.map(|one| self.unit.symbols[one as usize].is) {
+                match known.map(|one| self.unit.symbols[one.at()].is) {
                     Some(Is::Function(below)) => {
                         for (param, leads) in std::iter::zip(&unit.functions[below as usize].params, args) {
                             self.set(below as usize, param.0, leads);
@@ -301,7 +301,7 @@ impl Search<'_> {
 
     fn leads(&self, at: usize, val: &Val) -> Vec<Lead> {
         match val {
-            Val::Reg(one) => self.regs[at][*one as usize].clone(),
+            Val::Reg(one) => self.regs[at][one.at()].clone(),
             Val::Many(all) => {
                 let mut found = vec![];
                 all.iter().for_each(|one| _ = join(&mut found, self.leads(at, one)));
@@ -314,12 +314,12 @@ impl Search<'_> {
     }
 
     fn set(&mut self, at: usize, to: Reg, leads: Vec<Lead>) {
-        self.has_changed |= join(&mut self.regs[at][to as usize], leads);
+        self.has_changed |= join(&mut self.regs[at][to.at()], leads);
     }
 
     fn jump(&mut self, at: usize, jump: &Jump) {
         let unit = self.unit;
-        for (param, val) in std::iter::zip(&unit.functions[at].blocks[jump.to as usize].params, &jump.with) {
+        for (param, val) in std::iter::zip(&unit.functions[at].blocks[jump.to.at()].params, &jump.with) {
             let leads = self.leads(at, val);
             self.set(at, param.0, leads);
         }

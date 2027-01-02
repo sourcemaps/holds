@@ -18,7 +18,7 @@ void with_psignal(void) { psignal(2, "hi"); } //= open
 void with_perror(void) { perror("hi"); } //= open
 // holds: uses arguments, environment, prints
 int with_getopt(int n, char **all) { return getopt(n, all, "a"); } //= open
-// holds: uses threads
+// holds: uses threads, exit
 void last_thread(void) { pthread_exit(0); } //= open
 // holds: uses open
 int only_looks(FILE *s) { return feof(s) + ferror(s) + fileno(s); } //= kept

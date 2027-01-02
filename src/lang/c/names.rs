@@ -11,7 +11,7 @@ use super::declared::letters;
 use super::later::{KEEPS, handled_by};
 use super::system::is_variable;
 use super::unread::Unread;
-use crate::core::form::{Block, End, Is, Jump, Kind, MORE_INPUTS, Outer, Symbol, Text, Unit, Val, What};
+use crate::core::form::{Block, BlockId, End, Is, Jump, Kind, MORE_INPUTS, Outer, Reg, SymId, Symbol, Text, Unit, Val, What};
 use crate::core::words::Needs;
 use crate::lang::{Calls, Keeps, Outside};
 use crate::llvm::by_itself;
@@ -83,7 +83,7 @@ pub fn may_be_missing(unit: &mut Unit, ir: &str) {
     }
     fn doubt(val: &mut Val, is_it: &[bool]) {
         match val {
-            Val::Sym(one, _) if is_it[*one as usize] => *val = Val::Unknown(Kind::Address, "is the address of something that nobody has to have: it's `weak`".into()),
+            Val::Sym(one, _) if is_it[one.at()] => *val = Val::Unknown(Kind::Address, "is the address of something that nobody has to have: it's `weak`".into()),
             Val::Many(all) => *all = all.iter().cloned().map(|mut one| (doubt(&mut one, is_it), one).1).collect(),
             _ => {}
         }
@@ -123,9 +123,9 @@ pub fn unplaced(ir: &str) -> Vec<&str> {
 /// Functions without a body that this file only knows from headers of somebody else, and that the C library doesn't have either. `declared`: what the
 /// project declares by itself. For the `unplaced` ones, nobody says.
 pub fn strange(unit: &Unit, declared: &[Text], unplaced: &[&str]) -> Vec<Text> {
-    let outer: FxHashSet<u32> = unit.outer.iter().map(|one| one.symbol).collect();
-    let is_one = |(at, one): &(u32, &Symbol)| one.is == Is::Elsewhere && !outer.contains(at) && !one.name.starts_with("llvm.") && letters(&one.name).is_none() && !declared.contains(&one.name) && !unplaced.contains(&&*one.name);
-    (0..).zip(&unit.symbols).filter(is_one).map(|one| one.1.name.clone()).collect()
+    let outer: FxHashSet<SymId> = unit.outer.iter().map(|one| one.symbol).collect();
+    let is_one = |(at, one): &(SymId, &Symbol)| one.is == Is::Elsewhere && !outer.contains(at) && !one.name.starts_with("llvm.") && letters(&one.name).is_none() && !declared.contains(&one.name) && !unplaced.contains(&&*one.name);
+    (0..).map(SymId::new).zip(&unit.symbols).filter(is_one).map(|one| one.1.name.clone()).collect()
 }
 
 /// A mark for what each function does that others see. Two files can have the same one from a header, and make something else of it.
@@ -244,6 +244,11 @@ impl<'a> Names<'a> {
         names
     }
 
+    /// The file that may have one with this name, if that's only one that nobody compiles here.
+    fn beyond(&self, name: &str) -> Option<&'a Text> {
+        self.unread.iter().filter(|one| one.1.may_make(name)).min_by_key(|one| one.1.beyond.is_some())?.1.beyond.as_ref()
+    }
+
     /// Does this build have this file? What it doesn't have itself is from the first one.
     fn is_in(&self, file: usize, build: usize) -> bool {
         self.files[file].0 == build || self.files[file].0 == 0 && !self.builds[build].ids.contains(self.files[file].1)
@@ -287,6 +292,11 @@ impl<'a> Names<'a> {
 
     /// The one place that says who is meant if this file says this name. `Either`, if there's any doubt.
     fn meant(&self, name: &str, from: usize, is_code: bool, is_library: bool) -> Meant<'a> {
+        self.meant_with(name, from, is_code, is_library, true)
+    }
+
+    /// `with_beyond`: does a file count that nobody compiles here? It doesn't for what a compiler calls by itself.
+    fn meant_with(&self, name: &str, from: usize, is_code: bool, is_library: bool, with_beyond: bool) -> Meant<'a> {
         let (near, (build, _, good)) = (self.near(name, from, is_code), self.files[from]);
         let (is_common, mains) = (|one: &Stands| one.how == Some(Loose::Common), self.builds[build].mains);
         let all: Vec<Stands> = self.all(name, build, is_code).collect();
@@ -313,7 +323,7 @@ impl<'a> Names<'a> {
         let is_beside_main = all.iter().any(|one| !one.is_inline() && self.has_main[one.file]);
         // A file that can be anything is no reason to doubt each name
         let counts = |(id, unread): &(Option<&str>, &Unread)| (!unread.is_anything || is_library || is_beside_main) && !all.iter().any(|one| Some(self.files[one.file].1) == *id);
-        let has_another = || self.unread.iter().any(|other| counts(other) && other.1.has_another(name, is_code, (one.body.0, one.body.1)));
+        let has_another = || self.unread.iter().filter(|one| with_beyond || one.1.beyond.is_none()).any(|other| counts(other) && other.1.has_another(name, is_code, (one.body.0, one.body.1)));
         // This file only knows it from a header that isn't the project's, and that one speaks of somebody else
         let is_foreign = || !good.declared.iter().any(|one| **one == *name) && (is_library || good.strange.iter().any(|one| **one == *name));
         let is_weak = one.how == Some(Loose::Weak) || matches!(good.loose.get(name), Some(Loose::Weak | Loose::Maybe));
@@ -402,13 +412,13 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
         let name = &files[one.file].2.unit.symbols[one.symbol].name;
         if files[one.file].0 == 0 && !one.is_inline() && is_plain(name) { name.clone() } else { format!("{}@own:{}", shown(name), id(one.file)).into() }
     };
-    let outer: Vec<FxHashSet<u32>> = files.iter().map(|one| one.2.unit.outer.iter().map(|one| one.symbol).collect()).collect();
+    let outer: Vec<FxHashSet<SymId>> = files.iter().map(|one| one.2.unit.outer.iter().map(|one| one.symbol).collect()).collect();
     // If one file asks for a variable and can't say which one that is, all others have to work with the same one. So nobody gets to see those with a body
     let mut doubtful: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     for (file, (.., good)) in files.iter().enumerate() {
         for (symbol, one) in good.unit.symbols.iter().enumerate().filter(|one| !one.1.is_private) {
             let asks = match one.is {
-                Is::Elsewhere => outer[file].contains(&(symbol as u32)),
+                Is::Elsewhere => outer[file].contains(&SymId::new(symbol)),
                 Is::Global(_) => good.loose.contains_key(&one.name),
                 Is::Function(_) => false,
             };
@@ -444,15 +454,15 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
         let unit = &good.unit;
         let (mut new, mut hidden): (Vec<(usize, Text)>, Vec<usize>) = (vec![], vec![]);
         // Variables with several names, and those that the library has, too. Whoever isn't sure to mean the project's may get that one, and it needs something
-        let mut unclear: Vec<(u32, String)> = vec![];
+        let mut unclear: Vec<(SymId, String)> = vec![];
         for (symbol, one) in unit.symbols.iter().enumerate().filter(|one| !one.1.is_private) {
             let here = || names.builds[*build].names[&*one.name].iter().find(|one| (one.file, one.symbol) == (file, symbol)).copied().expect("it stands here");
             let name = match one.is {
-                Is::Elsewhere if outer[file].contains(&(symbol as u32)) => {
+                Is::Elsewhere if outer[file].contains(&SymId::new(symbol)) => {
                     let name = variable(&one.name, file);
                     let is_theirs = || is_library(&one.name, false) && !matches!(names.meant(&one.name, file, false, true), Meant::One(_));
                     if name.ends_with(ANY) && (has_names(&one.name) || is_theirs()) {
-                        unclear.push((symbol as u32, format!("`{}` can be something else in each program", one.name)));
+                        unclear.push((SymId::new(symbol), format!("`{}` can be something else in each program", one.name)));
                     }
                     name
                 }
@@ -469,7 +479,7 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
                     let here = here();
                     let name = if here.how.is_some() { variable(&one.name, file) } else if is_hidden(&here) { any(&one.name) } else { called(&here) };
                     if name.ends_with(ANY) && has_names(&one.name) {
-                        unclear.push((symbol as u32, format!("`{}` can be something else in each program", one.name)));
+                        unclear.push((SymId::new(symbol), format!("`{}` can be something else in each program", one.name)));
                     }
                     hidden.extend((name != called(&here)).then_some(symbol));
                     name
@@ -504,7 +514,7 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
             let unit = Arc::make_mut(&mut unit);
             for symbol in hidden {
                 // The body is still there for the lines at it
-                let (own, is) = (unit.symbols.len() as u32, unit.symbols[symbol].is);
+                let (own, is) = (SymId::new(unit.symbols.len()), unit.symbols[symbol].is);
                 unit.symbols.push(Symbol { name: format!("{}@{}", unit.symbols[symbol].name, id(file)).into(), is, is_private: true });
                 unit.symbols[symbol].is = Is::Elsewhere;
                 match is {
@@ -512,7 +522,7 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
                     Is::Global(at) => {
                         let global = &mut unit.globals[at as usize];
                         global.symbol = own;
-                        unit.outer.push(Outer { symbol: symbol as u32, size: global.size, align: global.align });
+                        unit.outer.push(Outer { symbol: SymId::new(symbol), size: global.size, align: global.align });
                     }
                     Is::Elsewhere => {}
                 }
@@ -521,6 +531,8 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
                 if let Some(shown) = name.strip_suffix(EITHER) {
                     let why = format!("calls `{shown}`, and that can be something else in each program");
                     outside.insert(name.clone(), Outside::open(why));
+                } else if let Some(shown) = name.strip_suffix(SOMEBODY).filter(|one| !declared.contains(one)) && let Some(file) = names.beyond(shown) {
+                    outside.insert(name.clone(), Outside::open(super::beyond::why(file, &format!("it may have its own `{shown}`"))));
                 }
                 unit.symbols[symbol].name = name;
             }
@@ -536,15 +548,19 @@ pub fn link(files: &[(usize, &str, &Good)], unread: &[(Option<&str>, &Unread)], 
     let all = names.builds.iter().flat_map(|one| &one.names).filter(|one| is_library(one.0, true) && one.1.iter().any(|one| one.is_code && !one.is_inline()));
     linked.made.extend(all.map(|one| Text::from(*one.0)));
     let own = names.builds.iter().flat_map(|one| &one.names).filter(|one| one.1.iter().any(|one| one.is_code)).map(|one| *one.0);
-    let unread = names.unread.iter().flat_map(|one| one.1.makes.iter().map(|one| &**one).chain(by_itself::ONE_EACH.into_iter().filter(move |name| one.1.may_make(name))));
-    let own: FxHashMap<&str, by_itself::Help> = own.chain(unread).map(|one| (one, by_itself::helps(&shown(one)))).filter(|one| one.1 != 0).collect();
+    // Of what nobody could read, only the files that the project compiles. The compiler puts such a call into nearly each function, and somewhere in many repositories there's a small libc for another
+    // machine: with one of those, libhydrogen had 6 of 130 functions left. Whoever calls a name himself still gets to hear about them
+    let unread: Vec<&Unread> = names.unread.iter().map(|one| one.1).filter(|one| one.beyond.is_none()).collect();
+    let may_make = |name: &str| unread.iter().any(|one| one.may_make(name));
+    let others = unread.iter().flat_map(|one| one.makes.iter().map(|one| &**one).chain(by_itself::ONE_EACH.into_iter().filter(move |name| one.may_make(name))));
+    let own: FxHashMap<&str, by_itself::Help> = own.chain(others).map(|one| (one, by_itself::helps(&shown(one)))).filter(|one| one.1 != 0).collect();
     for (file, (.., good)) in files.iter().enumerate().filter(|_| !own.is_empty()) {
         let asked = good.asked.iter().fold(0, |all, one| all | one);
         for name in own.iter().filter(|one| one.1 & asked != 0).map(|one| *one.0) {
-            let (bodies, is_sure) = match names.meant(name, file, true, is_library(name, true)) {
+            let (bodies, is_sure) = match names.meant_with(name, file, true, is_library(name, true), false) {
                 Meant::One(one) => (vec![one], true),
-                Meant::Either => (names.near(name, file, true), names.unread.iter().all(|one| !one.1.may_make(name))),
-                Meant::Nobody if names.unread.iter().any(|one| one.1.may_make(name)) => (vec![], false),
+                Meant::Either => (names.near(name, file, true), !may_make(name)),
+                Meant::Nobody if may_make(name) => (vec![], false),
                 // Somebody has it in another program
                 Meant::Nobody => continue,
             };
@@ -573,7 +589,7 @@ pub fn by_itself(units: &mut [Arc<Unit>], all: &[ByItself], outside: &mut FxHash
         let body = match bodies[..] {
             [(other, at)] if *is_sure => {
                 let (other, body) = (&units[other], &units[other].functions[at as usize]);
-                let Symbol { name, is_private, .. } = &other.symbols[body.symbol as usize];
+                let Symbol { name, is_private, .. } = &other.symbols[body.symbol.at()];
                 (!is_private).then(|| (name.clone(), body.params.iter().map(|one| one.1.clone()).collect::<Vec<Kind>>(), body.gives().unwrap_or(Kind::Nothing)))
             }
             _ => None,
@@ -615,8 +631,8 @@ pub fn around(units: &mut [Arc<Unit>], builds: &[(usize, &str)], unread: bool) {
             for block in main.blocks.iter_mut().filter(|one| matches!(one.end, End::Give(_))) {
                 block.steps.extend(of(true));
             }
-            let (reg, last) = (main.registers, main.blocks.len() as u32);
-            let to = |to| Jump { to, with: vec![] };
+            let (reg, last) = (Reg::after(main.registers), main.blocks.len());
+            let to = |to| Jump { to: BlockId::new(to), with: vec![] };
             let mut first = Block { params: vec![], steps: of(false).collect(), end: End::Goto(to(last)) };
             if has_exit {
                 main.registers += 1;

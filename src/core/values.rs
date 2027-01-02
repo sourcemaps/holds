@@ -324,7 +324,12 @@ pub struct Sets {
     pub merges: u32,
     /// How much has been done so far for this function, in here and by whoever works with these: about one for each value that somebody looked at. So it's the same each time, on any machine.
     work: Cell<u64>,
+    /// With more than that, whoever is at work here gets out at once, wherever he is, see `up_to`.
+    most: Cell<u64>,
 }
+
+/// What comes along when somebody gets out like that.
+struct Enough;
 
 /// Nobody has been here yet.
 pub const NEW: Set = 0;
@@ -332,9 +337,18 @@ const ONLY_MARKS: usize = 256;
 /// So many places in one room stay apart, and then it's one that says from where to where.
 const MOST_PLACES: usize = 3;
 
+/// Nothing: it took more than `Sets::limit`. Then whatever it has left behind half done has to be cleared. Anybody else's panic goes on.
+pub fn up_to_limit<R>(work: impl FnOnce() -> R) -> Option<R> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(found) => Some(found),
+        Err(why) if why.is::<Enough>() => None,
+        Err(why) => std::panic::resume_unwind(why),
+    }
+}
+
 impl Default for Sets {
     fn default() -> Sets {
-        let mut sets = Sets { atoms: vec![], all: vec![], table: vec![], sums: FxHashMap::default(), scratch: vec![], same: vec![], merges: 0, work: Cell::new(0) };
+        let mut sets = Sets { atoms: vec![], all: vec![], table: vec![], sums: FxHashMap::default(), scratch: vec![], same: vec![], merges: 0, work: Cell::new(0), most: Cell::new(u64::MAX) };
         sets.clear();
         sets
     }
@@ -393,7 +407,23 @@ impl Sets {
 
     /// See `work`.
     pub fn spend(&self, much: usize) {
-        self.work.set(self.work.get() + much as u64);
+        let work = self.work.get() + much as u64;
+        self.work.set(work);
+        if work > self.most.get() {
+            self.gets_out();
+        }
+    }
+
+    #[cold]
+    fn gets_out(&self) {
+        // Whoever tidies up on the way may count as well
+        self.most.set(u64::MAX);
+        std::panic::resume_unwind(Box::new(Enough));
+    }
+
+    /// From here on, nobody spends more than this. It counts from the last `clear` on.
+    pub fn limit(&self, most: u64) {
+        self.most.set(most);
     }
 
     pub fn spent(&self) -> u64 {
@@ -597,6 +627,17 @@ fn tidy(all: &mut Vec<Atom>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The limit counts in the middle of a step as well, and only that: somebody else's panic is none of its business.
+    #[test]
+    fn whoever_counts_too_much_gets_out() {
+        let sets = Sets::default();
+        sets.limit(100);
+        assert!(up_to_limit(|| loop { sets.spend(7) }).is_none());
+        assert_eq!(sets.spent(), 105);
+        assert_eq!(up_to_limit(|| { sets.spend(1000); 3 }), Some(3));
+        assert!(std::panic::catch_unwind(|| up_to_limit(|| std::panic::resume_unwind(Box::new("another one")))).is_err());
+    }
 
     #[test]
     fn places_meet() {

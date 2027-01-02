@@ -87,6 +87,7 @@ impl Why {
     }
 
     /// For the answer about a function.
+    #[expect(dead_code, reason = "nobody says yet why a function was left out")]
     pub fn text(self) -> &'static str {
         match self {
             Why::BrokeDown => BROKE_DOWN,
@@ -97,6 +98,7 @@ impl Why {
     }
 
     /// For a file, behind its name or "this file".
+    #[expect(dead_code, reason = "nobody says yet why a file was left out")]
     pub fn unread(self) -> &'static str {
         match self {
             Why::BrokeDown => "wasn't read: this program broke down over it, and that's its own fault",
@@ -198,6 +200,7 @@ pub fn reads(what: u64) -> Option<bool> {
 }
 
 /// Those before it never got as far as to a project, or not any further after the last one: then nobody knows more than that, and this is why.
+#[expect(dead_code, reason = "nobody says yet why there was no project at all")]
 pub fn nowhere() -> Option<Why> {
     before().hopeless.iter().find(|one| one.0 == 0).map(|one| one.1)
 }
@@ -211,6 +214,7 @@ pub fn is_further() {
 /// Somebody waits for each answer, and can use some of them before the others. So whatever takes long may wait until the others are through.
 static IS_SERVING: AtomicBool = AtomicBool::new(false);
 
+#[expect(dead_code, reason = "nobody says yet that somebody waits for each answer")]
 pub fn serves() {
     IS_SERVING.store(true, Ordering::SeqCst);
 }
@@ -221,6 +225,7 @@ pub fn is_postponed() -> bool {
 }
 
 /// Everybody else is through. A new process begins with what had to wait.
+#[expect(dead_code, reason = "nobody says yet that all others are through")]
 pub fn goes_back() {
     if let Some(shared) = SHARED.get().filter(|_| is_postponed()) {
         end(shared, Why::Again);
@@ -254,6 +259,17 @@ pub fn most_memory() -> usize {
 /// `MemTotal:  131072 kB` as bytes.
 fn in_memory(text: &str, name: &str) -> Option<usize> {
     text.lines().find_map(|one| one.strip_prefix(name))?.trim().strip_suffix(" kB")?.parse::<usize>().ok().map(|one| one << 10)
+}
+
+/// Gives back to the system what this process has freed. The allocator keeps that, in case that somebody wants it again, and it has many stores, so that the threads don't wait for each other: what one thread frees in its store is no use for the others.
+pub fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            safe fn malloc_trim(keep: usize) -> std::ffi::c_int;
+        }
+        malloc_trim(0);
+    }
 }
 
 /// How many bytes of real memory this process has.
@@ -341,7 +357,11 @@ fn watch() {
         let is_proving = kinds().any(|one| one == Kind::Proof as u64) && kinds().all(|one| one != Kind::Search as u64);
         let limit = if is_proving { most.max(AT_FIRST.load(Ordering::SeqCst) + least).min(most_memory()) } else { most_memory() };
         if room() > limit && !is_waiting() {
-            end(shared, Why::Full);
+            // What nobody uses any more doesn't count
+            give_back();
+            if room() > limit {
+                end(shared, Why::Full);
+            }
         }
         if tick % ticks != 0 {
             continue;
@@ -638,6 +658,7 @@ pub fn searching<R>(with: u64, work: impl FnOnce() -> R) -> R {
 static SEARCH: AtomicU64 = AtomicU64::new(0);
 
 /// From here on, this thread looks for what this function needs. An answer: it has to be left out, and why.
+#[expect(dead_code, reason = "nobody says yet which function the search is at")]
 pub fn follows(name: &str) -> Option<Why> {
     let mut hasher = DefaultHasher::new();
     (SEARCH.load(Ordering::Relaxed), name).hash(&mut hasher);
@@ -658,12 +679,14 @@ pub fn follows(name: &str) -> Option<Why> {
 }
 
 /// From here on, this thread has nothing to do until another one in the search has.
+#[expect(dead_code, reason = "nobody says yet that a thread has nothing to do")]
 pub fn rests() {
     measured();
     let _ = place().zip(SHARED.get()).map(|(at, shared)| shared.places[at].with.store(0, Ordering::Relaxed));
 }
 
 /// For `work` in another thread that helps this one: it's busy with the same.
+#[expect(dead_code, reason = "nobody says yet that a thread helps another one")]
 pub fn along<R>(work: impl Fn() -> R) -> impl Fn() -> R {
     let mut thing = Thing::here();
     if thing.kind == Kind::Search as u64 {
@@ -674,6 +697,7 @@ pub fn along<R>(work: impl Fn() -> R) -> impl Fn() -> R {
 
 /// Works on one file, or on another part of a project that can be left out alone. An error: it has to be, and why. `text`: everything that this work depends on. If one letter
 /// of it changes, it gets another chance.
+#[expect(dead_code, reason = "nobody says yet which file it is at")]
 pub fn on<R>(name: &str, text: &[u8], work: impl FnOnce() -> R) -> Result<R, Why> {
     // Without the name, so that the same text only has to show once that there's no end to it, whoever reads it
     let with = mark_of("", text);
@@ -716,6 +740,7 @@ fn mark_of(name: &str, what: impl Hash) -> u64 {
 
 /// Like `on`, for a part of something larger that `work` changes as it goes, such as one function of a whole program. If it breaks down in the middle of that, nobody can use the rest any
 /// more, so a new process begins without this one. `what`: whatever has to change before it gets another chance.
+#[expect(dead_code, reason = "nobody says yet which part it is at")]
 pub fn part<R>(name: &str, what: impl Hash, size: u64, work: impl FnOnce() -> R) -> Result<R, Why> {
     let with = mark_of(name, what);
     if let Some(why) = left_out(with) {
@@ -794,7 +819,7 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
         fn fork() -> c_int;
         fn waitpid(which: c_int, status: *mut c_int, how: c_int) -> c_int;
         fn prctl(what: c_int, value: c_ulong) -> c_int;
-        fn signal(which: c_int, what: usize) -> usize;
+        safe fn signal(which: c_int, what: usize) -> usize;
     }
     /// The last thing that a process does when it breaks down: it says which of its threads that was. It runs on that very thread, and after it the process ends all the same.
     extern "C" fn falls(_: c_int) {
@@ -828,7 +853,7 @@ pub fn guarded(work: impl Fn() -> i32) -> i32 {
                 unsafe { prctl(4, 0) };
                 let _ = (SHARED.set(shared), BEFORE.set(before));
                 // 6: what `abort` sends, and Rust does that after a stack that was too small as well
-                unsafe { signal(6, falls as extern "C" fn(c_int) as usize) };
+                signal(6, falls as extern "C" fn(c_int) as usize);
                 let say = std::panic::take_hook();
                 std::panic::set_hook(Box::new(move |one| {
                     say(one);
@@ -1001,7 +1026,8 @@ mod tests {
         // That ends both of them, also if something above went wrong: nobody is left at the other end then
         drop(child.stdin.take());
         child.wait().unwrap();
-        let is_gone = |one: &str| !std::path::Path::new(&format!("/proc/{one}")).exists();
+        // Over counts as well, even if nobody has asked for its end yet: once another test has let this process inherit whatever loses its parent (`adopt` in `watch.rs`), nobody ever does
+        let is_gone = |one: &str| std::fs::read_to_string(format!("/proc/{one}/stat")).map_or(true, |one| one.rsplit_once(") ").is_some_and(|one| one.1.starts_with(['Z', 'X'])));
         assert!((0..100).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(50));
             all.split_whitespace().all(is_gone)

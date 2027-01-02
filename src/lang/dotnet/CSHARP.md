@@ -37,6 +37,9 @@ SDK's own `csc` and prints what each one needs. `CSHARP=FILE` takes another file
 2. **The project.** `project.rs` already reads `.fsproj` files and asks MSBuild where it must. For `.csproj`: files come from `**/*.cs` without
    `bin` and `obj` (a new file counts at once); `ImplicitUsings`, `Nullable`, `AllowUnsafeBlocks`, `LangVersion`, `CheckForOverflowUnderflow` (it changes
    what comes out!), `DefineConstants`, `InternalsVisibleTo`.
+   What can still change the compiler's command while a build runs is worked out in `reach.rs`, for the task `Fsc` in the target `CoreCompile`. C# needs the same for `Csc`: its own
+   `MEANS_NOTHING`, and `Analyzers`, `AdditionalFiles`, `AnalyzerConfigFiles` and `EditorConfigFiles` count there, since source generators read them. So `Analyzer` has to leave
+   `HARMLESS_ITEMS` for C#, and the target that writes `ImplicitUsings` into a file is one more for `DONE_HERE`. `handover/dotnet/reach_real.py` checks it, with another project in it.
 3. **Source generators** (`[GeneratedRegex]`, `[LibraryImport]`, JSON): they are DLLs that run inside the compiler. The ones in the SDK's packs can run in
    the worker through `CSharpGeneratorDriver`. Those from packages are foreign code: refuse them, and say so for each function that needs what they make.
 4. **Names.** `source.rs` finds a function by its compiled names and lines. C# needs: accessors (`Prop.get`), primary constructors, field initializers

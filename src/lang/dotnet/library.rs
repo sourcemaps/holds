@@ -2,6 +2,7 @@
 //! their whole names. All others are followed through their code, down to these.
 
 use super::hooks::Hook;
+use super::listed;
 use super::lower;
 use super::meta::{ASSEMBLY, IMPL_MAP, METHOD};
 use super::shape::Shapes;
@@ -24,6 +25,10 @@ pub struct Library {
     asks_finished: FxHashMap<Text, u8>,
     /// Those that are handed something for which somebody has written what .NET calls, such as the `Equals` of a record. So they may call that. See `lower::needs_nothing`.
     pub asks_ways: FxHashSet<Text>,
+    /// Open only because nobody here could follow .NET's own code any further, and nothing of the project or a package has to do with it. So a list that has been through there knows better.
+    pub not_followed: FxHashSet<Text>,
+    /// What the list says that the functions in the units need, for `Look::listed`.
+    pub listed: FxHashMap<Text, Needs>,
 }
 
 /// So many functions can one lead to, and then nobody follows it any further.
@@ -31,13 +36,14 @@ const MOST: usize = 3000;
 
 impl Library {
     pub fn new(world: World) -> Library {
-        Library { shapes: Shapes::new(world), known: FxHashMap::default(), harmless: vec![], asks_finished: FxHashMap::default(), asks_ways: FxHashSet::default() }
+        Library { shapes: Shapes::new(world), known: FxHashMap::default(), harmless: vec![], asks_finished: FxHashMap::default(), asks_ways: FxHashSet::default(), not_followed: FxHashSet::default(), listed: FxHashMap::default() }
     }
 
     /// What's known about all names that a unit has no body for. A name that's missing here is open.
     pub fn outside(&mut self, unit: &Unit) -> FxHashMap<Text, Outside> {
         let names = unit.symbols.iter().filter(|one| one.is == Is::Elsewhere);
         let mut all: FxHashMap<Text, Outside> = names.filter_map(|one| Some((one.name.clone(), self.about(&one.name)?))).collect();
+        listed::settle(self, unit, &mut all);
         // Once somebody has put something there, .NET calls it
         let hooks = &self.shapes.world.hooks;
         let is_named = |name: &str, all: &[&str]| all.iter().any(|one| name.contains(one));
@@ -79,7 +85,8 @@ impl Library {
                 all.extend((0..8).filter(|at| what >> at & 1 == 1).map(|at| (from, super::outsiders::finished_for(&whose, at))));
                 continue;
             }
-            let name: Text = [BELOW, NO_TZ, AS_USUAL, EXACT, IN_MEMORY, PLAIN, NONE_TO_CALL].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name).into();
+            let name = listed::without_inputs(&name);
+            let name: Text = [BELOW, NO_TZ, AS_USUAL, EXACT, IN_MEMORY, PLAIN, NONE_TO_CALL].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(name).into();
             self.about(&name); // of what's part of the unit, nobody has asked for the name yet
             let what = what & self.asks_finished.get(&name).copied().unwrap_or(0);
             all.extend((0..8).filter(|at| what >> at & 1 == 1).map(|at| (from, super::outsiders::finished_for(&whose, at))));
@@ -89,7 +96,7 @@ impl Library {
         all
     }
 
-    fn about(&mut self, name: &Text) -> Option<Outside> {
+    pub(super) fn about(&mut self, name: &Text) -> Option<Outside> {
         if let Some(known) = self.known.get(name) {
             return known.clone();
         }
@@ -105,12 +112,21 @@ impl Library {
             // It can be any of them, and whoever has looked one up does with it what he likes
             REFLECTION => Some(Outside { calls: Calls::Always, writes: Writes::Anything, keeps: Keeps::Everything, has: Has::Anything, is_alone: false, ..Outside::quiet_with_functions() }),
             GOES_ALONG => Some(Outside { does: Does::Nothing, ..Outside::quiet_with_functions() }),
+            one if listed::without_inputs(one) != one => {
+                let plain: Text = listed::without_inputs(one).into();
+                let found = self.about(&plain);
+                if self.asks_ways.contains(&plain) {
+                    self.asks_ways.insert(name.clone());
+                }
+                found
+            }
             one if one.ends_with(ENDED) || one.ends_with(NO_TZ) => Some(answers("")),
             one if one.ends_with(AS_USUAL) => Some(usual_date(&self.shapes.world)),
             one if one.ends_with(EXACT) => self.about(&one[..one.len() - EXACT.len()].into()).map(|one| Outside { needs: one.needs.without(need("clock")), ..one }),
+            one if one.ends_with(NONE_TO_CALL) => self.about(&one[..one.len() - NONE_TO_CALL.len()].into()).map(|one| Outside { calls: Calls::Nobody, does_no_more: false, ..one }),
             one if one.ends_with(IN_MEMORY) => Some(does("")),
             one if one.ends_with(PLAIN) => Some(quiet("")),
-            one if one.ends_with(NONE_TO_CALL) => self.about(&one[..one.len() - NONE_TO_CALL.len()].into()).map(|one| Outside { calls: Calls::Nobody, does_no_more: false, ..one }),
+            one if one.ends_with(BESIDE) => Some(Outside { does: Does::Nothing, ..Outside::quiet() }),
             _ => method.and_then(|one| self.follow(&one, true)),
         };
         self.known.insert(name.clone(), found.clone());
@@ -131,7 +147,7 @@ impl Library {
         if class.whose == Whose::Ours {
             return row.is(PINVOKE).then(|| open_why(&format!("calls {}, which isn't .NET's", row.name)));
         }
-        let mut walk = Walk { shapes: &mut self.shapes, todo: vec![], seen: FxHashSet::default(), called: vec![], asked: vec![], made: vec![], handed: sig.takes.clone(), around: vec![], turned: vec![], unknown: vec![], varies: None, found: Outside::quiet_with_functions() };
+        let mut walk = Walk { shapes: &mut self.shapes, todo: vec![], seen: FxHashSet::default(), called: vec![], asked: vec![], made: vec![], handed: sig.takes.clone(), around: vec![], turned: vec![], unknown: vec![], by_inputs: vec![], varies: None, found: Outside::quiet_with_functions() };
         let rule = hooked(&walk.shapes.world, &class.name, &row.name).or_else(|| only_here(&class.name, &row.name, !row.sig.has_this)).or_else(|| rule(&mut walk.shapes.world, first)).filter(|_| by_rule);
         let is_rule = rule.is_some();
         match rule {
@@ -151,11 +167,22 @@ impl Library {
         let this = row.sig.has_this.then(|| first.of.clone());
         walk.around.extend(this.iter().chain(args_of(&first.of)).chain(&*first.args).map(|one| (one.clone(), false)));
         walk.follow();
+        let is_lost = !is_rule && walk.found.open.is_some() && walk.varies.is_none();
         walk.found.open = walk.found.open.take().or(walk.varies.take());
+        // If it needs that anyway, nobody has to know more
+        for one in std::mem::take(&mut walk.by_inputs) {
+            let (needs, why) = listed::Asked::at_the_end(&mut walk.shapes.world, one, walk.found.needs);
+            walk.found.needs |= needs;
+            walk.found.open = walk.found.open.take().or(why);
+        }
         let handed: Vec<Ty> = walk.handed.iter().filter(|one| matches!(one, Ty::Named(..))).cloned().collect();
         let tuples: Vec<Ty> = handed.into_iter().filter(|one| walk.shapes.world.class_of(one).is_some_and(|one| one.whose == Whose::System && one.name.starts_with("System.Tuple`"))).collect();
         let asks_tuples = if is_rule { walk.found.calls_handed() && walk.found.does != Does::Crashes } else { tuples.iter().any(|one| walk.is_asked(one)) || walk.asks_for_comparison() };
         let mut found = walk.found;
+        if is_lost {
+            let name = self.shapes.world.symbol(first);
+            self.not_followed.insert(name);
+        }
         // Whoever is handed something that may have functions of its own calls them, sooner or later: a closure that only gets kept, as in `lazy`,
         // `seq` and `async`, is called by somebody whom nobody can see. And an object can be of a class that does this in a way of its own. A rule
         // doesn't know with which types it gets called, so there's nothing to call if none of them has any
@@ -206,7 +233,8 @@ impl Library {
 
     /// The code of a function that a proof wants to look into.
     fn find(&mut self, name: &str) -> Option<Arc<Unit>> {
-        let plain = name.strip_suffix(NONE_TO_CALL).unwrap_or(name);
+        let plain = listed::without_inputs(name);
+        let plain = plain.strip_suffix(NONE_TO_CALL).unwrap_or(plain);
         let method = self.shapes.world.method(plain)?;
         if !can_be_fetched(&mut self.shapes.world, &method) {
             return None;
@@ -237,6 +265,8 @@ struct Walk<'a> {
     unknown: Vec<Method>,
     /// Why what it gives can be something else in each run. Whatever else it needs still counts.
     varies: Option<Text>,
+    /// The calls of which the inputs decide what they need.
+    by_inputs: Vec<(Method, crate::lang::lists::Line, super::inputs::Given)>,
     found: Outside,
 }
 
@@ -478,15 +508,22 @@ impl Walk<'_> {
                             self.found.needs |= only_here(&asked.name, &row.name, !row.sig.has_this).map_or(Needs::NOTHING, |one| one.needs);
                             self.found.needs |= if has_limit(world, &one) { need("clock") } else { Needs::NOTHING };
                         }
+                        // And what it calls gets looked up in the list, as if the program had called it
+                        let said = world.list.filter(|_| class.whose == Whose::Other).map(|list| list.for_a_package(world, here.as_ref().map(|one| (one, at)), &one)).unwrap_or_default();
                         // By an exact format it only looks at the text, and asks the culture for its words
                         if here.as_ref().is_some_and(|here| super::dates::only_reads_the_text(&mut self.shapes.world, here, at, &one)) {
+                            self.found.needs |= said.needs.without(need("clock"));
                             let sig = self.shapes.world.signature(&one);
                             sig.takes.iter().for_each(|one| self.ask(one));
                         // What an `await` gives is there already, but the task may be of a package that has a way of its own
                         } else if has_awaited(&mut self.shapes.world, method.key, &env, &code.ops, at, &one) {
+                            self.found.needs |= said.needs.without(need("waits"));
                             self.types_handed_on(&one);
                             self.ask(&one.of);
                         } else {
+                            self.found.needs |= said.needs;
+                            self.found.open = self.found.open.take().or(said.open);
+                            self.by_inputs.extend(said.by_inputs);
                             self.member(one, step.code, constrained.take());
                         }
                     }
@@ -622,6 +659,8 @@ pub const NO_TZ: &str = " without reading the time zone";
 pub const AS_USUAL: &str = " as the culture has it";
 /// Behind `DateTime::ParseExact` if the format leaves nothing to ask for. See `dates.rs`.
 pub const EXACT: &str = " without asking for today";
+/// Behind the name of a small call that stands beside the real one, and only says what its inputs need.
+pub const BESIDE: &str = ", beside it";
 /// Behind what a reader or a writer does if there's only memory behind it.
 pub const IN_MEMORY: &str = " with only memory behind it";
 
@@ -1245,6 +1284,28 @@ fn only_here(class: &str, method: &str, is_static: bool) -> Option<Outside> {
         (_, one) if is_static && one.starts_with("set_") => does("process"),
         _ => return None,
     })
+}
+
+/// The words that somebody has written down here for this very function. They keep their meaning beside a list. Nothing, if only its code says what it needs.
+pub(super) fn words_by_hand(world: &mut World, one: &Method) -> Needs {
+    let Some(class) = world.class_of(&one.of) else { return Needs::NOTHING };
+    let row = world.row(one.key);
+    only_here(&class.name, &row.name, !row.sig.has_this).or_else(|| rule(world, one)).map_or(Needs::NOTHING, |one| one.needs)
+}
+
+/// Functions that need this word only with one value of their last input, and that value. The list doesn't say so. `None`: it's a time, and only one that isn't UTC does it.
+pub fn only_with(class: &str, method: &str) -> Option<(&'static str, Option<bool>, &'static str)> {
+    Some(match (class, method) {
+        ("System.GC", "GetTotalMemory") => ("waits", Some(true), "nobody here knows whether `GetTotalMemory` shall wait until everything is collected, and that needs `waits`"),
+        ("System.IO.File" | "System.IO.Directory" | "System.IO.FileSystemInfo", one) if (one.starts_with("Set") || one.starts_with("set_")) && one.ends_with("TimeUtc") => ("clock", None, "nobody here knows whether this time is UTC. A local one gets turned into it, and that needs `clock`"),
+        _ => return None,
+    })
+}
+
+/// The same as bits, and why nobody knows.
+pub(super) fn only_with_of(world: &mut World, called: &Method) -> Option<(Needs, &'static str)> {
+    let (class, row) = (world.class_of(&called.of)?, world.row(called.key));
+    only_with(&class.name, &row.name).map(|one| (need(one.0), one.2))
 }
 
 /// Is a `Regex` asked with a limit of time? Then how fast this run is decides whether there's an answer or an exception. .NET hands a limit around for its own work as well, also if

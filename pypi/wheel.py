@@ -13,7 +13,7 @@ Summary: Checks short comments in your code, and says where they aren't true. Ex
 License-Expression: Apache-2.0
 License-File: LICENSE
 License-File: THIRD-PARTY-LICENSES.txt
-Keywords: rust,static-analysis,refinement-types,effects,linter,verification
+Keywords: rust,static-analysis,refinement-types,effects,verification
 Classifier: Development Status :: 3 - Alpha
 Classifier: Environment :: Console
 Classifier: Operating System :: POSIX :: Linux

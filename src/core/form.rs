@@ -7,12 +7,58 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-pub type Reg = u32;
-pub type BlockId = u32;
-/// A place in `Unit::symbols`.
-pub type SymId = u32;
-/// A place in `Unit::types`.
-pub type TypeId = u32;
+/// The place of something in the list that it belongs to. Two kinds of them can't be mixed up, and nobody can calculate with one: only `new` makes one
+/// out of a place, and only `at` gives the place back.
+macro_rules! ids { ($($(#[$about:meta])* $name:ident)*) => { $(
+    $(#[$about])*
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct $name(u32);
+
+    impl $name {
+        pub const fn new(at: usize) -> Self {
+            $name(at as u32)
+        }
+
+        pub const fn at(self) -> usize {
+            self.0 as usize
+        }
+    }
+
+    /// Only the number: that's how it stands in everything that gets written down.
+    impl std::fmt::Debug for $name {
+        fn fmt(&self, into: &mut std::fmt::Formatter) -> std::fmt::Result {
+            std::fmt::Debug::fmt(&self.0, into)
+        }
+    }
+)* }; }
+
+ids! {
+    /// A place in `Function::blocks`.
+    BlockId
+    /// Which one of `Function::registers` it is.
+    Reg
+    /// A place in `Unit::symbols`.
+    SymId
+    /// A place in `Unit::types`.
+    TypeId
+}
+
+impl Reg {
+    /// The first one that isn't one of the first `registers`. In a function that has so many, it's the next that nobody has used yet.
+    pub const fn after(registers: u32) -> Self {
+        Reg(registers)
+    }
+}
+
+/// So many registers further on: new ones come one after the other, and what gets copied into a function comes behind its own ones.
+impl std::ops::Add<u32> for Reg {
+    type Output = Self;
+
+    fn add(self, more: u32) -> Self {
+        Reg(self.0 + more)
+    }
+}
+
 pub type Text = Arc<str>;
 
 /// `printf("%s", name)` becomes two calls: one of this name gets `name`, and then `printf` gets what has a name of its own there. What anybody does
@@ -77,7 +123,7 @@ pub struct Symbol {
     pub is_private: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Is {
     /// Defined here, at this place in `functions` or `globals`.
     Function(u32),
@@ -108,10 +154,113 @@ pub struct Function {
     pub answer: Option<TypeId>,
     pub registers: u32,
     /// It begins with block 0.
-    pub blocks: Vec<Block>,
+    pub blocks: Blocks,
     /// Numbers that only get looked at, and never lead back: a check that the compiler has put in makes one of an address (clang's `!nosanitize`), or Rust's own library does (`addr()`). By the rules of C and Rust, nobody may
     /// get to something by such a number. Every other number that's made of an address makes that one known to everybody (`Rooms::becomes_number`). Only for the search, and in doubt it isn't in here.
     pub looks: Vec<Reg>,
+}
+
+/// The code of a function. A step takes 200 bytes in here and 12 on the disk, and nobody ever gets to most of what a few hundred packages bring along. So a language part may leave it packed until it knows who's needed (`packed::Later`).
+/// The core only ever gets open ones. If somebody looks into one that's still packed, this program breaks down over it, and that's `open`: taken for an empty one, it would look as if the function did nothing.
+#[derive(Clone, Default)]
+pub struct Blocks {
+    /// A unit gets copied as soon as somebody changes one function in it, and then all others in there stay what they are.
+    open: Arc<Vec<Block>>,
+    packed: Option<super::packed::Later>,
+}
+
+impl Blocks {
+    pub fn later(packed: super::packed::Later) -> Self {
+        Blocks { open: Arc::default(), packed: Some(packed) }
+    }
+
+    pub fn is_packed(&self) -> bool {
+        self.packed.is_some()
+    }
+
+    /// To look at it once.
+    pub fn opened(&self) -> std::borrow::Cow<'_, [Block]> {
+        match &self.packed {
+            Some(packed) => packed.open().into(),
+            None => (&self.open[..]).into(),
+        }
+    }
+
+    /// From now on it's open.
+    pub fn open(&mut self) -> &mut Vec<Block> {
+        if let Some(packed) = self.packed.take() {
+            self.open = Arc::new(packed.open());
+        }
+        Arc::make_mut(&mut self.open)
+    }
+}
+
+impl std::ops::Deref for Blocks {
+    type Target = Vec<Block>;
+
+    fn deref(&self) -> &Vec<Block> {
+        assert!(self.packed.is_none(), "nobody has opened this function");
+        &self.open
+    }
+}
+
+impl std::ops::DerefMut for Blocks {
+    fn deref_mut(&mut self) -> &mut Vec<Block> {
+        assert!(self.packed.is_none(), "nobody has opened this function");
+        Arc::make_mut(&mut self.open)
+    }
+}
+
+impl From<Vec<Block>> for Blocks {
+    fn from(open: Vec<Block>) -> Self {
+        Blocks { open: Arc::new(open), packed: None }
+    }
+}
+
+impl FromIterator<Block> for Blocks {
+    fn from_iter<T: IntoIterator<Item = Block>>(all: T) -> Self {
+        Vec::from_iter(all).into()
+    }
+}
+
+impl IntoIterator for Blocks {
+    type Item = Block;
+    type IntoIter = std::vec::IntoIter<Block>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        assert!(self.packed.is_none(), "nobody has opened this function");
+        Arc::unwrap_or_clone(self.open).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Blocks {
+    type Item = &'a Block;
+    type IntoIter = std::slice::Iter<'a, Block>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Blocks {
+    type Item = &'a mut Block;
+    type IntoIter = std::slice::IterMut<'a, Block>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl std::hash::Hash for Blocks {
+    fn hash<H: std::hash::Hasher>(&self, into: &mut H) {
+        (**self).hash(into);
+    }
+}
+
+impl std::fmt::Debug for Blocks {
+    fn fmt(&self, into: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.opened().fmt(into)
+    }
 }
 
 /// What a register can hold.
@@ -438,13 +587,15 @@ pub struct Global {
     pub place: Place,
 }
 
-/// The types that this one is made of.
+/// The types that this one is made of. Each field stands here, so nobody forgets a new one that has a type in it.
 pub fn parts_of(ty: &Type, see: &mut impl FnMut(TypeId)) {
     match ty {
-        Type::Address { to: one, .. } | Type::List { item: one, .. } | Type::Array { item: one, .. } => see(*one),
-        Type::Struct { fields, .. } => fields.iter().for_each(|one| see(one.ty)),
-        Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).for_each(|one| see(one.ty)),
-        Type::Num { .. } | Type::Float { .. } | Type::Code | Type::Unknown { .. } => {}
+        Type::Address { to: one, may_be_null: _, access: _ } => see(*one),
+        Type::List { item: one, size: _, address_at: _, count_at: _, room_at: _, is_text: _, access: _ } => see(*one),
+        Type::Array { item: one, count: _ } => see(*one),
+        Type::Struct { name: _, size: _, fields } => fields.iter().for_each(|one| see(one.ty)),
+        Type::Choice { name: _, size: _, tag_at: _, tag_bits: _, cases } => cases.iter().flat_map(|one| &one.fields).for_each(|one| see(one.ty)),
+        Type::Num { bits: _, signed: _, only: _, shown: _ } | Type::Float { bits: _ } | Type::Code | Type::Unknown { size: _, why: _, has_code: _ } => {}
     }
 }
 
@@ -454,10 +605,10 @@ pub fn behind(types: &[Type], first: TypeId) -> Vec<TypeId> {
     let (mut found, mut next) = (vec![], Some(first));
     while let Some(one) = next.filter(|one| !found.contains(one)) {
         found.push(one);
-        next = match &types[one as usize] {
+        next = match &types[one.at()] {
             Type::Address { to, .. } => Some(*to),
-            Type::Struct { fields, .. } if fields.len() == 1 && matches!(types[fields[0].ty as usize], Type::Address { .. }) => Some(fields[0].ty),
-            _ => None,
+            Type::Struct { fields, .. } if fields.len() == 1 && matches!(types[fields[0].ty.at()], Type::Address { .. }) => Some(fields[0].ty),
+            Type::Num { .. } | Type::Float { .. } | Type::List { .. } | Type::Array { .. } | Type::Struct { .. } | Type::Choice { .. } | Type::Code | Type::Unknown { .. } => None,
         };
     }
     found
@@ -490,12 +641,12 @@ impl Unit {
     pub fn symbol(&mut self, name: &str) -> SymId {
         if self.index.len() != self.symbols.len() {
             // somebody has put some in without this
-            self.index = std::iter::zip(self.symbols.iter().map(|one| one.name.clone()), 0..).collect();
+            self.index = std::iter::zip(self.symbols.iter().map(|one| one.name.clone()), (0..).map(SymId::new)).collect();
         }
         if let Some(&known) = self.index.get(name) {
             return known;
         }
-        let at = self.symbols.len() as SymId;
+        let at = SymId::new(self.symbols.len());
         self.symbols.push(Symbol { name: name.into(), is: Is::Elsewhere, is_private: false });
         self.index.insert(name.into(), at);
         at
@@ -503,27 +654,27 @@ impl Unit {
 
     pub fn add_type(&mut self, ty: Type) -> TypeId {
         self.types.push(ty);
-        self.types.len() as TypeId - 1
+        TypeId::new(self.types.len() - 1)
     }
 
     /// Puts a function in, under the name that it brings along.
     pub fn add_function(&mut self, function: Function) {
-        self.symbols[function.symbol as usize].is = Is::Function(self.functions.len() as u32);
+        self.symbols[function.symbol.at()].is = Is::Function(self.functions.len() as u32);
         self.functions.push(function);
     }
 
     pub fn add_global(&mut self, global: Global) {
-        self.symbols[global.symbol as usize].is = Is::Global(self.globals.len() as u32);
+        self.symbols[global.symbol.at()].is = Is::Global(self.globals.len() as u32);
         self.globals.push(global);
     }
 
     pub fn name(&self, one: SymId) -> &Text {
-        &self.symbols[one as usize].name
+        &self.symbols[one.at()].name
     }
 
     /// How many bytes a value of this type takes.
     pub fn size_of(&self, one: TypeId) -> u64 {
-        match &self.types[one as usize] {
+        match &self.types[one.at()] {
             Type::Num { bits, .. } => Kind::Num(*bits).size(),
             Type::Float { bits } => *bits as u64 / 8,
             Type::Address { .. } | Type::Code => 8,
@@ -534,11 +685,61 @@ impl Unit {
 
     /// There's nothing to know about such a value, such as a closure that has caught nothing, or its address.
     pub fn is_empty(&self, one: TypeId) -> bool {
-        self.size_of(if let Type::Address { to, .. } = self.types[one as usize] { to } else { one }) == 0
+        self.size_of(if let Type::Address { to, .. } = self.types[one.at()] { to } else { one }) == 0
+    }
+}
+
+impl Big {
+    /// Crashes if something is too big.
+    pub fn crashes(self) -> bool {
+        match self {
+            Big::CrashesS | Big::CrashesU => true,
+            Big::Wraps | Big::UndefinedS | Big::UndefinedU | Big::UndefinedBoth | Big::UndefinedShift => false,
+        }
+    }
+
+    /// Nobody knows what happens then, at least for some of what can go wrong.
+    pub fn is_undefined(self) -> bool {
+        match self {
+            Big::UndefinedS | Big::UndefinedU | Big::UndefinedBoth | Big::UndefinedShift => true,
+            Big::Wraps | Big::CrashesS | Big::CrashesU => false,
+        }
+    }
+
+    /// It matters whether the result fits with a sign.
+    pub fn counts_signed(self) -> bool {
+        match self {
+            Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth => true,
+            Big::Wraps | Big::CrashesU | Big::UndefinedU | Big::UndefinedShift => false,
+        }
+    }
+
+    /// It matters whether the result fits without a sign.
+    pub fn counts_unsigned(self) -> bool {
+        match self {
+            Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth => true,
+            Big::Wraps | Big::CrashesS | Big::UndefinedS | Big::UndefinedShift => false,
+        }
     }
 }
 
 impl What {
+    /// Where it goes on if this crashes, and somebody in this function has to do something about it.
+    pub fn if_crash(&self) -> Option<&Jump> {
+        match self {
+            What::Call { if_crash, .. } => if_crash.as_ref(),
+            What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Unknown { .. } | What::Assume { .. } => None,
+        }
+    }
+
+    /// What it calls by its name.
+    pub fn calls(&self) -> Option<SymId> {
+        match self {
+            What::Call { who: Who::Known(name), .. } => Some(*name),
+            What::Call { who: Who::Value(_), .. } | What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Unknown { .. } | What::Assume { .. } => None,
+        }
+    }
+
     /// The register that a step writes, and what it holds then.
     pub fn written(&self) -> Option<(Reg, Kind)> {
         Some(match self {
@@ -551,7 +752,7 @@ impl What {
             What::Call { to: Some(to), kind, .. } | What::Unknown { to: Some(to), kind, .. } => (*to, kind.clone()),
             // What comes out of a place inside depends on the whole
             What::Pick { to, .. } | What::Put { to, .. } => (*to, Kind::Nothing),
-            _ => return None,
+            What::Free { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. } => return None,
         })
     }
 }
@@ -571,6 +772,15 @@ impl Val {
 }
 
 impl Function {
+    /// To look at it once, also if its code is still packed.
+    pub fn opened(&self) -> std::borrow::Cow<'_, Function> {
+        if !self.blocks.is_packed() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let Function { symbol, place, is_ours, params, inputs, answer, registers, blocks, looks } = self;
+        std::borrow::Cow::Owned(Function { symbol: *symbol, place: *place, is_ours: *is_ours, params: params.clone(), inputs: inputs.clone(), answer: *answer, registers: *registers, blocks: blocks.opened().into_owned().into(), looks: looks.clone() })
+    }
+
     /// The kind of what it gives back, if one can see that.
     pub fn gives(&self) -> Option<Kind> {
         let steps = || self.blocks.iter().flat_map(|one| &one.steps);
@@ -579,7 +789,7 @@ impl Function {
         self.blocks.iter().find_map(|one| match &one.end {
             End::Give(Some(val)) => val.kind(of).filter(|one| *one != Kind::Nothing),
             End::Give(None) => Some(Kind::Nothing),
-            _ => None,
+            End::Goto(_) | End::If { .. } | End::Switch { .. } | End::Crash(..) | End::Never => None,
         })
     }
 }

@@ -7,5 +7,5 @@ static int runs(void *what) { tss_set(key, "a"); return 0; }
 int begin(void) { return tss_create(&key, gone); }
 // holds: uses threads, waits
 void starts(void) { thrd_t one; if (thrd_create(&one, runs, 0) == thrd_success) thrd_join(one, 0); } //= open
-// holds: uses threads
+// holds: uses threads, exit
 void ends(void) { thrd_exit(0); } //= open

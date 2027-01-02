@@ -74,7 +74,7 @@ pub unsafe fn w_address_by_gather(idx: __m128i) -> i32 { let mut x = 5; let all:
 #[target_feature(enable = "avx2")]
 pub unsafe fn y_gathered_from(from: &[i32; 8], idx: __m128i) -> __m128i { _mm_i32gather_epi32::<4>(from.as_ptr(), idx) }
 
-// What may stand in a place has one way to ask for it, so nobody leaves a part of it out. Here somebody did, in each of these (`adapters/tasks/found-arms2`)
+// What may stand in a place has one way to ask for it, so nobody leaves a part of it out. Here somebody did, in each of these
 // Functions that come out of a list together with others, or that change their places. `p_`: nobody here knows what gets called, so that's `open`. `y_`: kept
 fn quiet() {}
 type Q = fn();

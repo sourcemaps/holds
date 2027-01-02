@@ -73,7 +73,7 @@ struct linked { struct linked *next; int *val; code run; };
 int linked_up(int n) { int v0 = 3, v1 = 3, v2 = 3, out = 3; struct linked a, b, c; for (int i = 0; i < n; i++) { a = (struct linked){&b, &v0, days}; b = (struct linked){&c, &v1, days}; c = (struct linked){0, &v2, days}; out = a.run(*a.next->next->val); } return out; } //= ok
 int linked_up_wrong(int n) { int v0 = 3, v1 = 3, v2 = 13, out = 3; struct linked a, b, c; for (int i = 0; i < n; i++) { a = (struct linked){&b, &v0, days}; b = (struct linked){&c, &v1, days}; c = (struct linked){0, &v2, days}; out = a.run(*a.next->next->val); } return out; } //= mistake
 
-// What may stand in a place has one way to ask for it (`adapters/tasks/found-arms2`). Here somebody had left a part of it out
+// What may stand in a place has one way to ask for it. Here somebody had left a part of it out
 // A number with an address in it, in a place that nobody knows, and then others get all of it
 extern void others(uintptr_t *all); extern void others_one(uintptr_t one);
 // holds: gives 0

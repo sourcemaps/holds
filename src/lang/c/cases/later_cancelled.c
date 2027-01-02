@@ -11,5 +11,5 @@ void by_testcancel(void) { pthread_testcancel(); } //= open
 void by_state(void) { pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, 0); } //= open
 // holds: uses threads
 void by_type(void) { pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, 0); } //= open
-// holds: uses threads
+// holds: uses threads, exit
 void by_cancel(void) { pthread_cancel(pthread_self()); } //= open

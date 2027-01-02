@@ -9,7 +9,8 @@ use super::room::Sizes;
 use super::rounds::{Asked, By, Crate, Debug, NO_KIND, OF_TRAIT, Rounds, Where};
 use super::share;
 use super::units::{Heads, Places, is_check, is_default, is_later, limit_later};
-use crate::core::form::{Is, Math, Step, SymId, Text, Type, Unit, Val, What, Who};
+use crate::core::check::in_parallel;
+use crate::core::form::{Is, Math, SymId, Text, Type, Unit, Val, What, Who};
 use crate::core::needs::{vals_at_end, vals_of};
 use crate::core::program::names_in;
 use crate::core::rules::names_of;
@@ -331,7 +332,7 @@ fn used_elsewhere(one: &Crate<'_>, left_out: &[(Arc<Read>, Text)]) -> FxHashSet<
 
 /// Each piece has a `vtable.0` of its own.
 fn name_among(number: usize, unit: &Unit, one: SymId) -> Text {
-    let symbol = &unit.symbols[one as usize];
+    let symbol = &unit.symbols[one.at()];
     if symbol.is_private && matches!(symbol.is, Is::Global(_)) { format!("{number}:{}", symbol.name).into() } else { symbol.name.clone() }
 }
 
@@ -341,6 +342,40 @@ pub struct Index {
     functions: FxHashMap<Text, (usize, usize)>,
     globals: FxHashMap<Text, (usize, usize)>,
     named_by: FxHashMap<Text, Vec<Text>>,
+    /// Of each function and global in the first two.
+    about: FxHashMap<Text, InBody>,
+}
+
+/// What's asked about a body again and again. Most of them are packed, so each gets opened only once for all of that.
+#[derive(Default)]
+struct InBody {
+    names: Vec<Text>,
+    /// Those that it doesn't call itself: it gives them to others.
+    handed: Vec<Text>,
+    calls_unknown: bool,
+    calculates: bool,
+}
+
+impl InBody {
+    fn of_function(number: usize, unit: &Unit, one: &crate::core::form::Function) -> Self {
+        let (one, mut about) = (one.opened(), InBody::default());
+        names_of(&one, &mut |name| about.names.push(name_among(number, unit, name)));
+        let mut see = |val: &Val| names_in(val, &mut |name| about.handed.push(name_among(number, unit, name)));
+        for block in &one.blocks {
+            block.steps.iter().for_each(|step| vals_of(&step.what, &mut see));
+            vals_at_end(&block.end, &mut see);
+        }
+        let any = |is_one: fn(&What) -> bool| one.blocks.iter().flat_map(|one| &one.steps).any(|one| is_one(&one.what));
+        about.calls_unknown = any(|one| matches!(one, What::Call { who: Who::Value(_), .. }));
+        about.calculates = any(|one| matches!(one, What::Math { op: Math::Add | Math::Sub | Math::Mul | Math::Shl | Math::ShrU | Math::ShrS, bits: 2.., .. }));
+        about
+    }
+
+    fn of_global(number: usize, unit: &Unit, one: usize) -> Self {
+        let mut names = vec![];
+        unit.globals[one].parts.iter().for_each(|one| names_in(&one.1, &mut |name| names.push(name_among(number, unit, name))));
+        InBody { names, ..InBody::default() }
+    }
 }
 
 impl Index {
@@ -350,12 +385,20 @@ impl Index {
             unit.functions.iter().enumerate().for_each(|one| _ = functions.entry(unit.name(one.1.symbol).clone()).or_insert((number, one.0)));
             unit.globals.iter().enumerate().for_each(|one| _ = globals.entry(name_among(number, unit, one.1.symbol)).or_insert((number, one.0)));
         }
-        let mut index = Index { units, functions, globals, named_by: FxHashMap::default() };
-        let all: Vec<Text> = index.functions.keys().chain(index.globals.keys()).cloned().collect();
-        for one in all {
-            index.names_in(&one).into_iter().for_each(|name| index.named_by.entry(name).or_default().push(one.clone()));
+        // A function goes before a global of the same name
+        let all: Vec<(Text, (usize, usize), bool)> = functions.iter().map(|one| (one.0.clone(), *one.1, true)).chain(globals.iter().filter(|one| !functions.contains_key(one.0)).map(|one| (one.0.clone(), *one.1, false))).collect();
+        let parts: Vec<&[(Text, (usize, usize), bool)]> = all.chunks(1024).collect();
+        let of = |(_, (number, at), is_function): &(Text, (usize, usize), bool)| {
+            let unit = &units[*number];
+            if *is_function { InBody::of_function(*number, unit, &unit.functions[*at]) } else { InBody::of_global(*number, unit, *at) }
+        };
+        let about: Vec<InBody> = in_parallel(&parts, |part| part.iter().map(of).collect::<Vec<_>>()).into_iter().flatten().collect();
+        let mut named_by: FxHashMap<Text, Vec<Text>> = FxHashMap::default();
+        for (one, about) in std::iter::zip(&all, &about) {
+            about.names.iter().for_each(|name| named_by.entry(name.clone()).or_default().push(one.0.clone()));
         }
-        index
+        let about = std::iter::zip(all, about).map(|(one, about)| (one.0, about)).collect();
+        Index { units, functions, globals, named_by, about }
     }
 
     pub fn has(&self, function: &Text) -> bool {
@@ -368,29 +411,13 @@ impl Index {
 
     /// What this function or global names.
     pub fn names_in(&self, one: &Text) -> Vec<Text> {
-        let mut found = vec![];
-        if let Some(at) = self.functions.get(one) {
-            let unit = &self.units[at.0];
-            names_of(&unit.functions[at.1], &mut |name| found.push(name_among(at.0, unit, name)));
-        } else if let Some(at) = self.globals.get(one) {
-            let unit = &self.units[at.0];
-            unit.globals[at.1].parts.iter().for_each(|one| names_in(&one.1, &mut |name| found.push(name_among(at.0, unit, name))));
-        }
-        found
+        self.about.get(one).map_or(vec![], |one| one.names.clone())
     }
 
     /// What somebody can call without saying its name: it stands in some global, such as a table for something `dyn`, or a function gives it to others.
     pub fn handed(&self) -> FxHashSet<Text> {
-        let mut found: FxHashSet<Text> = self.globals.keys().flat_map(|one| self.names_in(one)).collect();
-        for (number, one) in self.functions.values() {
-            let unit = &self.units[*number];
-            let mut see = |val: &Val| names_in(val, &mut |name| _ = found.insert(name_among(*number, unit, name)));
-            for block in &unit.functions[*one].blocks[..] {
-                block.steps.iter().for_each(|step| vals_of(&step.what, &mut see));
-                vals_at_end(&block.end, &mut see);
-            }
-        }
-        found
+        let of_globals = self.globals.keys().filter_map(|one| self.about.get(one)).flat_map(|one| &one.names);
+        of_globals.chain(self.functions.keys().filter_map(|one| self.about.get(one)).flat_map(|one| &one.handed)).cloned().collect()
     }
 
     /// Is this the library's own body, or has it none here?
@@ -402,8 +429,8 @@ impl Index {
         self.functions.keys()
     }
 
-    pub fn body(&self, one: &Text) -> Option<(&Unit, &crate::core::form::Function)> {
-        self.functions.get(one).map(|at| (&*self.units[at.0], &self.units[at.0].functions[at.1]))
+    pub fn body(&self, one: &Text) -> Option<(&Unit, std::borrow::Cow<'_, crate::core::form::Function>)> {
+        self.functions.get(one).map(|at| (&*self.units[at.0], self.units[at.0].functions[at.1].opened()))
     }
 
     pub fn naming(&self, one: &Text) -> &[Text] {
@@ -417,25 +444,20 @@ impl Index {
 
     /// The functions that call something of which only the running program knows what it is.
     pub fn calling_unknown(&self) -> impl Iterator<Item = &Text> {
-        let calls = |at: &(usize, usize)| self.units[at.0].functions[at.1].blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Call { who: Who::Value(_), .. }));
-        self.functions.iter().filter(move |one| calls(one.1)).map(|one| one.0)
+        self.functions.keys().filter(|one| self.about[*one].calls_unknown)
     }
 
     /// Functions outside of Rust's own library that calculate something. In a debug build that's a panic if the result is too big.
     pub fn calculating(&self) -> impl Iterator<Item = &Text> {
-        let counts = |step: &Step| matches!(step.what, What::Math { op: Math::Add | Math::Sub | Math::Mul | Math::Shl | Math::ShrU | Math::ShrS, bits: 2.., .. });
-        self.functions.iter().filter(move |(_, at)| {
-            let (unit, one) = (&self.units[at.0], &self.units[at.0].functions[at.1]);
-            one.blocks.iter().flat_map(|one| &one.steps).any(counts) && !library::is_std_file(&unit.files[one.place.file as usize])
-        }).map(|one| one.0)
+        self.functions.keys().filter(|one| self.about[*one].calculates && !self.is_std(one))
     }
 
     /// Functions outside of Rust's own library that ask it for room for a number of things that may be anything. If it's too big, that's a panic.
     pub fn asking_for_room(&self, sizes: &Sizes) -> impl Iterator<Item = &Text> {
-        self.functions.iter().filter(move |(_, at)| {
-            let (unit, one) = (&self.units[at.0], &self.units[at.0].functions[at.1]);
-            !library::is_std_file(&unit.files[one.place.file as usize]) && sizes.asks_for_any(unit, one)
-        }).map(|one| one.0)
+        let all: Vec<(&Text, &(usize, usize))> = self.functions.iter().filter(|one| !self.is_std(one.0)).collect();
+        let parts: Vec<&[(&Text, &(usize, usize))]> = all.chunks(1024).collect();
+        let asks = |one: &&(&Text, &(usize, usize))| sizes.asks_for_any(&self.units[one.1.0], &self.units[one.1.0].functions[one.1.1].opened());
+        in_parallel(&parts, |part| part.iter().filter(asks).map(|one| one.0).collect::<Vec<_>>()).into_iter().flatten()
     }
 
     /// Everything that names one of these, or something else that gets to one of them. `counts`: whether what the first one names, the second one, says anything about it.
@@ -555,7 +577,7 @@ impl BinIndex {
             if let Some(&(u, f)) = self.funcs.get(&sym) {
                 let (unit, fun) = (&self.units[u], &self.units[u].functions[f]);
                 let mut ok = true;
-                names_of(fun, &mut |id| ok &= visit(unit.name(id), is_root, &mut todo, &mut seen));
+                names_of(&fun.opened(), &mut |id| ok &= visit(unit.name(id), is_root, &mut todo, &mut seen));
                 if !ok {
                     return false;
                 }
@@ -691,7 +713,7 @@ fn made_by_macros(look: &mut Look, rounds: &Rounds<'_>, one: &Crate<'_>, (places
         one.0 = one.0.max(last).max(*line);
         one.1.push(symbol.clone());
         one.2 = one.2.take().or(hidden(at, symbol, &shown));
-        if fun.answer.is_some_and(|one| matches!(&unit.types[one as usize], Type::Choice { name, .. } if name.starts_with("{async_fn_env"))) {
+        if fun.answer.is_some_and(|one| matches!(&unit.types[one.at()], Type::Choice { name, .. } if name.starts_with("{async_fn_env"))) {
             let bodies = later.get(&path).cloned().unwrap_or_default();
             one.2 = one.2.take().or_else(|| bodies.is_empty().then(|| NOT_MADE.into()));
             one.1.extend(bodies);

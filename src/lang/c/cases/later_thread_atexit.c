@@ -7,7 +7,7 @@ static void loud(void *p) { puts("x"); }
 void setup(void) { __cxa_thread_atexit_impl(loud, 0, 0); }
 // holds: uses threads
 void by_testcancel(void) { pthread_testcancel(); } //= open
-// holds: uses threads
+// holds: uses threads, exit
 void by_exit(void) { pthread_exit(0); } //= open
-// holds: uses threads
+// holds: uses threads, exit
 void by_thrd_exit(void) { thrd_exit(0); } //= open

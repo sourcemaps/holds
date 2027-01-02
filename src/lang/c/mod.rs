@@ -1,6 +1,7 @@
 //! The language part for C: `clang` compiles each file to LLVM IR, `crate::llvm` reads that, and the text says where the lines with `holds:` stand.
 
 mod another;
+mod beyond;
 mod build;
 mod calls;
 mod clang;
@@ -12,6 +13,7 @@ mod kinds;
 mod later;
 mod leads;
 mod list;
+mod listed;
 mod lives;
 mod make;
 mod names;
@@ -31,7 +33,7 @@ mod wording;
 
 #[cfg(test)]
 pub use later::set_off_all;
-pub use later::{ABORT_HANDLED, settle_elsewhere, unnamed};
+pub use later::{ABORT_HANDLED, UNNAMED, settle_elsewhere, unnamed};
 
 use super::walk::Walk;
 use super::*;
@@ -44,6 +46,7 @@ use order::nobody_knows;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sequence::Tokens;
 use source::Read;
+use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 use types::Files;
 
@@ -97,8 +100,11 @@ struct CProject {
     built: FxHashMap<Job, Built>,
     /// Uncompiled `.c` and `.h` files of the project, and whether they have a `holds:` line.
     unused: FxHashMap<PathBuf, (Stamp, bool)>,
+    beyond: beyond::Beyond,
     /// Counts the looks.
     turn: u32,
+    /// Which glibc the compiler takes with these words. Only for one look: the next time, there may be another one.
+    libraries: Mutex<FxHashMap<Vec<String>, Arc<OnceLock<Option<Text>>>>>,
 }
 
 struct FileText {
@@ -158,6 +164,8 @@ struct Good {
     streams: Vec<streams::Trust>,
     kept: FxHashSet<(Text, u32)>,
     without: Option<String>,
+    /// See `listed::version`.
+    library: Option<Text>,
     order: order::Order,
 }
 
@@ -211,7 +219,7 @@ impl CProject {
         let root = build::clean(root);
         // clang runs somewhere else, and gets these paths
         let kept = std::path::absolute(kept).unwrap_or(kept.into());
-        CProject { files: Files::of(&root), root, library: system::bodies(&kept), kept, texts: FxHashMap::default(), built: FxHashMap::default(), unused: FxHashMap::default(), turn: 0 }
+        CProject { files: Files::of(&root), root, library: system::bodies(&kept), kept, texts: FxHashMap::default(), built: FxHashMap::default(), unused: FxHashMap::default(), beyond: Default::default(), turn: 0, libraries: Mutex::default() }
     }
 
     /// Looks again at everything that's known.
@@ -305,6 +313,11 @@ impl CProject {
         let id = whole_id(&job.id, job.build);
         let folder = Passing::new(&self.kept);
         let (files, made) = build::compile(order, job.build, &self.files, &folder.0.join("a"), &helped);
+        let glibc = made.as_ref().ok().filter(|_| !order.options.is_foreign).and_then(|made| {
+            let words = order.words(job.build);
+            let known = self.libraries.lock().unwrap_or_else(|one| one.into_inner()).entry(words).or_default().clone();
+            known.get_or_init(|| listed::version(&made.ir, &build::macros_of_library(order, job.build, &folder.0)?)).clone()
+        });
         drop(folder);
         let result = made.map(|made| {
             let readable = names::readable(&made.ir);
@@ -365,7 +378,7 @@ impl CProject {
             let order = order::Order::of(&unit, &rooms.0, &texts, &kinds::apart(&whole));
             order::drop_columns(&mut unit);
             let kept: FxHashSet<(Text, u32)> = made.kept.iter().filter_map(|one| Some((self.files.name(&one.0)?, one.1))).collect();
-            Good { asked, streams, mark: hash_bytes(made.ir.as_bytes()) ^ u64::from(watched) ^ of_left ^ kept.iter().map(|one| hash_bytes(format!("{one:?}").as_bytes())).fold(0, u64::wrapping_add), kept, order, asm: unread::by_assembler(&whole), strange, loose: self.loose(&whole, &others, &files), others, bodies: names::bodies(&whole), unit: Arc::new(unit), declared: declared.into_iter().chain(own_variables).collect(), unsaid: names::unsaid(&whole), refused: made.refused, without: made.without }
+            Good { asked, streams, library: glibc.clone(), mark: hash_bytes(made.ir.as_bytes()) ^ hash_bytes(format!("{glibc:?}").as_bytes()) ^ u64::from(watched) ^ of_left ^ kept.iter().map(|one| hash_bytes(format!("{one:?}").as_bytes())).fold(0, u64::wrapping_add), kept, order, asm: unread::by_assembler(&whole), strange, loose: self.loose(&whole, &others, &files), others, bodies: names::bodies(&whole), unit: Arc::new(unit), declared: declared.into_iter().chain(own_variables).collect(), unsaid: names::unsaid(&whole), refused: made.refused, without: made.without }
         });
         let files = files.into_iter().chain([order.file.clone()]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|one| (one, 0)).collect();
         let unread = result.is_err().then(|| unread::read(order));
@@ -520,11 +533,13 @@ impl Project for CProject {
             self.built.clear();
         }
         self.files.forget();
+        self.libraries.lock().unwrap_or_else(|one| one.into_inner()).clear();
         self.refresh();
         if changed.iter().any(|one| self.is_new(&build::clean(one))) {
             self.built.clear();
         }
         let jobs = self.build(&orders);
+        self.beyond.look(&self.root, &orders, |one| self.texts.contains_key(one), &self.kept);
         let mut broken: FxHashSet<Text> = FxHashSet::default();
         let mut builds: Vec<Vec<(&str, &Good)>> = vec![vec![]; jobs.iter().map(|one| one.build + 1).max().unwrap_or(1)];
         for job in &jobs {
@@ -562,12 +577,14 @@ impl Project for CProject {
         let mut outside = system::beside_calls();
         let what = "this is a link that leads out of the project, and nobody follows those. What's in there may belong to the program. With a `compile_commands.json`, it does";
         look.troubles.extend(closed.iter().map(|one| Trouble { file: relative(one, &self.files.base).into(), line: 0, what: what.into(), is_note: false }));
-        let anything = unread::Unread::anything();
+        let anything = unread::Unread::anything(None);
         let of_files = jobs.iter().filter_map(|one| Some((&*one.id, self.built[one].unread.as_ref()?))).chain(all.iter().map(|one| (one.1, &one.2.asm)));
-        let unread: Vec<(Option<&str>, &unread::Unread)> = of_files.map(|one| (Some(one.0), one.1)).chain(closed.first().map(|_| (None, &anything))).collect();
+        let unread: Vec<(Option<&str>, &unread::Unread)> = of_files.map(|one| (Some(one.0), one.1)).chain(closed.first().map(|_| (None, &anything))).chain(self.beyond.all().into_iter().map(|one| (None, one))).collect();
         let names::Linked { units: mut linked, made, behind, unclear, by_itself } = names::link(&all, &unread, &mut outside);
         let unread: Vec<&unread::Unread> = unread.into_iter().map(|one| one.1).collect();
-        outside.insert(names::UNREAD.into(), Outside::open("a file that doesn't compile may run something in front of `main` or behind it"));
+        let first = unread.iter().filter(|one| one.runs_around_main()).min_by_key(|one| one.beyond.is_some()).and_then(|one| one.beyond.as_ref());
+        let around = first.map_or("a file that doesn't compile may run something in front of `main` or behind it".into(), |file| beyond::why(file, "it may run something in front of `main` or behind it"));
+        outside.insert(names::UNREAD.into(), Outside::open(around));
         calls::settle(&linked, &mut outside);
         let kept = later::settle(&linked, &made, &unread, &mut outside);
         for (unit, (.., good)) in std::iter::zip(&mut linked, &all).filter(|one| !kept.has_cookies && !one.1.2.streams.is_empty()) {
@@ -576,16 +593,22 @@ impl Project for CProject {
             let all = good.streams.iter().filter(|one| one.exchanged.as_ref().is_none_or(|name| kept.exchanges && is_one(name)));
             unit.assumed.extend(all.map(|one| (unit.functions[one.function as usize].symbol, one.what.clone())));
         }
-        let exact = exact::settle(&linked, &kept, &mut outside);
-        look.bodies = Some(Arc::new(system::Without::new(self.library.clone(), exact, kept.changed.into_iter().chain(all.iter().flat_map(|one| one.2.unsaid.iter().cloned())))));
+        let mut exact = exact::settle(&linked, &kept, &mut outside);
         let limited = self.texts.values().filter_map(|one| one.read.as_ref()).flat_map(|one| &one.heads).filter(|one| !one.lines.is_empty()).map(|one| &*one.name).collect();
-        order::mark(&mut linked, &all.iter().map(|one| &one.2.order).collect::<Vec<_>>(), &outside, &self.quiet_macros(), &limited);
+        let list = listed::list_for(all.iter().map(|one| &one.2.library));
+        let at_most = list.map(|one| listed::at_most(&linked, one, &outside)).unwrap_or_default();
+        order::mark(&mut linked, &all.iter().map(|one| &one.2.order).collect::<Vec<_>>(), (&outside, &at_most), &self.quiet_macros(), &limited);
         // Up to here, each step has to stay where `Order` has seen it
         for ((unit, function), why) in unclear {
             unknown_inside(&mut Arc::make_mut(&mut linked[unit]).functions[function], &why);
         }
         names::by_itself(&mut linked, &by_itself, &mut outside);
         names::around(&mut linked, &all.iter().map(|one| (one.0, one.1)).collect::<Vec<_>>(), unread.iter().any(|one| one.runs_around_main()));
+        // Nobody but the core looks at the names after this
+        let (listed, same) = list.map(|one| listed::settle(&mut linked, one, &mut outside)).unwrap_or_default();
+        look.listed = Arc::new(listed);
+        exact.extend(same);
+        look.bodies = Some(Arc::new(system::Without::new(self.library.clone(), exact, kept.changed.into_iter().chain(all.iter().flat_map(|one| one.2.unsaid.iter().cloned())))));
         let job = |build, id: &str| self.built.get(&Job { id: id.into(), build });
         let files_of = |build, id: &str| {
             job(build, id).or(job(0, id)).into_iter().flat_map(|one| &one.files).filter_map(|one| self.files.name(&one.0)).collect()

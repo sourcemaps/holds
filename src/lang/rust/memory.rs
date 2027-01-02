@@ -5,11 +5,12 @@
 use super::build::MADE;
 use super::library::{self, Ways};
 use super::units::{plain_name, plain_names};
-use crate::core::form::{Block, Compare, End, FloatMath, Function, Is, Jump, Kind, Place, Step, SymId, Text, Unit, Val, What, Who};
+use crate::core::check::{Clock, in_parallel};
+use crate::core::form::{Block, BlockId, Compare, End, FloatMath, Function, Is, Jump, Kind, Place, Reg, Step, SymId, Text, Unit, Val, What, Who};
 use crate::core::needs::{self, vals_at_end, vals_of};
 use crate::core::program::{Fun, Program, names_in};
 use crate::core::words::Needs;
-use super::super::c::{ABORT_HANDLED, unnamed};
+use super::super::c::{ABORT_HANDLED, UNNAMED, unnamed};
 use crate::lang::{Calls, Does, Look, Outside, walk};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
@@ -170,7 +171,7 @@ fn handed_over(unit: &Unit) -> Vec<(String, Vec<SymId>, bool)> {
         let (who, name) = one.split_once(' ').unwrap_or((one, ""));
         let who = SECTIONS.iter().map(|one| one.1).find(|one| *one == who).unwrap_or("exit");
         let (mut known, mut has_more) = (vec![], true);
-        match unit.symbols.iter().position(|one| one.name.as_ref() == name).map(|at| (at as SymId, unit.symbols[at].is)) {
+        match unit.symbols.iter().position(|one| one.name.as_ref() == name).map(|at| (SymId::new(at), unit.symbols[at].is)) {
             Some((symbol, Is::Function(_))) => (known, has_more) = (vec![symbol], false),
             Some((_, Is::Global(at))) => {
                 let global = &unit.globals[at as usize];
@@ -183,9 +184,13 @@ fn handed_over(unit: &Unit) -> Vec<(String, Vec<SymId>, bool)> {
     }
     let instead_of = |name: &str| HANDED.iter().find(|(names, _)| names.contains(&name)).map(|one| one.1);
     // `syscall(13, ..)` and `dlsym(0, "atexit")`: nobody sees what gets handed over there
-    for step in unit.functions.iter().flat_map(|one| &one.blocks).flat_map(|one| &one.steps) {
-        if let What::Call { who: Who::Known(name), args, .. } = &step.what && let Some(one) = unnamed(unit, unit.name(*name), args).and_then(|one| instead_of(&one)) {
-            found.push((one.into(), vec![], true));
+    if unit.symbols.iter().any(|one| UNNAMED.contains(&&*one.name)) {
+        for blocks in unit.functions.iter().map(|one| one.blocks.opened()) {
+            for step in blocks.iter().flat_map(|one| &one.steps) {
+                if let What::Call { who: Who::Known(name), args, .. } = &step.what && let Some(one) = unnamed(unit, unit.name(*name), args).and_then(|one| instead_of(&one)) {
+                    found.push((one.into(), vec![], true));
+                }
+            }
         }
     }
     let asks: Vec<Option<&str>> = unit.symbols.iter().map(|one| instead_of(&one.name)).collect();
@@ -194,15 +199,16 @@ fn handed_over(unit: &Unit) -> Vec<(String, Vec<SymId>, bool)> {
     }
     // Whoever hands on `atexit` itself may call it with anything
     let mut handed = BTreeSet::new();
-    let mut see = |val: &Val| names_in(val, &mut |name| handed.extend(asks[name as usize]));
-    for block in unit.functions.iter().flat_map(|one| &one.blocks) {
+    let mut see = |val: &Val| names_in(val, &mut |name| handed.extend(asks[name.at()]));
+    let opened: Vec<_> = unit.functions.iter().map(|one| one.blocks.opened()).collect();
+    for block in opened.iter().flat_map(|one| one.iter()) {
         block.steps.iter().for_each(|one| vals_of(&one.what, &mut see));
         vals_at_end(&block.end, &mut see);
     }
     unit.globals.iter().flat_map(|one| &one.parts).for_each(|one| see(&one.1));
     found.extend(handed.into_iter().map(|one| (one.into(), vec![], true)));
-    for step in unit.functions.iter().flat_map(|one| &one.blocks).flat_map(|one| &one.steps) {
-        if let What::Call { who: Who::Known(name), args, .. } = &step.what && let Some(instead) = asks[*name as usize] {
+    for step in opened.iter().flat_map(|one| one.iter()).flat_map(|one| &one.steps) {
+        if let What::Call { who: Who::Known(name), args, .. } = &step.what && let Some(instead) = asks[name.at()] {
             // `signal(6, f)`, and `sigaction` gets the address of some data with a function in it. `on_exit(f, x)` hands over some data as well
             let (from, many) = match &**unit.name(*name) {
                 "atexit" | "at_quick_exit" | "pthread_atfork" => (0, usize::MAX),
@@ -212,7 +218,7 @@ fn handed_over(unit: &Unit) -> Vec<(String, Vec<SymId>, bool)> {
             };
             let which = args.first().filter(|_| instead == SIGNAL).and_then(|one| if let Val::Num(number, _) = one.0 { Some(format!("{SIGNAL}{number}")) } else { None });
             let args = args.iter().map(|one| &one.0).skip(from).take(many).filter(|one| !matches!(one, Val::Num(0 | 1, _)));
-            let is_function = |one: SymId| !matches!(unit.symbols[one as usize].is, Is::Global(_));
+            let is_function = |one: SymId| !matches!(unit.symbols[one.at()].is, Is::Global(_));
             let known: Vec<Option<SymId>> = args.map(|one| if let Val::Sym(name, 0) = one && is_function(*name) { Some(*name) } else { None }).collect();
             found.push((which.unwrap_or(instead.into()), known.iter().flatten().copied().collect(), known.contains(&None)));
         }
@@ -231,10 +237,11 @@ pub fn hand_on(units: &mut [Arc<Unit>], ways: &Ways, foreign: &[std::path::PathB
     let is_of_system = |name: &str| ways.system.contains(name) || BY_COMPILER.contains(&name);
     // A crate of the project may have any name
     let is_ours = |unit: &Arc<Unit>| unit.functions.iter().filter(|one| one.is_ours).map(|one| crate_of(unit.name(one.symbol))).collect::<BTreeSet<_>>();
-    let ours: BTreeSet<String> = units.iter().flat_map(is_ours).collect();
+    let mut clock = Clock::new();
+    let ours: BTreeSet<String> = in_parallel(units, is_ours).into_iter().flatten().collect();
     for (number, unit) in units.iter_mut().enumerate() {
         for at in 0..unit.functions.len() {
-            let symbol = &unit.symbols[unit.functions[at].symbol as usize];
+            let symbol = &unit.symbols[unit.functions[at].symbol.at()];
             let instead = match kind(&symbol.name) {
                 0 if !symbol.is_private && is_of_system(plain_name(&symbol.name)) => plain_name(&symbol.name).to_string(),
                 0 => continue,
@@ -268,6 +275,7 @@ pub fn hand_on(units: &mut [Arc<Unit>], ways: &Ways, foreign: &[std::path::PathB
             own.push(add(Arc::make_mut(unit), NOWHERE, &format!("{one} {of}T"), vec![], true));
         }
     }
+    clock.say_from(100, "    what it has of its own");
     lead_to(units, &own, ways);
 }
 
@@ -276,36 +284,49 @@ fn lead_to(units: &mut [Arc<Unit>], own: &[Text], ways: &Ways) {
     if own.is_empty() {
         return;
     }
+    let mut clock = Clock::new();
     let mut uses = uses_of(own, ways);
+    clock.say_from(100, "    what in the library uses it");
     // Channels: we say what they need, so nobody looks into their bodies
-    let mut told: FxHashSet<Text> = FxHashSet::default();
-    for unit in &*units {
+    let told: FxHashSet<Text> = in_parallel(units, |unit| {
         let is_told = |one: &&Function| !one.is_ours && library::is_told(unit.name(one.symbol), &unit.files[one.place.file as usize]);
-        told.extend(unit.functions.iter().filter(is_told).map(|one| unit.name(one.symbol).clone()));
-    }
+        unit.functions.iter().filter(is_told).map(|one| unit.name(one.symbol).clone()).collect::<Vec<_>>()
+    }).into_iter().flatten().collect();
     if !told.is_empty() {
         uses.extend(reaching(units, own, &uses).into_iter().filter(|one| told.contains(&one.0)));
     }
+    clock.say_from(100, "    which channels lead there");
     put_in(units, own, &uses);
+    clock.say_from(100, "    who calls it");
 }
 
 /// Which functions in these pieces get to which of our own ones, however far away.
 fn reaching(units: &[Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usize>>) -> FxHashMap<Text, Vec<usize>> {
     let index = super::list::Index::new(units.to_vec());
     let defined = plain_names(units);
-    let mut ends: FxHashMap<&Text, BTreeSet<usize>> = index.named().map(|one| (one, behind(one, own, uses, &defined))).filter(|one| !one.1.is_empty()).collect();
+    let named: Vec<&Text> = index.named().collect();
+    let parts: Vec<&[&Text]> = named.chunks(4096).collect();
+    let behind = in_parallel(&parts, |part| part.iter().map(|one| (*one, behind(one, own, uses, &defined))).filter(|one| !one.1.is_empty()).collect::<Vec<_>>());
+    let mut ends: FxHashMap<&Text, BTreeSet<usize>> = behind.into_iter().flatten().collect();
     let mut found: FxHashMap<Text, Vec<usize>> = FxHashMap::default();
-    for (unit, one) in units.iter().flat_map(|unit| unit.functions.iter().map(move |one| (unit, one))) {
-        let copies = copies(one);
-        let all: Vec<usize> = (0..own.len()).filter(|at| copies(instead(&own[*at]))).collect();
-        if !all.is_empty() {
-            ends.entry(unit.name(one.symbol)).or_default().extend(&all);
-            found.entry(unit.name(one.symbol).clone()).or_default().extend(all);
-        }
+    let copying = in_parallel(units, |unit| {
+        let of = |one: &Function| {
+            let one = one.opened();
+            let copies = copies(&one);
+            (0..own.len()).filter(|at| copies(instead(&own[*at]))).collect::<Vec<usize>>()
+        };
+        unit.functions.iter().map(|one| (one.symbol, of(one))).filter(|one| !one.1.is_empty()).collect::<Vec<_>>()
+    });
+    for (unit, (symbol, all)) in std::iter::zip(units, copying).flat_map(|(unit, all)| all.into_iter().map(move |one| (unit, one))) {
+        ends.entry(unit.name(symbol)).or_default().extend(&all);
+        found.entry(unit.name(symbol).clone()).or_default().extend(all);
     }
-    for at in 0..own.len() {
-        let of_this = ends.iter().filter(|one| one.1.contains(&at)).map(|one| *one.0);
-        index.leading_to(of_this, |_, _| true).into_iter().filter(|one| index.has(one)).for_each(|one| found.entry(one.clone()).or_default().push(at));
+    let above = in_parallel(&(0..own.len()).collect::<Vec<_>>(), |at| {
+        let of_this = ends.iter().filter(|one| one.1.contains(at)).map(|one| *one.0);
+        index.leading_to(of_this, |_, _| true).into_iter().filter(|one| index.has(one)).collect::<Vec<_>>()
+    });
+    for (at, all) in above.into_iter().enumerate() {
+        all.into_iter().for_each(|one| found.entry(one.clone()).or_default().push(at));
     }
     found
 }
@@ -318,12 +339,11 @@ fn instead(own: &str) -> &str {
 /// Which functions of the library may get to which of our own ones.
 fn uses_of(own: &[Text], ways: &Ways) -> FxHashMap<Text, Vec<usize>> {
     let mut uses: FxHashMap<Text, Vec<usize>> = FxHashMap::default();
+    // Several pieces may have the same one
+    let kinds: Vec<&str> = own.iter().map(|one| instead(one)).filter(|one| !is_last(one)).collect::<BTreeSet<_>>().into_iter().collect();
+    let found: FxHashMap<&str, _> = kinds.iter().copied().zip(in_parallel(&kinds, |instead| ways.leading_to(|name| gets_to(name, instead)))).collect();
     for (at, one) in own.iter().enumerate() {
-        let instead = instead(one);
-        if is_last(instead) {
-            continue;
-        }
-        ways.leading_to(|name| gets_to(name, instead)).into_iter().for_each(|name| uses.entry(name).or_default().push(at));
+        found.get(instead(one)).into_iter().flatten().for_each(|name| uses.entry(name.clone()).or_default().push(at));
     }
     // How a thread begins only counts as `threads`, but the project's own ones do run there
     let is_asking = |one: &str| one.contains("env") && ["std::env::_var_os", "std::sys::env::", "std::sys::pal::unix::os::getenv"].iter().any(|what| library::path_of(one).starts_with(what));
@@ -374,9 +394,9 @@ fn copies(one: &Function) -> impl Fn(&str) -> bool + use<> {
 fn goes_round(one: &Function) -> bool {
     let next = |at: usize| -> Vec<usize> {
         match &one.blocks[at].end {
-            End::Goto(to) => vec![to.to as usize],
-            End::If { yes, no, .. } => vec![yes.to as usize, no.to as usize],
-            End::Switch { cases, other, .. } => cases.iter().map(|one| one.1.to as usize).chain([other.to as usize]).collect(),
+            End::Goto(to) => vec![to.to.at()],
+            End::If { yes, no, .. } => vec![yes.to.at(), no.to.at()],
+            End::Switch { cases, other, .. } => cases.iter().map(|one| one.1.to.at()).chain([other.to.at()]).collect(),
             _ => vec![],
         }
     };
@@ -402,7 +422,8 @@ fn goes_round(one: &Function) -> bool {
 /// Calls them wherever somebody may get there. `uses`: for names of functions, the places in `own`.
 fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usize>>) {
     let defined = plain_names(&*units);
-    for unit in units {
+    // Each piece only has to do with itself
+    let wanted = in_parallel(units, |unit| {
         let of = |name: &Text| behind(name, own, uses, &defined);
         let direct: Vec<BTreeSet<usize>> = unit.symbols.iter().map(|one| of(&one.name)).collect();
         // A table of functions has the one in it that drops something
@@ -413,7 +434,7 @@ fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usiz
                 if let Is::Global(global) = one.is {
                     let mut all = std::mem::take(&mut inside[at]);
                     let before = all.len();
-                    unit.globals[global as usize].parts.iter().for_each(|one| names_in(&one.1, &mut |name| all.extend(&inside[name as usize])));
+                    unit.globals[global as usize].parts.iter().for_each(|one| names_in(&one.1, &mut |name| all.extend(&inside[name.at()])));
                     has_new |= all.len() > before;
                     inside[at] = all;
                 }
@@ -425,8 +446,9 @@ fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usiz
             if [OWN, ASKED].iter().any(|one| name.starts_with(one)) || kind(name) > 0 {
                 continue;
             }
+            let one = one.opened();
             // What runs before `main`, and what the compiler makes out of a loop
-            let copies = copies(one);
+            let copies = copies(&one);
             let is_main = |at: &usize| one.is_ours && instead(&own[*at]) == "main" && gets_to(name, "main");
             let mut seen: BTreeSet<usize> = (0..own.len()).filter(|at| is_main(at) || copies(instead(&own[*at]))).collect();
             if !seen.is_empty() && !one.blocks.is_empty() {
@@ -435,7 +457,7 @@ fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usiz
             for (at, block) in one.blocks.iter().enumerate() {
                 for step in 0..=block.steps.len() {
                     let mut found = BTreeSet::new();
-                    let mut see = |val: &Val| names_in(val, &mut |name| found.extend(&inside[name as usize]));
+                    let mut see = |val: &Val| names_in(val, &mut |name| found.extend(&inside[name.at()]));
                     match block.steps.get(step) {
                         Some(said) => vals_of(&said.what, &mut see),
                         None => vals_at_end(&block.end, &mut see),
@@ -443,7 +465,7 @@ fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usiz
                     if let Some(Step { what: What::Call { who: Who::Known(name), args, .. }, .. }) = block.steps.get(step) {
                         // `raise(12)` never gets to what's there for number 10
                         let which = SENDS.iter().find(|one| *one.0 == **unit.name(*name)).and_then(|one| if let Val::Num(number, _) = args.get(one.1)?.0 { Some(number) } else { None });
-                        found.extend(direct[*name as usize].iter().filter(|at| which.is_none_or(|one| !instead(&own[**at]).starts_with(SIGNAL) || hears(instead(&own[**at]), one))));
+                        found.extend(direct[name.at()].iter().filter(|at| which.is_none_or(|one| !instead(&own[**at]).starts_with(SIGNAL) || hears(instead(&own[**at]), one))));
                     }
                     let new: Vec<usize> = found.into_iter().filter(|one| seen.insert(*one)).collect();
                     if !new.is_empty() {
@@ -452,13 +474,14 @@ fn put_in(units: &mut [Arc<Unit>], own: &[Text], uses: &FxHashMap<Text, Vec<usiz
                 }
             }
         }
-        if wanted.is_empty() {
-            continue;
-        }
+        wanted
+    });
+    for (unit, wanted) in std::iter::zip(units, wanted).filter(|one| !one.1.is_empty()) {
         let unit = Arc::make_mut(unit);
         for (number, at, step, all) in wanted.into_iter().rev() {
             let calls: Vec<SymId> = all.into_iter().map(|one| unit.symbol(&own[one])).collect();
             let one = &mut unit.functions[number];
+            one.blocks.open();
             let place = one.blocks[at].steps.get(step).map_or(one.place, |one| one.place);
             one.blocks[at].steps.splice(step..step, calls.into_iter().map(|name| call(place, name)));
         }
@@ -474,6 +497,10 @@ pub fn tell(look: &mut Look) {
     let funs: Vec<Fun> = asked.iter().map(|one| one.0).collect();
     let mark = super::plan::hash(asked.iter().map(|one| &*one.1).collect::<Vec<_>>().concat().as_bytes());
     let mut known = vec![(Needs::NOTHING, None); asked.len()];
+    // The search goes from these to whatever they lead to
+    if !asked.is_empty() {
+        super::open_what(&mut look.units, |unit, one| unit.name(one.symbol).starts_with(ASKED));
+    }
     while !asked.is_empty() {
         let table = Arc::make_mut(&mut look.outside);
         table.insert(MAYBE.into(), library::of_memory(Does::Room { size: 0, is_zero: false, may_fail: true }));
@@ -507,14 +534,15 @@ fn called_by(unit: &Unit, at: usize, ours: &BTreeSet<String>) -> (Vec<SymId>, bo
     if kind(unit.name(itself)) == 0 {
         return (vec![itself], false, false);
     }
-    let steps = unit.functions[at].blocks.iter().flat_map(|one| &one.steps);
+    let blocks = unit.functions[at].blocks.opened();
+    let steps = blocks.iter().flat_map(|one| &one.steps);
     let all: Vec<Option<SymId>> = steps.filter_map(|one| if let What::Call { who, .. } = &one.what { Some(if let Who::Known(name) = who { Some(*name) } else { None }) } else { None }).collect();
     let is_plain = |one: &SymId| Some(crate_of(unit.name(*one))).is_some_and(|one| PLAIN.contains(&&*one) && !ours.contains(&one));
     // It writes down size and alignment first
     let is_layout = |one: &SymId| library::path_of(unit.name(*one)).starts_with("core::alloc::layout::");
     let is_all_plain = all.iter().flatten().any(is_plain) && all.iter().all(|one| one.as_ref().is_some_and(|one| is_plain(one) || is_layout(one)));
     // A call of who knows whom, or assembly
-    let has_more = all.contains(&None) || unit.functions[at].blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Unknown { .. }));
+    let has_more = all.contains(&None) || blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Unknown { .. }));
     (all.into_iter().flatten().filter(|one| !is_plain(one)).collect(), is_all_plain, has_more)
 }
 
@@ -523,12 +551,12 @@ const NOWHERE: Place = Place { file: 0, line: 0 };
 /// A function that may do what the project's own one does, or not: nobody knows whether it gets that far. Its name comes back.
 fn add(unit: &mut Unit, place: Place, behind: &str, called: Vec<SymId>, has_more: bool) -> Text {
     let (name, told) = (Text::from(format!("{OWN}{behind}")), unit.symbol(&format!("{TOLD}{behind}")));
-    let to = |to| Jump { to, with: vec![] };
+    let to = |to| Jump { to: BlockId::new(to), with: vec![] };
     // A proof looks at both ways, but an example always gets its room, so what's certain without us stays certain
-    let asks_for_room = What::Call { to: Some(0), kind: Kind::Address, who: Who::Known(unit.symbol(MAYBE)), args: vec![(Val::Num(1, 64), Kind::Num(64))], if_crash: None };
-    let is_null = What::Compare { to: 1, op: Compare::Equal, bits: 64, a: Val::Reg(0), b: Val::Num(0, 64) };
+    let asks_for_room = What::Call { to: Some(Reg::new(0)), kind: Kind::Address, who: Who::Known(unit.symbol(MAYBE)), args: vec![(Val::Num(1, 64), Kind::Num(64))], if_crash: None };
+    let is_null = What::Compare { to: Reg::new(1), op: Compare::Equal, bits: 64, a: Val::Reg(Reg::new(0)), b: Val::Num(0, 64) };
     let first = [asks_for_room, is_null].map(|what| Step { place, what }).into();
-    let either = End::If { when: Val::Reg(1), yes: to(1), no: to(2) };
+    let either = End::If { when: Val::Reg(Reg::new(1)), yes: to(1), no: to(2) };
     let block = |steps, end| Block { params: vec![], steps, end };
     let more = What::Unknown { to: None, kind: Kind::Nothing, why: "runs a function that was handed over for that, and nobody can see which one".into(), is_harmless: false };
     let asks = called.into_iter().map(|one| call(place, one)).chain(has_more.then_some(Step { place, what: more }));

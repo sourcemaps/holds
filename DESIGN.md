@@ -7,13 +7,14 @@ A **core** that knows no language, **readers** that turn a compiler's output int
              └─ functions, lines, words of the source ───────┴─► core ─► answers
 ```
 
-Everything crosses the border as plain data (`lang::Look`). The core never calls a compiler and never looks at a name to find out what something is.
+Everything crosses the border as plain data (`Look`, in `src/core/look.rs`). The core imports nothing from a language part or a reader, and a test holds it to that. It never calls a compiler and never looks at a name to find out what something is.
 
 ## The core (`src/core/`)
 - **`form`**: functions, blocks, registers. Whole numbers with 1 to 128 bits, decimals with 32 or 64, addresses. Memory is bytes, and the reader chooses where a field lies.
   What a sum does that's too big stands in the sum itself: it wraps, it crashes, or it's undefined. What a reader can't express is `Unknown` with a reason.
 - **`needs`**: who mentions whom, down to the functions outside of the program. *Whoever mentions a function has its needs*, whether it calls it, stores it or hands it on. A function is *open*
   if it calls code that came to it from outside: out of an input, or out of something that others may change. For that, each value is followed back to where it came from.
+  What a list says about a function of the library (`lang/lists.rs`) counts beside what's found in its body, and a proof hears of it where the body doesn't show it.
 - **`run`**: executes the form with unknown values, one path after the other. `facts` decides what can be true on a path: ranges first, then trying all values, then Z3.
   What a loop changes becomes unknown again, except for guesses that one more round proves. A mistake is run again with real numbers before it's called one.
 - **`work`**: each proof may do a fixed amount of work, and everything in it counts what it does: steps, facts, terms, memory, loops, circles, and what the solver does. If it's used up, whatever is still

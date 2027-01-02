@@ -8,7 +8,10 @@ use super::watch::Watched;
 use crate::core::saved::{keep_text, kept_text};
 use crate::lang::walk;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 /// The use that everything else comes from: its file as the compiler calls it, and its line.
 pub type Origin = (String, u32);
@@ -26,29 +29,7 @@ impl Origins {
     /// Asks the compiler, if nobody has done that since the crate was compiled. Nothing: it doesn't say.
     pub fn new(how: &How<'_>) -> Option<Self> {
         // Each compilation empties this folder
-        let folder = how.pieces();
-        let file = folder.join("origins");
-        let text = kept_text(&file).or_else(|| {
-            let ask = |what: &str, name: &str| {
-                let (out, mut command) = (folder.join(name), how.again()?);
-                command.args([&format!("-Zunpretty={what}"), "-Zverbose-internals", "-o"]).arg(&out);
-                let done = Watched::writing(&[&out], &|| how.size_of_sources()).output(&mut command);
-                // It still can be read. Nobody finds it any more, whatever happens next
-                let file = walk::open(&out).ok().filter(|_| done.is_ok_and(|one| one.status.success()));
-                let _ = std::fs::remove_file(&out);
-                file
-            };
-            let (marks, tree) = std::thread::scope(|scope| {
-                let tree = scope.spawn(|| ask("hir-tree", "tree"));
-                (ask("expanded,hygiene", "marks"), tree.join().ok().flatten())
-            });
-            let mut all = vec![];
-            marks?.take(MADE).read_to_end(&mut all).ok()?;
-            // The tree has a hundred times as much text as the source, so it isn't read as a whole
-            let text = digest(&String::from_utf8_lossy(&all), tree?).ok()?;
-            let _ = keep_text(how.kept, &file, &text);
-            Some(text)
-        })?;
+        let text = kept_text(&how.pieces().join("origins")).or_else(|| ask(how, &AtomicBool::new(false)))?;
         let mut lines = text.lines();
         let mut found = Origins { id: lines.next()?.into(), mark: super::plan::hash(text.as_bytes()), all: FxHashMap::default() };
         for one in lines {
@@ -82,6 +63,68 @@ impl Origins {
     pub fn is_own(&self, path: &Defined) -> bool {
         format!("{:016x}", path.id).starts_with(&self.id)
     }
+}
+
+/// What to ask the compiler besides, while it builds this crate: its trees, if they were needed the last time. They take longer than all the rest. `is_over`: nobody needs them any more, because something in there doesn't compile.
+pub fn ask_early(how: &How<'_>, is_over: &AtomicBool) {
+    if asked_before(how).is_file() {
+        ask(how, is_over);
+    }
+}
+
+/// Then the next build doesn't ask early either.
+pub fn not_needed(how: &How<'_>) {
+    let _ = std::fs::remove_file(asked_before(how));
+}
+
+/// It's there if the trees of this build were needed.
+fn asked_before(how: &How<'_>) -> PathBuf {
+    how.pieces().with_extension("asks")
+}
+
+fn ask(how: &How<'_>, is_over: &AtomicBool) -> Option<String> {
+    let folder = how.pieces();
+    let ask = |what: &str, name: &str| {
+        let (out, mut command) = (folder.join(name), how.again()?);
+        command.args([&format!("-Zunpretty={what}"), "-Zverbose-internals", "-o"]).arg(&out);
+        let done = Watched::writing(&[&out], &|| how.size_of_sources()).until(is_over).output(&mut command);
+        // It still can be read. Nobody finds it any more, whatever happens next
+        let file = walk::open(&out).ok().filter(|_| done.is_ok_and(|one| one.status.success()));
+        let _ = std::fs::remove_file(&out);
+        file
+    };
+    let mut marks = vec![];
+    ask("expanded,hygiene", "marks")?.take(MADE).read_to_end(&mut marks).ok()?;
+    let marks = String::from_utf8_lossy(&marks);
+    // That's the whole crate after all macros, with each place where one of them was used. So where it's the same, the trees say the same about the functions: after a change somewhere else, and in a debug build, where nearly always
+    // only a `true` stands for a `false` in each `debug_assert!`
+    let (number, shared) = (format!("{:016x}", super::plan::hash(without_answers(&marks).as_bytes())), how.kept.join("ir").join(format!("{}.origins", how.call.stem)));
+    let known = kept_text(&shared).and_then(|one| Some(one.strip_prefix(&number)?.strip_prefix('\n')?.to_string()));
+    let text = known.or_else(|| {
+        let _ = std::fs::write(asked_before(how), "");
+        // The tree has a hundred times as much text as the source, so it isn't read as a whole
+        let text = digest(&marks, ask("hir-tree", "tree")?).ok()?;
+        // The debug build comes later, and looks for the other one's
+        let _ = if how.is_debug { Ok(()) } else { keep_text(how.kept, &shared, &format!("{number}\n{text}")) };
+        Some(text)
+    })?;
+    let _ = keep_text(how.kept, &folder.join("origins"), &text);
+    Some(text)
+}
+
+/// The same for each `true` and `false`.
+fn without_answers(text: &str) -> String {
+    let is_part = |one: u8| one.is_ascii_alphanumeric() || one == b'_';
+    let (mut out, mut from) = (String::with_capacity(text.len()), 0);
+    for (at, word) in text.match_indices("true").chain(text.match_indices("false")).collect::<BTreeMap<_, _>>() {
+        let (before, behind) = (at.checked_sub(1).map(|one| text.as_bytes()[one]), text.as_bytes().get(at + word.len()).copied());
+        if !before.is_some_and(is_part) && !behind.is_some_and(is_part) {
+            out += &text[from..at];
+            out += "either";
+            from = at + word.len();
+        }
+    }
+    out + &text[from..]
 }
 
 /// A line for each function that a macro has written: its path, the file and the line. `marks`: what the compiler says about macros. `tree`: all that there is.

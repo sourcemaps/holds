@@ -3,7 +3,7 @@
 usage: liar.py HOW TOLD KEPT HOLDS... check|serve ...
 KEPT is a folder with what the real one has said to the same question about the same files: `record` puts it there, and all the others take it from there, so only `record` needs the real one. They're real programs all the
 same: one that gets killed is really killed. TOLD is a file that gets made as soon as the lie changes something: nobody can notice a lie that says the truth."""
-import hashlib, json, os, re, signal, subprocess, sys, threading, time
+import collections, hashlib, json, os, re, signal, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import judge
 
@@ -62,11 +62,11 @@ def random_(said):
         if one.get("promise") == "kept": one.update(promise="broken", needs=["random"])
     return said, None
 def one_open(said):
-    """It knows nothing about one piece of the language, and all the rest well. `own.py` says which one: a piece of text that only stands where that is used."""
-    texts, where = {}, re.compile(os.environ.get("KIT_BLIND") or "nobody says what")
+    """It knows nothing about one piece of the language, and all the rest well. `own.py` says which one: a piece of text that only stands where that is used. What a function calls stands right above it, and has no line of its own."""
+    texts, where = {}, re.compile(os.environ.get("KIT_BLIND") or "nobody says what"); ends = collections.defaultdict(list); [ends[one["file"]].append(one["last"]) for one in functions(said) if "promise" in one]
     def has(one):
         if one["file"] not in texts: texts[one["file"]] = open(one["file"], errors="replace").read().split("\n") if os.path.exists(one["file"]) else []
-        return where.search("\n".join(texts[one["file"]][one["first"] - 1:one["last"]]))
+        return where.search("\n".join(texts[one["file"]][max([end for end in ends[one["file"]] if end < one["first"]] or [0]):one["last"]]))
     return [open_([one])[0][0] if one.get("function") and has(one) else one for one in said], None
 def no_notes(said): return functions(said), None
 def no_project(said): """It doesn't say which project a file belongs to."""; [one.pop("project", None) for one in said]; return said, None

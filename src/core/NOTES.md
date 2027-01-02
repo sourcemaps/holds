@@ -121,7 +121,7 @@ one function, the result is its `Handing`, and `find_open` goes from below until
 - **Numbers can be addresses.** `NUMBER` is one that others may have chosen. It's no danger until somebody makes an address of it: `MADE` if the project does it, and then it counts at once (`BY_OURS`). If the library does it (`MADE_AS_IT_CAME`,
   or `MADE` without `BY_OURS`), whoever hands the number over knows whether it's one, so the caller decides (`makes`).
 - Something new inside something new has one room for all of it (`new_in`), so it isn't known by its place.
-- `HOLDS_TIMES=1` says how long each step takes. On this repository (10,000 functions) the search takes about 2 seconds, and before `core-ready-7` it took 7 to 9.
+- `HOLDS_TIMES=1` says how long each step takes. On this repository (10,000 functions) the search takes about 2 seconds, and before `core-ready-7` it took 7 to 9. Also how long each cargo and compiler took and when it began, and the work of all threads on reading what they wrote.
 
 ## What a function may call, when others can change it: the fourth attempt
 Written before the code. Until the tag `core-others-try-4`, `needs.rs` is still the third attempt, and the section above is about that one. Details and open questions: `DRAFT.md`.

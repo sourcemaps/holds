@@ -30,10 +30,47 @@ pub enum Inside {
 /// The same text with blanks in place of comments and texts, and every line stays where it was. Where a text has code in it, as in F#'s `$"{f 3}"`, that one stays.
 /// Nobody here really understands the language, so if something in there has no end, it all counts as code: then there's a word too many, and never one too few.
 pub fn code_of(text: &str, how: &Notation) -> String {
-    blanked(text, how).unwrap_or_else(|| text.to_string())
+    blanked(text, how, None).unwrap_or_else(|| text.to_string())
 }
 
-fn blanked(text: &str, how: &Notation) -> Option<String> {
+/// From where to where each comment goes. None at all if nobody can tell.
+#[cfg(test)]
+pub fn comments_of(text: &str, how: &Notation) -> Vec<(usize, usize)> {
+    let mut found = vec![];
+    blanked(text, how, Some(&mut found));
+    found
+}
+
+/// The text with each `\u002f` as the letter that it means, as Java reads it before anything else, and for each byte of it the line where it stands. A line that ends that way is no new line for anybody's numbers.
+/// `None` if there's nothing like it: then the lines are those of the text.
+#[cfg(test)]
+pub fn without_escapes(text: &str) -> (String, Option<Vec<u32>>) {
+    if !text.contains("\\u") {
+        return (text.into(), None);
+    }
+    let (mut found, mut lines, mut line, mut at) = (String::with_capacity(text.len()), Vec::with_capacity(text.len()), 1, 0);
+    while let Some(one) = text[at..].chars().next() {
+        let rest = &text[at + one.len_utf8()..];
+        let digits = rest.trim_start_matches('u');
+        let number = if one == '\\' && digits.len() < rest.len() { digits.get(..4).and_then(|one| u32::from_str_radix(one, 16).ok()) } else { None };
+        let (meant, long) = match number {
+            Some(10) => ("\r".into(), 5 + rest.len() - digits.len()),
+            // Half of a letter that needs two of them is none by itself, and no mark either
+            Some(number) => (char::from_u32(number).unwrap_or('?').to_string(), 5 + rest.len() - digits.len()),
+            None if one == '\\' && rest.starts_with('\\') => ("\\\\".into(), 2),
+            None => (one.to_string(), one.len_utf8()),
+        };
+        lines.extend(std::iter::repeat_n(line, meant.len()));
+        line += u32::from(one == '\n');
+        found += &meant;
+        at += long;
+    }
+    (found, Some(lines))
+}
+
+/// `comments`: whoever wants to know where they are. Only then, a text of F# such as `@"a ""\"` and a name of Rust such as `x@"a"` are read as the language reads them. `code_of` still takes them for something else, which waits
+/// for the planned round of repairs.
+fn blanked(text: &str, how: &Notation, mut comments: Option<&mut Vec<(usize, usize)>>) -> Option<String> {
     let all = text.as_bytes();
     let mut code = all.to_vec();
     let begins = |at: usize, what: &str| all[at..].starts_with(what.as_bytes());
@@ -53,9 +90,10 @@ fn blanked(text: &str, how: &Notation) -> Option<String> {
                 _ => at + 1,
             }
         } else if let Some((mark, inside)) = how.texts.iter().find(|one| begins(at, one.0)) {
-            let before = text[..at].trim_end_matches(['$', '@']);
+            // In F#, and nowhere else: in Rust, `x@"a"` is a name for what has just been found
+            let before = if how.comment.0 == "(*" || comments.is_none() { text[..at].trim_end_matches(['$', '@']) } else { &text[..at] };
             let (has_code, is_as_it_is) = (text[before.len()..at].contains('$'), text[before.len()..at].contains('@'));
-            let end = end_of_text(all, at, mark, if is_as_it_is { Inside::Raw } else { *inside })?;
+            let end = if is_as_it_is && *mark == "\"" && comments.is_some() { end_of_verbatim(all, at)? } else { end_of_text(all, at, mark, if is_as_it_is { Inside::Raw } else { *inside })? };
             if has_code {
                 at = end;
                 continue;
@@ -65,6 +103,9 @@ fn blanked(text: &str, how: &Notation) -> Option<String> {
             at += 1;
             continue;
         };
+        if let Some(comments) = comments.as_mut().filter(|_| begins(at, "//") || begins(at, how.comment.0)) {
+            comments.push((at, end));
+        }
         code[at..end].iter_mut().filter(|one| **one != b'\n').for_each(|one| *one = b' ');
         at = end;
     }
@@ -95,6 +136,19 @@ fn end_of_comment(all: &[u8], from: usize, how: &Notation) -> Option<usize> {
             (at, depth) = (at + begin.len(), depth + 1);
         } else {
             at += 1;
+        }
+    }
+    None
+}
+
+/// `@"C:\\a ""b"" c\"`: no `\` counts, and two marks are one that belongs to the text.
+fn end_of_verbatim(all: &[u8], from: usize) -> Option<usize> {
+    let mut at = from + 1;
+    while at < all.len() {
+        match (all[at], all.get(at + 1)) {
+            (b'"', Some(b'"')) => at += 2,
+            (b'"', _) => return Some(at + 1),
+            _ => at += 1,
         }
     }
     None

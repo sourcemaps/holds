@@ -75,7 +75,7 @@ static struct slot third = {"x", quiet};
 static void *leaves(void *p) { pthread_exit(&third); }
 // holds: uses threads, waits
 void gets_it_from_a_thread(void) { pthread_t t; void *got = 0; pthread_create(&t, 0, leaves, 0); pthread_join(t, &got); ((struct slot *)got)->f = loud; third.f(); } //= open
-// holds: uses nothing
+// holds: uses computer
 void as_a_size(void) { struct slot s = {"x", quiet}; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setguardsize(&a, (size_t)&s); size_t n; pthread_attr_getguardsize(&a, &n); ((struct slot *)n)->f = loud; s.f(); } //= open
 
 // The bytes of an address, turned round and back

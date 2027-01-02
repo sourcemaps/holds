@@ -4,7 +4,7 @@
 use super::check::{BROKE_DOWN, Clock};
 use super::circles::Circles;
 use super::facts::Found;
-use super::form::{BlockId, Field, HIDDEN_CODE, Kind, Part, Reg, SymId, Text, Type, TypeId, What, Who, behind, parts_of};
+use super::form::{BlockId, Field, HIDDEN_CODE, Kind, Part, Reg, SymId, Text, Type, TypeId, behind, parts_of};
 use super::loops;
 use super::memory::{Atom, Memory, NEVER_SET, Source, Value, Way, shown};
 use super::program::{Fun, Target};
@@ -16,7 +16,7 @@ use super::view::{Here, Proofs, Right, Still, View, World};
 use super::words::Needs;
 use super::work::{self, TOO_LONG};
 use crate::alone;
-use crate::lang::Listed;
+use super::look::Listed;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +191,7 @@ impl Checks {
     }
 
     pub fn forbids(&self, needs: Needs) -> bool {
-        needs.0 & self.forbidden.0 != 0
+        needs.meets(self.forbidden)
     }
 
     pub fn forbids_something(&self) -> bool {
@@ -331,7 +331,7 @@ impl<'p> About<'p> {
         let why = || Verdict::Unsure(why.into());
         let sites = view.all_of(at).flat_map(|one| view.sites(one));
         let limits = &view.listed(at).limits;
-        let answers = (0..limits.len()).filter(|one| limits[*one].on == crate::lang::On::Answer);
+        let answers = (0..limits.len()).filter(|one| limits[*one].on == super::look::On::Answer);
         Proof::new(answers.map(|one| (one, why())).collect(), sites.map(|one| (one.line, one.listed, why())).collect(), (view.forbidden(at) != Needs::NOTHING).then(why), true)
     }
 
@@ -340,7 +340,7 @@ impl<'p> About<'p> {
         let listed = view.listed(at);
         let mut answers: Vec<(usize, Verdict)> = vec![];
         let mut calls: FxHashMap<(u32, usize), Verdict> = FxHashMap::default();
-        let is_answer = |one: &usize| listed.limits[*one].on == crate::lang::On::Answer;
+        let is_answer = |one: &usize| listed.limits[*one].on == super::look::On::Answer;
         // What holds for the bodies that are known may not hold for others
         let at_best = || view.not_all(at).clone().map_or(Verdict::Ok, Verdict::Unsure);
         answers.extend((0..listed.limits.len()).filter(is_answer).map(|limit| (limit, at_best())));
@@ -416,13 +416,13 @@ impl<'p> About<'p> {
         let behind = behind(others, caught.ty);
         let mut name = None;
         for (step, one) in behind.iter().enumerate() {
-            match &others[*one as usize] {
+            match &others[one.at()] {
                 Type::Struct { size: 0, .. } if body.answer.is_none() => return !self.view.listed(self.at).gives_nothing,
                 Type::Struct { name: one, .. } if has_no_name(one) => name = Some(one),
                 _ if step + 1 < behind.len() => continue,
                 Type::Struct { name: one, .. } | Type::Choice { name: one, .. } => name = Some(one),
                 Type::Address { .. } => return true, // it leads back to itself
-                _ => return false,
+                Type::Num { .. } | Type::Float { .. } | Type::List { .. } | Type::Array { .. } | Type::Code | Type::Unknown { .. } => return false,
             }
             break;
         }
@@ -430,7 +430,7 @@ impl<'p> About<'p> {
         let Some(answer) = body.answer else { return false };
         let (mut seen, mut todo) = (FxHashSet::from_iter([answer]), vec![answer]);
         while let Some(one) = todo.pop() {
-            let ty = &types[one as usize];
+            let ty = &types[one.at()];
             // `Key<main::{closure_env#0}>` can say which one it is without having it
             if matches!(ty, Type::Struct { name, .. } | Type::Choice { name, .. } if name == caught || has_no_name(caught) && name.contains(&**caught)) {
                 return true;
@@ -567,14 +567,14 @@ impl<'p> About<'p> {
 fn to_come(view: &View, frame: &Frame, known: &mut FxHashMap<BlockId, FxHashSet<(u32, Fun)>>) -> FxHashSet<(u32, Fun)> {
     let function = &frame.body;
     let calls = |block: BlockId, from: usize| {
-        let block = &function.blocks[block as usize];
+        let block = &function.blocks[block.at()];
         work::spend(1 + block.steps.len());
         let called = |name| Fun::of(view.target(frame.fun.0, name));
         let steps = std::iter::zip(&block.steps, lines_of(function, block)).skip(from);
-        steps.filter_map(move |(step, line)| if let What::Call { who: Who::Known(name), .. } = step.what { Some((line, called(name)?)) } else { None })
+        steps.filter_map(move |(step, line)| Some((line, called(step.what.calls()?)?)))
     };
     let behind = known.entry(frame.block).or_insert_with(|| {
-        let next = |block: BlockId| loops::behind(&function.blocks[block as usize]);
+        let next = |block: BlockId| loops::behind(&function.blocks[block.at()]);
         let mut todo = next(frame.block);
         let (mut seen, mut found): (FxHashSet<BlockId>, _) = (todo.iter().copied().collect(), FxHashSet::default());
         while let Some(block) = todo.pop() {
@@ -929,7 +929,7 @@ impl Machine<'_> {
     /// It gets to something of the library that has these needs. True: there's nothing more to find out on this path.
     pub fn uses(&mut self, path: &Path, needs: Needs) -> bool {
         self.checks.used |= needs;
-        if self.checks.quiet.is_some() || needs.0 & self.checks.forbidden.0 == 0 {
+        if self.checks.quiet.is_some() || !needs.meets(self.checks.forbidden) {
             return false;
         }
         if self.example.is_some() {
@@ -1096,6 +1096,7 @@ impl Machine<'_> {
                     self.judge(&path.memory, &blame, fits);
                 }
                 Value::One(Atom::Num(_) | Atom::Junk) => self.checks.doubt(&blame, &NEVER_SET.into()),
+                // any other: ends as unsure
                 _ => self.checks.doubt(&blame, &"gives something that nobody can work out".into()),
             }
         }
@@ -1105,7 +1106,7 @@ impl Machine<'_> {
     /// What lies behind the inputs belongs to whoever has called it.
     fn lose_inputs(&mut self, path: &Path) {
         let first = &path.frames[0];
-        let inputs: Vec<Value> = first.body.params.iter().map(|one| first.registers[one.0 as usize].clone()).collect();
+        let inputs: Vec<Value> = first.body.params.iter().map(|one| first.registers[one.0.at()].clone()).collect();
         self.lose(&path.memory, &pieces_of(&inputs));
     }
 
@@ -1234,7 +1235,7 @@ impl Machine<'_> {
             return Some("..".into());
         }
         let below = |machine: &Self, way: Way| machine.known_sources.get(&(Some(source), way)).copied();
-        match &here.types()[ty as usize] {
+        match &here.types()[ty.at()] {
             Type::Num { bits, signed, shown: how, .. } => Some(shown(self.used(source, 0)?, *bits, *signed, *how)),
             Type::Float { bits } => {
                 let value = self.used(source, 0)?;

@@ -5,7 +5,7 @@ module Hashes
 // - `needs random any`: it's another one in each run, and that has to be known as well
 // - `any`: it's another one in each run, but nobody here can tell. That's `open`
 // With a `?` behind that, `open` isn't wrong either
-// The number that an object gets for itself is `random`, also if it looks the same in each run here: decided on 1 January, see that word in `tasks/words.md`. It's asked for by
+// The number that an object gets for itself is `random`, also if it looks the same in each run here: decided on 1 January, see that word in our list of words. It's asked for by
 // `ofPlain`, `ofObject`, `ofArray`, `ofFunction`, `ofTupleOfArrays` and `ofBuilder`
 open System
 open System.Collections

@@ -9,6 +9,9 @@
 //! 7. `terms`, `facts`, `z3`: numbers that nobody knows, and what's true about them. They know nothing of programs. `work` is what limits all of this.
 //! 8. `begins`, `circles`, `saved`: what's constant after the start, who leans on whom, and what stays for the next call.
 
+// Every kind of step, value or type by its name, so a new one doesn't silently count as what the others are. Only clippy looks at this: see ./lint.sh
+#![warn(clippy::wildcard_enum_match_arm, clippy::match_wildcard_for_single_variants)]
+
 pub mod answer;
 pub mod ask;
 pub mod begins;
@@ -17,6 +20,7 @@ pub mod calls;
 mod changes;
 pub mod check;
 pub mod circles;
+#[allow(clippy::wildcard_enum_match_arm, clippy::match_wildcard_for_single_variants, reason = "only counts, and no answer depends on it")]
 pub mod counts;
 pub mod effects;
 pub mod facts;
@@ -25,14 +29,20 @@ pub mod faults;
 pub mod follow;
 pub mod form;
 pub mod lines;
+#[cfg(test)]
+mod listed;
+pub mod look;
 pub mod loops;
 pub mod memory;
 pub mod needs;
+pub mod packed;
 pub mod program;
 pub mod rooms;
 pub mod rules;
 pub mod run;
 pub mod saved;
+#[allow(clippy::wildcard_enum_match_arm, clippy::match_wildcard_for_single_variants, reason = "left out for now")]
+pub mod sure;
 pub mod terms;
 pub mod values;
 pub mod view;

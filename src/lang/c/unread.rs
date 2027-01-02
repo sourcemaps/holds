@@ -10,7 +10,8 @@ use crate::core::form::Text;
 use crate::lang::walk;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Default, Debug)]
 pub struct Unread {
@@ -38,12 +39,59 @@ pub struct Unread {
     /// The words in all texts between quotes. They count if something in there can hand any of them to the assembler.
     texts: FxHashSet<Text>,
     any_text: bool,
+    /// The words that the assembler gets to see.
+    told: FxHashSet<Text>,
     /// `#define HOOKS "hooks.h"`. None: nobody can say what file that is.
     files: Vec<(Text, Option<String>)>,
     /// The names in `#if` and `#ifdef`.
     asked: FxHashSet<Text>,
     /// Nobody can say what it has in it.
     pub is_anything: bool,
+    /// It isn't compiled here at all (`beyond.rs`), and only what it does to the library counts. That's what people call it.
+    pub beyond: Option<Text>,
+    /// `beyond.rs` again: nobody has broken this file, so a macro only counts where the code can get to it, and a word where it does something.
+    is_whole: bool,
+    macros: Vec<Macro>,
+    /// `#define gone free` and `#define gone(p) free(p)`: whoever makes `gone` makes the other one.
+    renamed: FxHashSet<(Text, Text)>,
+    /// What the code says outside of all braces, and inside of them. With each: can something in brackets come behind it?
+    outside: FxHashSet<(Text, bool)>,
+    within: FxHashSet<(Text, bool)>,
+    /// For a whole one: what may make a name outside of all braces. `pastes` has the others as well.
+    joins: FxHashSet<Vec<Piece>>,
+    /// What stands in `__attribute__((..))` and in `[[..]]`.
+    attributes: FxHashSet<Text>,
+    /// All words but those that only stand in `#ifdef atexit`, `#undef atexit` or `#define atexit my_atexit`.
+    spoken: FxHashSet<Text>,
+}
+
+/// One `#define` of a whole file.
+#[derive(Debug)]
+struct Macro {
+    name: Text,
+    has_inputs: bool,
+    /// What its body does, as if it stood somewhere by itself.
+    body: Unread,
+}
+
+/// Where the headers of a project lie, by their names.
+#[derive(Default)]
+pub struct Headers(FxHashMap<OsString, Vec<PathBuf>>);
+
+impl Headers {
+    pub fn add(&mut self, file: PathBuf) {
+        if let Some(name) = file.file_name() {
+            self.0.entry(name.into()).or_default().push(file);
+        }
+    }
+
+    /// All that `#include "a/b.h"` may mean, if nobody knows which folders count. `true`: the system has one with this name as well, and that's most likely the one.
+    fn all(&self, name: &str) -> impl Iterator<Item = (PathBuf, bool)> {
+        // `../a/b.h` is some `a/b.h`
+        let name: PathBuf = clean(Path::new(name)).components().filter(|one| matches!(one, Component::Normal(_))).collect();
+        let is_theirs = ["/usr/include", "/usr/include/x86_64-linux-gnu"].iter().any(|one| Path::new(one).join(&name).is_file());
+        self.0.get(name.file_name().unwrap_or_default()).into_iter().flatten().filter(move |one| one.ends_with(&name)).map(move |one| (one.clone(), is_theirs))
+    }
 }
 
 /// What stands beside a `##`.
@@ -52,6 +100,55 @@ enum Piece {
     Word(Text),
     /// Whatever the macro gets.
     Input,
+}
+
+/// What this macro puts together.
+fn pastes_of(inputs: &[&Token], body: &[&Token]) -> FxHashSet<Vec<Piece>> {
+    let mut found = FxHashSet::default();
+    // `a ## b ## c`: each `##` comes as two signs
+    let is_paste = |at: usize| body.get(at).is_some_and(|one| one.text == "#") && body.get(at + 1).is_some_and(|one| one.text == "#");
+    let inputs: FxHashSet<&str> = inputs.iter().map(|one| one.text).collect();
+    let piece = |one: &Token| match one.is {
+        Is::Word if matches!(one.text, "__VA_ARGS__" | "__VA_OPT__") || inputs.contains(one.text) => Some(Piece::Input),
+        Is::Word | Is::Value if !one.text.contains(['"', '\'']) => Some(Piece::Word(one.text.into())),
+        // `__VA_OPT__(a) ## b`
+        _ if one.text == ")" => Some(Piece::Input),
+        // `, ## __VA_ARGS__`: that's no name
+        _ => None,
+    };
+    let mut at = 0;
+    while at < body.len() {
+        let mut pieces = vec![piece(body[at])];
+        while is_paste(at + 1) {
+            at += 3;
+            pieces.push(body.get(at).and_then(|one| piece(one)));
+        }
+        at += 1;
+        for some in pieces.split(Option::is_none).filter(|one| one.len() > 1) {
+            found.insert(some.iter().flatten().cloned().collect());
+        }
+    }
+    found
+}
+
+/// `__attribute__((format(printf, 1, 2)));` behind a head: then there's no body, and nothing else gives it one.
+fn is_only_said(behind: &[&Token]) -> bool {
+    const HARMLESS: [&str; 24] = [
+        "alloc_align", "alloc_size", "cold", "const", "deprecated", "format", "format_arg", "gnu_printf", "hot", "leaf", "malloc", "noinline", "nonnull", "noreturn", "nothrow", "null", "printf", "pure", "returns_nonnull", "scanf", "sentinel", "strftime", "unused",
+        "warn_unused_result",
+    ];
+    let mut deep = 0;
+    for one in behind {
+        match one.text {
+            "(" => deep += 1,
+            ")" => deep -= 1,
+            ";" if deep == 0 => return true,
+            "__attribute__" | "__attribute" if deep == 0 => {}
+            name if deep == 0 || one.is == Is::Word && !HARMLESS.contains(&name.trim_matches('_')) => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// What a text includes.
@@ -63,9 +160,22 @@ enum Include {
 
 /// Reads the file of this order, and all headers outside of the system that it includes, also those behind an `#if`.
 pub fn read(order: &Order) -> Unread {
+    read_as(Unread::default(), order, &Headers::default(), &mut vec![])
+}
+
+/// The same for a file that only nobody compiles here. Nothing else of it counts than what it does to the library. `name`: what people call it. `headers`: where else one may lie.
+/// `asked`: gets every file that counts, also those that would if they were there.
+pub fn read_beyond(order: &Order, name: Text, headers: &Headers, asked: &mut Vec<PathBuf>) -> Unread {
+    let mut found = read_as(Unread { is_whole: true, ..Unread::default() }, order, headers, asked);
+    found.makes.retain(|one| is_library(one));
+    found.beyond = Some(name);
+    found
+}
+
+fn read_as(mut found: Unread, order: &Order, headers: &Headers, asked: &mut Vec<PathBuf>) -> Unread {
     let all: Vec<&Options> = [&order.options].into_iter().chain(&order.sometimes).collect();
     let folders: Vec<PathBuf> = all.iter().flat_map(|one| one.folders()).collect();
-    let mut found = Unread { is_anything: all.iter().any(|one| !one.left().is_empty()), ..Unread::default() };
+    found.is_anything = all.iter().any(|one| !one.left().is_empty());
     // `??=` is a `#` then
     let has_signs = all.iter().any(|one| one.has("-trigraphs") || one.has("-ansi") || one.behind("-std=").any(|one| !one.starts_with("gnu")));
     // `-DHOOK=atexit`, `-D'DEF(name)=void *name(size_t n)'`: whoever uses that may do anything with it
@@ -73,15 +183,27 @@ pub fn read(order: &Order) -> Unread {
         found.add(&format!("#define {}\n", one.replacen('=', " ", 1)), has_signs);
         found.makes.extend(one.split_once('=').into_iter().flat_map(|one| words(one.1)));
     }
-    let (mut seen, mut todo): (FxHashSet<PathBuf>, Vec<PathBuf>) = (FxHashSet::default(), vec![order.file.clone()]);
-    let find = |name: &str, beside: Option<&Path>| beside.into_iter().chain(folders.iter().map(|one| &**one)).map(|one| clean(&one.join(name))).find(|one| one.is_file());
-    todo.extend(all.iter().flat_map(|one| one.behind("-include").chain(one.behind("-imacros"))).filter_map(|one| find(one, Some(Path::new("/")))));
+    let (mut seen, mut todo): (FxHashSet<(PathBuf, bool)>, Vec<(PathBuf, bool)>) = (FxHashSet::default(), vec![(order.file.clone(), false)]);
+    asked.push(order.file.clone());
+    let mut find = |name: &str, beside: Option<&Path>| -> Vec<(PathBuf, bool)> {
+        for one in beside.into_iter().chain(folders.iter().map(|one| &**one)).map(|one| clean(&one.join(name))) {
+            asked.push(one.clone());
+            if one.is_file() {
+                return vec![(one, false)];
+            }
+        }
+        let all: Vec<(PathBuf, bool)> = headers.all(name).collect();
+        asked.extend(all.iter().map(|one| one.0.clone()));
+        all
+    };
+    todo.extend(all.iter().flat_map(|one| one.behind("-include").chain(one.behind("-imacros"))).flat_map(|one| find(one, Some(Path::new("/")))));
     let mut named: Vec<(Text, PathBuf)> = vec![];
     loop {
-        while let Some(path) = todo.pop() {
-            if super::is_system(&path) || !seen.insert(path.clone()) {
+        while let Some((path, is_theirs)) = todo.pop() {
+            if super::is_system(&path) || !seen.insert((path.clone(), is_theirs)) {
                 continue;
             }
+            let was_anything = found.is_anything;
             let Ok(bytes) = walk::read(&path) else {
                 // A pipe, or one that's too big. Of one that isn't there at all, nothing counts yet
                 found.is_anything |= path.exists();
@@ -94,6 +216,8 @@ pub fn read(order: &Order) -> Unread {
                     Include::Named(name) => named.push((name, path.clone())),
                 }
             }
+            // `os400/include/sys/socket.h` has an `#include A B` in it. Whoever includes `<sys/socket.h>` means another one
+            found.is_anything &= was_anything || !is_theirs;
         }
         // Where such a name comes from may only turn out later. All that it can be get read
         for (name, path) in &named {
@@ -102,7 +226,7 @@ pub fn read(order: &Order) -> Unread {
             found.is_anything |= all.peek().is_none() && !found.asked.contains(name);
             for one in all {
                 match one {
-                    Some(file) => todo.extend(find(file, path.parent()).filter(|one| !seen.contains(one))),
+                    Some(file) => todo.extend(find(file, path.parent()).into_iter().filter(|one| !seen.contains(one))),
                     None => found.is_anything = true,
                 }
             }
@@ -113,8 +237,9 @@ pub fn read(order: &Order) -> Unread {
     }
     // From the headers of the system
     if found.words.contains("__CONCAT") {
-        found.pastes.insert(vec![Piece::Input, Piece::Input]);
+        found.add("#define __CONCAT(a, b) a ## b\n", false);
     }
+    found.settle();
     found
 }
 
@@ -137,6 +262,15 @@ pub fn by_assembler(ir: &str) -> Unread {
         found.variables.clone_from(&found.bodies);
     }
     found
+}
+
+/// What a compiler itself puts into nearly each function, for a loop or for `a = b`. A file that nobody compiles here makes nobody open by one of these: often that's a small libc for another machine,
+/// and its own `memset` does what the library's does.
+const PUT_IN: [&str; 6] = ["memset", "memcpy", "memmove", "memcmp", "bcmp", "strlen"];
+
+/// Does the library have one with this name, a function or a variable?
+fn is_library(name: &str) -> bool {
+    super::declared::letters(name).is_some() || super::system::is_variable(name)
 }
 
 fn words(text: &str) -> impl Iterator<Item = Text> {
@@ -210,52 +344,59 @@ impl Unread {
     }
 
     /// Something that nobody has looked into at all.
-    pub fn anything() -> Unread {
-        Unread { is_anything: true, ..Unread::default() }
+    pub fn anything(beyond: Option<Text>) -> Unread {
+        Unread { is_anything: true, beyond, ..Unread::default() }
     }
 
     /// `__attribute__((constructor))`, `__section__(".init_array")`: the name of the section is a text, and those aren't among the words.
     pub fn runs_around_main(&self) -> bool {
-        let is_one = |one: &str| one.contains("constructor") || one.contains("destructor") || matches!(one, "section" | "__section__" | "init_array" | "preinit_array" | "fini_array" | "ctors" | "dtors" | "init" | "fini");
-        self.is_anything || self.words.iter().any(|one| is_one(one)) || ["constructor", "destructor", "section"].iter().any(|one| self.is_pasted(one))
+        let is_one = |one: &Text| one.contains("constructor") || one.contains("destructor") || matches!(&**one, "section" | "__section__" | "init_array" | "preinit_array" | "fini_array" | "ctors" | "dtors");
+        // Many have a variable that's called `init`, or an input `destructor`
+        let is_said = if self.is_whole { self.attributes.iter().chain(&self.told).any(is_one) } else { self.words.iter().any(|one| is_one(one) || matches!(&**one, "init" | "fini")) };
+        self.is_anything || is_said || ["constructor", "destructor", "section"].iter().any(|one| self.is_pasted(one, &self.pastes))
     }
 
     pub fn may_use(&self, name: &str) -> bool {
-        self.is_anything || self.words.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name)
+        self.is_anything || if self.is_whole { &self.spoken } else { &self.words }.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name, &self.pastes)
     }
 
     /// May it put something else into this variable?
     pub fn may_set(&self, name: &str) -> bool {
-        self.is_anything || self.sets.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name)
+        self.is_anything || self.sets.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name, &self.pastes)
     }
 
     pub fn may_make(&self, name: &str) -> bool {
-        self.is_anything || self.makes.contains(name) || self.has_odd_braces && self.inside.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name)
+        let pastes = if self.is_whole { &self.joins } else { &self.pastes };
+        self.counts(name) && (self.is_anything || self.makes.contains(name) || self.has_odd_braces && self.inside.contains(name) || self.any_text && self.texts.contains(name) || self.is_pasted(name, pastes))
+    }
+
+    fn counts(&self, name: &str) -> bool {
+        self.beyond.is_none() || is_library(name) && !PUT_IN.contains(&name)
     }
 
     /// The project has a function with this name here, or a variable. Does this one surely have another one? Then they're for different programs.
     pub fn has_another(&self, name: &str, is_code: bool, (file, line): (&str, u32)) -> bool {
         let all = if is_code { &self.bodies } else { &self.variables }.get(name);
-        self.is_anything || all.is_some_and(|all| all.iter().any(|one| one.1 != line || !one.0.ends_with(file))) || is_code && all.is_none() && self.hidden.contains(name)
+        self.counts(name) && (self.is_anything || all.is_some_and(|all| all.iter().any(|one| one.1 != line || !one.0.ends_with(file))) || is_code && all.is_none() && self.hidden.contains(name))
     }
 
     /// Does one of its macros put it together?
-    fn is_pasted(&self, name: &str) -> bool {
-        !self.pastes.is_empty() && self.makes_of_pieces(name, &mut FxHashMap::default())
+    fn is_pasted(&self, name: &str, pastes: &FxHashSet<Vec<Piece>>) -> bool {
+        !pastes.is_empty() && self.makes_of_pieces(name, pastes, &mut FxHashMap::default())
     }
 
-    fn makes_of_pieces<'a>(&self, name: &'a str, seen: &mut FxHashMap<&'a str, bool>) -> bool {
+    fn makes_of_pieces<'a>(&self, name: &'a str, pastes: &FxHashSet<Vec<Piece>>, seen: &mut FxHashMap<&'a str, bool>) -> bool {
         if let Some(known) = seen.get(name) {
             return *known;
         }
         seen.insert(name, false);
-        let found = self.pastes.iter().any(|one| self.fits(one, name, seen));
+        let found = pastes.iter().any(|one| self.fits(one, name, pastes, seen));
         seen.insert(name, found);
         found
     }
 
     /// Can these pieces give this name? It goes from piece to piece and keeps all places where the next one can begin. Each way for itself would be endless.
-    fn fits<'a>(&self, pieces: &[Piece], name: &'a str, seen: &mut FxHashMap<&'a str, bool>) -> bool {
+    fn fits<'a>(&self, pieces: &[Piece], name: &'a str, pastes: &FxHashSet<Vec<Piece>>, seen: &mut FxHashMap<&'a str, bool>) -> bool {
         let mut begins = vec![0];
         for piece in pieces {
             let mut next = vec![];
@@ -265,7 +406,7 @@ impl Unread {
                     // It gets a word or a number from somewhere, nothing at all, or what another macro has put together
                     Piece::Input => for end in (begin..=name.len()).filter(|end| name.is_char_boundary(*end) && end - begin < name.len()) {
                         let part = &name[begin..end];
-                        if !next.contains(&end) && (part.is_empty() || self.words.contains(part) || self.numbers.contains(part) || self.makes_of_pieces(part, seen)) {
+                        if !next.contains(&end) && (part.is_empty() || self.words.contains(part) || self.numbers.contains(part) || self.makes_of_pieces(part, pastes, seen)) {
                             next.push(end);
                         }
                     },
@@ -304,9 +445,82 @@ impl Unread {
         }
         self.has_odd_braces |= braces.is_odd || braces.deep != 0 || !braces.branches.is_empty();
         self.names(&code);
+        self.says(&code);
         self.hides(&code);
         self.shares(&code);
         includes
+    }
+
+    /// Which macros can this code get to, if they are some?
+    fn says(&mut self, code: &[(&Token, bool)]) {
+        if !self.is_whole {
+            return;
+        }
+        for (at, one) in code.iter().enumerate().filter(|one| one.1.0.is == Is::Word) {
+            // `gone` in `DEF(gone)` and at the end of a macro may get its brackets from somewhere else. In `struct stat *`, it never does
+            let is_called = code.get(at + 1).is_none_or(|one| matches!(one.0.text, "(" | ")" | "," | "#"));
+            self.spoken.insert(one.0.text.into());
+            if one.1 { &mut self.within } else { &mut self.outside }.insert((one.0.text.into(), is_called));
+        }
+    }
+
+    /// When everything has been read: what the macros add to it.
+    fn settle(&mut self) {
+        if self.is_whole {
+            let everywhere: FxHashSet<(Text, bool)> = self.outside.union(&self.within).cloned().collect();
+            let all = self.reached(&everywhere);
+            self.has_odd_braces |= all.iter().any(|at| self.macros[*at].body.has_odd_braces);
+            let first = self.reached(if self.has_odd_braces { &everywhere } else { &self.outside });
+            let macros = std::mem::take(&mut self.macros);
+            for one in all.into_iter().map(|at| &macros[at].body) {
+                self.spoken.extend(one.spoken.iter().cloned());
+                self.sets.extend(one.sets.iter().cloned());
+                // `#define INIT constructor`
+                self.attributes.extend(one.words.iter().cloned());
+                self.told.extend(one.told.iter().cloned());
+                self.pastes.extend(one.pastes.iter().cloned());
+                self.any_text |= one.any_text;
+            }
+            for one in first.into_iter().map(|at| &macros[at].body) {
+                self.makes.extend(one.makes.iter().cloned());
+                self.joins.extend(one.pastes.iter().cloned());
+            }
+            self.macros = macros;
+            self.makes.extend(self.told.iter().cloned());
+            self.spoken.extend(self.told.iter().cloned());
+        }
+        let mut others: FxHashMap<&Text, Vec<&Text>> = FxHashMap::default();
+        self.renamed.iter().for_each(|one| others.entry(&one.0).or_default().push(&one.1));
+        let has = |one: &Text| self.makes.contains(one) || self.hidden.contains(one) || self.has_odd_braces && self.inside.contains(one);
+        let (mut new, mut todo): (FxHashSet<Text>, Vec<&Text>) = (FxHashSet::default(), others.keys().copied().filter(|one| has(one)).collect());
+        while let Some(one) = todo.pop() {
+            todo.extend(others.get(one).into_iter().flatten().copied().filter(|one| new.insert((*one).clone())));
+        }
+        self.makes.extend(new);
+    }
+
+    /// All macros that count for code with these words, by their number.
+    fn reached(&self, from: &FxHashSet<(Text, bool)>) -> Vec<usize> {
+        let mut by_name: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        self.macros.iter().enumerate().for_each(|one| by_name.entry(&one.1.name).or_default().push(one.0));
+        let (mut found, mut is_in, mut pastes) = (vec![], vec![false; self.macros.len()], FxHashSet::default());
+        let mut todo: Vec<(&str, bool)> = from.iter().map(|one| (&*one.0, one.1)).collect();
+        loop {
+            while let Some((name, is_called)) = todo.pop() {
+                for at in by_name.get(name).into_iter().flatten().filter(|at| is_called || !self.macros[**at].has_inputs) {
+                    if !std::mem::replace(&mut is_in[*at], true) {
+                        found.push(*at);
+                        todo.extend(self.macros[*at].body.outside.iter().map(|one| (&*one.0, one.1)));
+                        pastes.extend(self.macros[*at].body.pastes.iter().cloned());
+                    }
+                }
+            }
+            // `a ## b` may be the name of another one
+            todo.extend(by_name.iter().filter(|one| one.1.iter().any(|at| !is_in[*at]) && self.is_pasted(one.0, &pastes)).map(|one| (*one.0, true)));
+            if todo.is_empty() {
+                return found;
+            }
+        }
     }
 
     fn hides(&mut self, code: &[(&Token, bool)]) {
@@ -381,7 +595,7 @@ impl Unread {
             }
             "undef" | "error" | "warning" | "line" => {}
             // `#pragma weak free = mine`
-            _ => self.names(&rest.iter().map(|one| (*one, false)).collect::<Vec<_>>()),
+            _ => _ = self.names(&rest.iter().map(|one| (*one, false)).collect::<Vec<_>>()),
         }
     }
 
@@ -402,31 +616,30 @@ impl Unread {
             self.files.push((name.text.into(), file));
         }
         let many = |sign: &str| body.iter().filter(|one| one.text == sign).count();
-        self.has_odd_braces |= is_seen && many("{") != many("}");
-        self.names(&body.iter().map(|one| (*one, false)).collect::<Vec<_>>());
-        // `a ## b ## c`: each `##` comes as two signs
-        let is_paste = |at: usize| body.get(at).is_some_and(|one| one.text == "#") && body.get(at + 1).is_some_and(|one| one.text == "#");
-        let inputs: FxHashSet<&str> = inputs.iter().map(|one| one.text).collect();
-        let piece = |one: &Token| match one.is {
-            Is::Word if matches!(one.text, "__VA_ARGS__" | "__VA_OPT__") || inputs.contains(one.text) => Some(Piece::Input),
-            Is::Word | Is::Value if !one.text.contains(['"', '\'']) => Some(Piece::Word(one.text.into())),
-            // `__VA_OPT__(a) ## b`
-            _ if one.text == ")" => Some(Piece::Input),
-            // `, ## __VA_ARGS__`: that's no name
-            _ => None,
-        };
-        let mut at = 0;
-        while at < body.len() {
-            let mut pieces = vec![piece(body[at])];
-            while is_paste(at + 1) {
-                at += 3;
-                pieces.push(body.get(at).and_then(|one| piece(one)));
-            }
-            at += 1;
-            for some in pieces.split(Option::is_none).filter(|one| one.len() > 1) {
-                self.pastes.insert(some.iter().flatten().cloned().collect());
-            }
+        let is_odd = is_seen && many("{") != many("}");
+        let code: Vec<(&Token, bool)> = body.iter().map(|one| (*one, false)).collect();
+        let is_name = !has_inputs && body.len() == 1;
+        // `#define gone free`, `#define gone(p) free(p)` and `#define HEAD void free(void *p)`: what comes behind it decides
+        if is_name {
+            self.renamed.insert((name.text.into(), body[0].text.into()));
         }
+        if !self.is_whole {
+            self.has_odd_braces |= is_odd;
+            let last = self.names(&code);
+            self.renamed.extend(last.into_iter().map(|one| (name.text.into(), one)));
+            self.pastes.extend(pastes_of(inputs, body));
+            return;
+        }
+        let mut own = Unread { is_whole: true, has_odd_braces: is_odd, pastes: pastes_of(inputs, body), ..Unread::default() };
+        let last = own.names(&code);
+        self.renamed.extend(last.into_iter().map(|one| (name.text.into(), one)));
+        own.says(&code);
+        if is_name {
+            own.makes.clear();
+        }
+        self.texts.extend(own.texts.iter().cloned());
+        self.is_anything |= own.is_anything;
+        self.macros.push(Macro { name: name.text.into(), has_inputs, body: own });
     }
 
     /// All words, numbers and texts.
@@ -446,7 +659,10 @@ impl Unread {
     }
 
     /// Which functions does this code have? With each token: does it stand inside of braces?
-    fn names(&mut self, code: &[(&Token, bool)]) {
+    /// Gives those whose head goes up to the very end, as in `#define gone(p) free(p)`: what comes behind it decides.
+    fn names(&mut self, code: &[(&Token, bool)]) -> Vec<Text> {
+        /// Nobody writes so many brackets behind a name. Behind more of them, it counts as made.
+        const MOST_BEHIND: usize = 50;
         let all: Vec<&Token> = code.iter().map(|one| one.0).collect();
         self.see(&all);
         let text = |at: usize| all.get(at).map_or("", |one| one.text);
@@ -461,9 +677,10 @@ impl Unread {
         }
         let end_of = |open: usize| ends.get(&open).copied();
         // Here names are only used: `__attribute__((format(printf, 1, 2)))`
-        let (mut used_up_to, mut said_up_to) = (0, 0);
+        let (mut used_up_to, mut said_up_to, mut attributes_up_to) = (0, 0, 0);
         // The first bracket that's open here
         let (mut deep, mut head) = (0, None);
+        let mut last = vec![];
         for (at, one) in all.iter().enumerate() {
             match one.text {
                 "(" => {
@@ -475,7 +692,13 @@ impl Unread {
             }
             let before = |back: usize| at.checked_sub(back).map_or("", text);
             match one.text {
-                "__attribute__" | "__attribute" | "typeof" | "__typeof__" | "__typeof" | "sizeof" if text(at + 1) == "(" => used_up_to = used_up_to.max(end_of(at + 1).unwrap_or(0)),
+                "__attribute__" | "__attribute" | "typeof" | "__typeof__" | "__typeof" | "sizeof" if text(at + 1) == "(" => {
+                    let end = end_of(at + 1);
+                    used_up_to = used_up_to.max(end.unwrap_or(0));
+                    attributes_up_to = attributes_up_to.max(end.unwrap_or(all.len()));
+                }
+                // `[[gnu::constructor]]`
+                "[" if text(at + 1) == "[" && at >= attributes_up_to => attributes_up_to = (at..all.len()).find(|one| text(*one) == "]").unwrap_or(all.len()),
                 // `int mine(int) __asm__("rand")`, `_Pragma("weak free")`
                 "asm" | "__asm__" | "__asm" | "_Pragma" if at >= said_up_to => {
                     let open = (at + 1..all.len()).find(|one| !matches!(text(*one), "volatile" | "__volatile__" | "__volatile" | "goto" | "inline" | "__inline__"));
@@ -489,6 +712,7 @@ impl Unread {
                         if one.text.contains('"') {
                             self.words.extend(words(one.text));
                             self.makes.extend(words(one.text));
+                            self.told.extend(words(one.text));
                         } else {
                             // `__asm__(NAME)`
                             self.any_text = true;
@@ -500,13 +724,17 @@ impl Unread {
             if one.is != Is::Word {
                 continue;
             }
+            if at < attributes_up_to {
+                self.attributes.insert(one.text.into());
+            }
             // `(stdout) = mine`
             let behind = (at + 1..).find(|one| text(*one) != ")").unwrap_or(at);
             let is_set = text(behind) == "=" && text(behind + 1) != "=" || before(1) == "&" && before(2) != "&" || before(1) == "(" && before(2) == "&";
             if is_set {
                 self.sets.insert(one.text.into());
             }
-            if at < used_up_to || matches!(before(1), "." | "->" | "goto") {
+            // `struct stat` and the function `stat` have nothing to do with each other
+            if at < used_up_to || matches!(before(1), "." | "->" | "goto" | "struct" | "union" | "enum") {
                 continue;
             }
             // `(malloc)(size_t n)`
@@ -515,7 +743,26 @@ impl Unread {
             let mut is_made = true;
             if text(next) == "(" {
                 // Behind a call comes a sign. Behind a head come the body, attributes or old inputs, and a broken one may have no end
-                is_made = end_of(next).is_none_or(|end| all.get(end + 1).is_some_and(|one| one.text == "{" || one.is == Is::Word));
+                let mut end = end_of(next);
+                // `int (*atoi(int a))(void) { .. }` gives a function, and `int (*atoi(int a))[3] { .. }` a table. Without such a list behind it, it's a call: `if (*atoi(a)) return`
+                if (1..12).any(|back| before(back) == "*" && before(back + 1) == "(") {
+                    let (mut behind, mut has_list) = (end, false);
+                    for _ in 0..MOST_BEHIND {
+                        let Some(at) = behind else { break };
+                        has_list |= matches!(text(at + 1), "(" | "[");
+                        behind = match text(at + 1) {
+                            ")" => Some(at + 1),
+                            "(" => end_of(at + 1),
+                            "[" => (at + 2..all.len()).find(|at| text(*at) == "]"),
+                            _ => break,
+                        };
+                    }
+                    end = if has_list { behind } else { end };
+                }
+                is_made = end.is_none_or(|end| all.get(end + 1).is_some_and(|one| one.text == "{" || one.is == Is::Word) && !is_only_said(&all[end + 1..]));
+                if end.is_none_or(|end| end + 1 == all.len()) {
+                    last.push(one.text.into());
+                }
             }
             // `int find(const char *index, int time)`: with a type in front of the head and of the name, it's an input
             let is_type = |at: usize| text(at) == "*" || text(at).ends_with("_t") || matches!(text(at), "int" | "char" | "void" | "long" | "short" | "unsigned" | "signed" | "float" | "double" | "_Bool" | "bool") || at.checked_sub(1).is_some_and(|one| matches!(text(one), "struct" | "union" | "enum"));
@@ -528,12 +775,13 @@ impl Unread {
                 if code[at].1 { &mut self.inside } else { &mut self.makes }.insert(one.text.into());
             }
         }
+        last
     }
 }
 
 #[test]
 fn what_a_broken_file_may_have() {
-    let read = |text: &str| { let mut all = Unread::default(); let includes = all.add(text, false); (all, includes) };
+    let read = |text: &str| { let mut all = Unread::default(); let includes = all.add(text, false); all.settle(); (all, includes) };
     let (all, includes) = read("#include <stdlib.h>\n# include \"mine.h\"\n#include HOOKS\n#define AT(f) atexit(f)\n// signal\nvoid *malloc(size_t n) { return \"popen\"; }\nint x = strlen(a) + 1; int broken( {");
     assert!(matches!(&includes[..], [Include::File(a), Include::File(b), Include::Named(c)] if a == "stdlib.h" && b == "mine.h" && **c == *"HOOKS"));
     assert!(["atexit", "malloc", "strlen"].iter().all(|one| all.words.contains(*one)) && !["signal", "popen"].iter().any(|one| all.words.contains(*one)));
@@ -541,16 +789,18 @@ fn what_a_broken_file_may_have() {
     assert!(!read("#define SAY(a) printf(a)\n").0.may_make("printf"));
     let has = |text: &str| read(text).0.may_make("free");
     for one in [
-        "void (free)(void *p)\n{ }", "void free(void *) __attribute__((alias(\"x\")));", "void free(p) void *p; { }", "DEF(free) { }", "DEF(int, free) { }", "int DEF(what, free) { }", "extern typeof(mine) free __attribute__((alias(\"mine\")));", "void mine(void *) __asm__(\"free\");",
-        "#define gone free\n", "#pragma weak free = mine\n", "_Pragma(\"weak free\") int x;", "#define NAME \"free\"\nvoid mine(void *) __asm__(NAME);", "extern \"C\" { void free(void *p) { } }", "void f(void) { if (x) { }\nvoid free(void *p) { }", "#define BEGIN {\nvoid f(void) BEGIN } void free(void *p) { }",
+        "void (free)(void *p)\n{ }", "void free(void *) __attribute__((alias(\"x\")));", "void free(void *) __attribute__((unused)) __attribute__((alias(\"x\")));", "void free(void *) __attribute__((unused, SAME(x)));", "void free(void *) __attribute__((unused)) { }", "void free(p) void *p; { }", "DEF(free) { }", "DEF(int, free) { }", "int DEF(what, free) { }", "extern typeof(mine) free __attribute__((alias(\"mine\")));", "void mine(void *) __asm__(\"free\");",
+        "int (*free(void *p))(void) { return 0; }", "#define BEGIN {\nint (*free(void *p))(void) BEGIN return 0; }", "int (*(*free(void *p))(void))[3] BEGIN", "int (*const (free)(void *p))[3] BEGIN", "#define HEAD int (*free(void *p))(void)\nHEAD { }",
+        "#define gone free\n", "#define gone(p) free(p)\nvoid gone(void *p) { }", "#define HEAD void free(void *p)\nHEAD { }", "#define HEAD(p) void (free)(p)\nHEAD(void *p) { }", "#pragma weak free = mine\n", "_Pragma(\"weak free\") int x;", "#define NAME \"free\"\nvoid mine(void *) __asm__(NAME);", "extern \"C\" { void free(void *p) { } }", "void f(void) { if (x) { }\nvoid free(void *p) { }", "#define BEGIN {\nvoid f(void) BEGIN } void free(void *p) { }",
         "#if A\nint f(void) {\n#else\nint f(int a) {\n#endif\n }\nvoid free(void *p) { }", "#if A\nint f(void) {\n#endif\n }\nvoid free(void *p) { }", "#ifdef A\nint f(void) { {\n#else\nint f(int a) {\n#endif\n }\nvoid free(void *p) { }", "#define DEF(a, b) void a ## b(void *p)\nDEF(fr, ee) { }", "#define DEF(a) void f ## a ## ee(void *p)\nDEF(r) { }",
         "#define A(x) B(f ## x)\n#define B(x) void x ## e(void *p)\nA(re) { }", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid free(void *p) { }\n#ifdef __cplusplus\n}\n#endif", "}\nvoid f(void) { void free(void *p) { }", "static int x, free;", "static DEF(x) void free(void *p) { }", "extern void *free(void) { }", "static int x; void free(void *p) { }", "void f(void) <% %> int free;",
     ] {
         assert!(has(one), "{one}");
     }
     for one in [
-        "free(p);", "void f(void) { if (a) free(p); else b(); }", "void f(void) { gone(&list, free); }", "void f(void) { int free; free = 1; }", "struct ops { void (*free)(void *); int free; };", "void f(void) { a->free = b.free; goto free; free: ; }", "void free(void *p);", "static inline struct a *free(void *p) { }", "static void free(void *p);", "extern void free(void *) ;",
+        "free(p);", "void f(void) { if (a) free(p); else b(); }", "void f(void) { gone(&list, free); }", "void f(void) { int free; free = 1; }", "struct ops { void (*free)(void *); int free; };", "void f(void) { a->free = b.free; goto free; free: ; }", "void free(void *p);", "static inline struct a *free(void *p) { }", "static void free(void *p);", "extern void free(void *) ;", "void free(void *, ...) __attribute__((__format__(printf, 1, 2))) __attribute__((noreturn));",
         "struct ops mine = { .free = free };", "void (*gone)(void *) = free;", "#define free my_free\n", "#undef free\n", "#ifdef free\n#endif\n", "int f(char *free, int free) { }", "void say(const char *, ...) __attribute__((format(free, 1, 2)));", "#define SAY(how, ...) say(how, ## __VA_ARGS__)\nint fr, ee;",
+        "int (*free(void *p))(void);", "int f(void *p) { return (*free(p))(3)[2]; }", "#define GO(p) do { if (*free(p)) return; } while (0)\n", "struct free { int a; };\nstruct free *f(struct free *a) { return a; }",
         "#define DEF(a) void slab_ ## a(void *p)\nDEF(fr) { }\nint ee;", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid f(void) { x(free); }\n#ifdef __cplusplus\n}\n#endif", "#if A\nint f(void) {\n#else\nint f(int a) {\n#endif\n x(free); }", "void f(void) { __asm__ volatile(\"pause\" : : \"r\"(p)); say(\"free\"); }",
     ] {
         assert!(!has(one), "{one}");
@@ -566,6 +816,47 @@ fn what_a_broken_file_may_have() {
     assert!(!sets("void f(FILE *f) { fprintf(stdout, \"a\"); if (f == stdout || stdout == f && f != stdout) f = stdout; }"));
     let number = read("#define F(n) strto ## n\nF(32);").0;
     assert!(number.may_use("strto32") && !number.may_use("strto64"));
+}
+
+/// In a whole file that only nobody compiles here, a word counts where it does something, and a macro where the code gets to it.
+#[test]
+fn what_a_whole_file_does() {
+    let read = |text: &str| {
+        let mut all = Unread { is_whole: true, ..Unread::default() };
+        all.add(text, false);
+        all.settle();
+        all
+    };
+    for one in [
+        "void free(void *p) { }", "void free(p) void *p; { }", "#define BEGIN {\nint (*free(void *p))(void) BEGIN return 0; }", "#define HEAD int (*free(void *p))(void)\nHEAD { }", "#define gone free\nvoid gone(void *p) { }", "#define DEF(x) void x(void *p)\n#define gone free\nDEF(gone) { }", "#define a b\n#define b free\nvoid a(void *p) { }", "#define gone(p) free(p)\nvoid gone(void *p) { }",
+        "#define HEAD void free(void *p)\nHEAD { }", "#define HEAD void *free\nHEAD(void *p) { }", "#define ALL void free(void *p) { }\nALL", "#define ALL DEF(free)\nALL { }", "#define A(x) x\n#define B() void free(void *p) { }\nA(B)()", "#pragma weak free = mine\n", "_Pragma(\"weak free\") int x;",
+        "extern typeof(mine) free __attribute__((alias(\"mine\")));", "#define NAME \"free\"\nvoid mine(void *) __asm__(NAME);", "#define CAT(a) fr ## a\nvoid CAT(ee)(void *p) { }", "#define CAT(a, b) a ## b\n#define DEFINE void free(void *p) { }\nCAT(DEF, INE)", "#define IS __asm__(\".globl free\")\nvoid f(void) { IS; }",
+        "#define BEGIN {\n#define ALL void free(void *p) { }\nvoid f(void) BEGIN } ALL", "#define BEGIN {\n#define END }\nvoid f(void) { END void free(void *p) { } void g(void) BEGIN }", "__CONCAT(fr, ee) { }\n#define __CONCAT(a, b) a ## b\n",
+    ] {
+        assert!(read(one).may_make("free"), "{one}");
+    }
+    for one in [
+        "#define gone free\nvoid f(void *p) { gone(p); }", "#define gone free\nextern void gone(void *p);", "#define free my_free\nvoid free2(void *p) { free(p); }", "struct free *f(struct free *a) { return a; }", "#undef free\n", "#define ALL void free(void *p) { }\n", "#define ALL() void free(void *p) { }\nstruct ALL *a;",
+        "#define DEF(a) fr ## a\nvoid f(void *p) { DEF(ee)(p); }", "#define free(p) BANNED(free)\nvoid f(void *p) { free(p); }", "#define BEGIN {\nvoid f(void) { void *free; free = 0; }",
+    ] {
+        assert!(!read(one).may_make("free"), "{one}");
+    }
+    for one in ["void f(void) { atexit(bye); }", "#define END atexit\nvoid f(void) { END(bye); }", "#define END(f) atexit(f)\n#define STOP END(bye)\nvoid f(void) { STOP; }", "int (*end)(void (*)(void)) = atexit;", "#define AT(x) at ## x\nvoid f(void) { AT(exit)(bye); }", "__asm__(\"call atexit\");", "#define CALL __asm__(\"call atexit\")\nvoid f(void) { CALL; }"] {
+        assert!(read(one).may_use("atexit"), "{one}");
+    }
+    for one in ["#ifndef atexit\n#define atexit my_atexit\n#endif\n#undef atexit\nvoid f(void) { my_atexit(bye); }", "#define END(f) atexit(f)\nvoid f(void) { }", "#define AT(x) at ## x\nint exit;"] {
+        assert!(!read(one).may_use("atexit"), "{one}");
+    }
+    for one in [
+        "__attribute__((constructor)) void f(void) { }", "#define INIT constructor\n__attribute__((INIT)) void f(void) { }", "#define INIT __attribute__((__constructor__(101)))\nINIT void f(void) { }", "[[gnu::destructor]] void f(void) { }", "#define DE(x) __attribute__((x ## structor))\nDE(con) void f(void) { }",
+        "__attribute__((section(\".init_array\"))) void (*a)(void) = f;", "#define IN(x) __attribute__((__section__(\".\" #x)))\nIN(ctors) void (*a)(void) = f;", "__asm__(\".section .init_array\\n.quad f\");", "void g(void) { __asm__(\".section .init\\ncall f\"); }",
+    ] {
+        assert!(read(one).runs_around_main(), "{one}");
+    }
+    for one in ["void f(void (*destructor)(void *), int init, int section) { int fini = init; }", "#ifdef constructor\n#endif\n", "#define INIT __attribute__((constructor))\nvoid f(void) { }"] {
+        assert!(!read(one).runs_around_main(), "{one}");
+    }
+    assert!(read("#define TO(f) stdout = f\nvoid g(FILE *f) { TO(f); }").may_set("stdout") && !read("#define TO(f) stdout = f\nvoid g(FILE *f) { }").may_set("stdout"));
 }
 
 #[test]

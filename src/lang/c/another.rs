@@ -1,7 +1,7 @@
 //! `int abs(int) __attribute__((alias("loud")))`: another name for something in the same file. The reader sees no body there, and would take the name for
 //! the library's. So whatever uses that name uses the thing itself, and other files get a function that does nothing but call it.
 
-use crate::core::form::{Is, Outer, Text, Unit};
+use crate::core::form::{Is, Outer, SymId, Text, Unit};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
@@ -81,7 +81,7 @@ pub fn note(unit: &mut Unit, others: &[Other]) {
             && let Is::Global(at) = unit.symbols[real].is
         {
             let global = &unit.globals[at as usize];
-            unit.outer.push(Outer { symbol: symbol as u32, size: global.size, align: global.align });
+            unit.outer.push(Outer { symbol: SymId::new(symbol), size: global.size, align: global.align });
         }
     }
 }

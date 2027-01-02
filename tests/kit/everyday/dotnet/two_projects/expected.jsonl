@@ -1,0 +1,11 @@
+{"file": "Shared/Shared.fs", "function": "noted", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "Shared/Shared.fs", "function": "doubled", "needs": [], "open": false, "promise": "kept"}
+{"file": "Shared/Shared.fs", "function": "cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "Shared/Shared.fs", "function": "cutFar", "needs": [], "open": false, "types": "ok"}
+{"file": "Shared/Shared.fs", "function": "row", "needs": ["prints"], "open": false, "promise": "broken", "types": "ok"}
+{"file": "Shared/Shared.fs", "function": "rest", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "App/Program.fs", "function": "started", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "Tool/Program.fs", "function": "begun", "needs": [], "open": false, "promise": "kept"}
+{"file": "Shared/Shared.fs", "function": "told", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "Shared/Shared.fs", "function": "near", "needs": [], "open": false, "types": "mistake"}
+{"file": "Shared/Shared.fs", "function": "nearer", "needs": [], "open": false, "types": "ok"}

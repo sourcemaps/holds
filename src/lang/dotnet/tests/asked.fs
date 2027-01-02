@@ -7,13 +7,13 @@ open System.Collections.Generic
 open System.Diagnostics
 
 // --- the text of a date: only a format can bring the time zone in, and nobody has to say `ToString` for that
-//= promise open
+//= promise broken
 // holds: uses nothing
 let zoneInFormat (d: DateTime) = String.Format("{0:zzz}", d)
-//= promise open
+//= promise broken
 // holds: uses nothing
 let zoneInText (d: DateTime) = $"{d:zzz}"
-//= promise open
+//= promise broken
 // holds: uses nothing
 let roundTrip (d: DateTime) = String.Format("{1} {0:o}", d, 1)
 //= promise open
@@ -28,7 +28,7 @@ let zoneInBuilder (d: DateTime) = Text.StringBuilder().AppendFormat("{0:K}", d).
 //= promise broken
 // holds: uses nothing
 let zoneThroughInterface (d: DateTime) = (d :> IFormattable).ToString("zzz", null)
-//= promise open
+//= promise broken
 // holds: uses prints
 let zoneOnConsole (d: DateTime) = Console.WriteLine("{0:zzz}", d)
 let shows (one: obj) (how: string) = match one with :? IFormattable as one -> one.ToString(how, null) | _ -> ""

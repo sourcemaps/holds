@@ -1,0 +1,13 @@
+{"file": "src/lib.rs", "function": "run_quietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/shared/mod.rs", "function": "noted", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/shared/mod.rs", "function": "doubled", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/shared/mod.rs", "function": "cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/shared/mod.rs", "function": "cut_far", "needs": [], "open": false, "types": "ok"}
+{"file": "src/shared/table.rs", "function": "row", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/shared/table.rs", "function": "rest", "needs": [], "open": false, "promise": "kept", "types": "ok"}
+{"file": "tests/common/mod.rs", "function": "start", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "tests/common/mod.rs", "function": "three", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/limits.rs", "function": "most", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/limits.rs", "function": "at_most", "needs": [], "open": false, "types": "ok"}
+{"file": "src/limits.rs", "function": "told", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/limits.rs", "function": "plain", "needs": [], "open": false, "promise": "kept"}
