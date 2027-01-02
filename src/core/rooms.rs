@@ -3,6 +3,7 @@
 //! A room belongs to this function as long as every address that leads there is accounted for. Whatever lies in a room can only be read by `load`, `copy` and `reach`, and
 //! all three ask who has the room. Nobody else gets at `lies`, so nobody can forget to ask.
 
+use super::gate::{Asks, Means, Name};
 use super::form::{Kind, SymId, Unit, Val};
 use super::program::{Fun, Glob, Program, Target, function, global, names_in};
 use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, Meets, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO};
@@ -22,8 +23,8 @@ pub enum Room {
     Anywhere,
     /// The code of a function that has a body here. `true`: its address comes out of a table that counts, see `Look::tables_are_open`.
     Code(Fun, bool),
-    /// One without, by its name in this unit.
-    Name(u32, SymId, bool),
+    /// One without, by its name. It's the same one wherever somebody mentions it.
+    Name(Name, bool),
     Constant(Glob),
     /// Made by the step with this number.
     Own(u32),
@@ -232,6 +233,7 @@ impl Now {
 }
 
 /// What's in a constant.
+#[derive(Hash)]
 pub struct Table {
     /// The parts that say more than a number.
     parts: Vec<u32>,
@@ -274,9 +276,7 @@ pub fn number(number: u128) -> Set {
 }
 
 pub struct Rooms<'a> {
-    pub program: &'a Program,
-    pub units: &'a [Arc<Unit>],
-    constants: &'a Constants,
+    pub asks: &'a Asks<'a>,
     pub sets: Sets,
     pub now: Now,
     all: Vec<Place>,
@@ -327,11 +327,9 @@ const MOST_PIECES: usize = 300;
 const BEYOND: How = How { is_late: true, ..How::ADDRESS };
 
 impl<'a> Rooms<'a> {
-    pub fn new(program: &'a Program, units: &'a [Arc<Unit>], constants: &'a Constants) -> Self {
+    pub fn new(asks: &'a Asks<'a>) -> Self {
         Rooms {
-            program,
-            units,
-            constants,
+            asks,
             sets: Sets::default(),
             now: Now::default(),
             all: vec![],
@@ -557,7 +555,7 @@ impl<'a> Rooms<'a> {
     /// follow what happens to that number: it may get compared, or be a length, or go through a thread. There's no list of what makes an address known, only this. See `Follow::numbers_are_known`.
     pub fn becomes_number(&mut self, one: Set) {
         // FOR MEASURING ONLY: 2048 shows what it costs that numbers are known
-        if self.program.numbers_stay_numbers || self.sets.many(one) == 0 || super::counts::without(2048) {
+        if self.asks.flags.numbers_stay_numbers || self.sets.many(one) == 0 || super::counts::without(2048) {
             return;
         }
         let fresh = self.only(one, |rooms, atom| !rooms.is_number(atom));
@@ -653,8 +651,8 @@ impl<'a> Rooms<'a> {
         let mut all: Vec<String> = names.iter().enumerate().filter(|name| self.sets.flags(one) >> name.0 & 1 != 0).map(|name| name.1.to_string()).collect();
         for atom in self.sets.atoms(one) {
             let room = match self.room(atom.room) {
-                Room::Code(fun, _) => format!("fn {}", self.program.shown(self.units[fun.0 as usize].name(function(&self.units[fun.0 as usize], fun).symbol))),
-                Room::Name(unit, name, _) => format!("fn {}", self.program.shown(self.units[unit as usize].name(name))),
+                Room::Code(fun, _) => format!("fn {}", self.asks.shown_fun(fun)),
+                Room::Name(name, _) => format!("fn {}", self.asks.shown(name)),
                 // any other: only for whoever reads it
                 other => format!("{}:{other:?}", atom.room),
             };
@@ -676,27 +674,28 @@ impl<'a> Rooms<'a> {
         };
         match self.sets.atom(one, 0).map(|atom| self.room(atom.room)) {
             Some(Room::Code(fun, false)) if is_table => self.address(Room::Code(fun, true), Off::START),
-            Some(Room::Name(unit, name, false)) if is_table => self.address(Room::Name(unit, name, true), Off::START),
+            Some(Room::Name(name, false)) if is_table => self.address(Room::Name(name, true), Off::START),
             Some(Room::Constant(_) | Room::Code(..) | Room::Name(..)) if plus != 0 => self.further(one, Off::exactly(plus)),
             _ => one,
         }
     }
 
     pub fn named(&self, unit: u32, name: SymId) -> Room {
-        match self.program.target(unit, name) {
-            Target::Outside => Room::Name(unit, name, false),
-            Target::Fun(fun) => {
+        match self.asks.means(unit, name) {
+            Means::Outside(text) => Room::Name(self.asks.name(text), false),
+            Means::Fun(fun, text) => {
                 // The language part may know better than the body
-                let is_known = !function(&self.units[fun.0 as usize], fun).is_ours && self.program.outside(self.units[unit as usize].name(name)).is_some();
-                if is_known { Room::Name(unit, name, false) } else { Room::Code(fun, false) }
+                let text = self.asks.name(text);
+                let is_known = !self.asks.face(fun).is_ours && self.asks.is_outside(text);
+                if is_known { Room::Name(text, false) } else { Room::Code(fun, false) }
             }
-            Target::Glob(one) => {
-                let global = global(&self.units[one.0 as usize], one);
-                if self.units[one.0 as usize].steady.contains(&global.symbol) {
+            Means::Glob(one) => {
+                let global = self.asks.manner(one);
+                if global.is_steady {
                     Room::Steady
                 } else if global.is_constant {
                     Room::Constant(one)
-                } else if global.may_get_code || !self.program.numbers_stay_numbers {
+                } else if global.may_get_code || !self.asks.flags.numbers_stay_numbers {
                     Room::World
                 } else {
                     Room::Numbers
@@ -756,7 +755,7 @@ impl<'a> Rooms<'a> {
 
     /// Somewhere in a room. An object is only ever known by its own address.
     pub fn anywhere(&self) -> Off {
-        if self.program.numbers_stay_numbers { Off::START } else { Off::ANY }
+        if self.asks.flags.numbers_stay_numbers { Off::START } else { Off::ANY }
     }
 
     /// Somebody gets to a place by an address that's made of bits. That's anywhere in there, and if only a caller knows the room, it stays `BITS`: see `taken`.
@@ -809,7 +808,7 @@ impl<'a> Rooms<'a> {
     fn written_by(&mut self, room: u32) -> u8 {
         self.now.settle(&self.sets);
         let (has, wrote) = self.now.of(self.same(room));
-        if self.program.others_write_any_time { has } else { wrote }
+        if self.asks.flags.others_write_any_time { has } else { wrote }
     }
 
     /// What lies at these addresses now, or that much further.
@@ -841,7 +840,7 @@ impl<'a> Rooms<'a> {
 
     /// What lies where an address leads, as far as only its marks say that.
     fn led_by(&self, from: Set, is_address: bool) -> Set {
-        let (marks, stays) = (self.sets.flags(from), self.program.numbers_stay_numbers);
+        let (marks, stays) = (self.sets.flags(from), self.asks.flags.numbers_stay_numbers);
         let mut found = 0;
         if marks & (STRANGE | GIVEN | MADE) != 0 {
             found |= STRANGE;
@@ -943,8 +942,8 @@ impl<'a> Rooms<'a> {
         if let Some(known) = self.in_tables.get(&(one, off, size, is_address)) {
             return *known;
         }
-        let all = &global(&self.units[one.0 as usize], one).parts;
-        let (parts, is_sorted, is_open) = self.constants.get(&one).map_or((&[][..], false, false), |table| (&table.parts, table.is_sorted, table.is_open));
+        let (all, table) = self.asks.parts(one);
+        let (parts, is_sorted, is_open) = table.map_or((&[][..], false, false), |table| (&table.parts, table.is_sorted, table.is_open));
         let wide = |kind: &Kind| u32::try_from(kind.size()).unwrap_or(ANY_SIZE);
         let mut found = NEW;
         if let Some(at) = off.exact() {
@@ -974,7 +973,7 @@ impl<'a> Rooms<'a> {
         }
         // Everything in a constant is known. So in Java and .NET, where a number is never an address, a table without a function has none, and nothing has got lost on the way (see `is_lost` in `run`)
         let marks = self.sets.flags(found);
-        if is_address && self.program.numbers_stay_numbers && marks & (SMALL | COUNTED) != 0 {
+        if is_address && self.asks.flags.numbers_stay_numbers && marks & (SMALL | COUNTED) != 0 {
             found = self.sets.with(found, marks & !(SMALL | COUNTED) | ZERO);
         }
         self.in_tables.insert((one, off, size, is_address), found);
@@ -1073,14 +1072,14 @@ impl<'a> Rooms<'a> {
             by_number = true;
             anywhere = Some(anywhere.map_or(further, |one| if one == further { further } else { Off::ANY }));
         }
-        if by_number && !self.program.numbers_stay_numbers {
+        if by_number && !self.asks.flags.numbers_stay_numbers {
             for room in self.in_reach() {
                 has = has.max(self.put(room, Piece { at: Off::ANY, ..piece }));
             }
         }
         // Others have given back the address of something that they have got from here. An object is only ever known by its own address
         if let Some(off) = anywhere {
-            let off = if self.program.numbers_stay_numbers { off } else { Off::ANY };
+            let off = if self.asks.flags.numbers_stay_numbers { off } else { Off::ANY };
             for at in 0..self.now.out.len() {
                 let room = self.now.out[at].0;
                 if self.is_own(room) {
@@ -1096,7 +1095,7 @@ impl<'a> Rooms<'a> {
     /// Somebody without a body has all of these, and puts anything that he has anywhere in there. So from now on, those of this function are one room, with everything in it that lies
     /// in any of them: nobody could tell apart what lies in which of them, and it would take forever to write it into each. An object of Java or .NET still says of which class it is.
     fn make_one(&mut self, all: Set) {
-        if self.program.numbers_stay_numbers {
+        if self.asks.flags.numbers_stay_numbers {
             return;
         }
         let mut rooms: Vec<u32> = vec![];
@@ -1346,7 +1345,7 @@ impl<'a> Rooms<'a> {
                     Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => {
                         // Whoever handed it over knows that somebody has it. It only matters if it's anybody
                         if to == ANYBODY && self.now.raise(room, to, wrote) {
-                            self.now.is_late |= self.program.numbers_stay_numbers;
+                            self.now.is_late |= self.asks.flags.numbers_stay_numbers;
                         }
                     }
                     Room::Own(_) | Room::Made(..) => {
@@ -1374,7 +1373,7 @@ impl<'a> Rooms<'a> {
 
     /// Somebody takes these numbers for addresses. See `Place::is_taken`.
     pub fn take(&mut self, one: Set) {
-        if self.program.numbers_stay_numbers {
+        if self.asks.flags.numbers_stay_numbers {
             return;
         }
         for at in 0.. {
@@ -1393,7 +1392,7 @@ impl<'a> Rooms<'a> {
 
     /// May this lead to anything that's known?
     fn is_wild(&self, room: u32) -> bool {
-        !self.program.numbers_stay_numbers && (self.all[self.same(room) as usize].is_taken || self.is_number(Atom { room, off: Off::START }))
+        !self.asks.flags.numbers_stay_numbers && (self.all[self.same(room) as usize].is_taken || self.is_number(Atom { room, off: Off::START }))
     }
 
     /// Where a number may lead of which nobody knows where it comes from: to whatever of this function others have, or somebody has made a number of.

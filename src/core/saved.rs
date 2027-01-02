@@ -67,6 +67,10 @@ pub struct Saved {
     /// By the address of a unit. It can't be used for another one as long as it's in here. The number says in which round it was there the last time.
     units: FxHashMap<usize, (Arc<Unit>, Arc<Marks>, u32)>,
     rounds: u32,
+    /// What the search for needs has found out, by project, and in which round that was needed the last time. `None`: it isn't kept.
+    searches: FxHashMap<u64, (Option<super::between::Store>, u32)>,
+    /// The one that the next questions are about.
+    search: Option<u64>,
 }
 
 pub fn mark(of: impl Hash) -> u64 {
@@ -177,8 +181,30 @@ impl Saved {
         mark(units.iter().flat_map(|one| &self.units[&address(one)].1.0).map(|one| one.mark).collect::<Vec<_>>())
     }
 
+    /// From here on it's about this project, whose mark is the same in each call.
+    pub fn is_about(&mut self, project: u64) {
+        let Some(folder) = self.file.as_ref().and_then(|one| one.parent()) else { return };
+        let open = || super::between::Store::open(folder.join(format!("search-{project:016x}")).join("found"));
+        self.searches.entry(project).or_insert_with(|| (open(), 0)).1 = self.rounds;
+        self.search = Some(project);
+    }
+
+    /// The same with other tests than usual, and maybe without one kind of question.
+    #[cfg(test)]
+    pub fn is_about_with(&mut self, project: u64, tests: super::between::Tests, forgets: Option<super::gate::Ask>) {
+        self.is_about(project);
+        if let Some(one) = self.searches.remove(&project) {
+            self.searches.insert(project, (one.0.map(|store| store.with(tests, forgets)), one.1));
+        }
+    }
+
+    pub fn search(&self) -> Option<&super::between::Store> {
+        self.searches.get(&self.search?)?.0.as_ref()
+    }
+
     /// Everything was looked at once. A unit that nobody has asked about since the last time won't come again.
     pub fn round(&mut self) {
+        self.searches.retain(|_, one| one.1 == self.rounds);
         self.units.retain(|_, one| one.2 == self.rounds);
         self.rounds += 1;
         // Somebody may work on one project all day, and most of what was once proven never comes back

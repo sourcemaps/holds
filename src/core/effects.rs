@@ -2,7 +2,10 @@
 //! the things that it was handed it calls and with what, what it gives and what it throws. Rooms that only the caller knows are said by the way that leads there.
 //! `follow.rs` tells it at the end of a function, and `calls.rs` puts it into the memory of whoever calls that one.
 
+use super::between::{Slice, taken, written};
 use super::form::{Kind, Unit};
+use super::gate::Ids;
+use super::mark::Mark;
 use super::program::Fun;
 use super::rooms::{Lies, Now, Piece, Room, Rooms};
 use super::values::{Atom, NEW, Set};
@@ -165,40 +168,102 @@ impl Effects {
 /// What's known about each function. Whoever leans on one has waited until it's there.
 pub struct Known {
     first: Vec<u32>,
-    /// `None`: its own code says too little, so what the table says about it counts everywhere.
-    all: Vec<OnceLock<Option<Arc<Effects>>>>,
+    all: Vec<OnceLock<State>>,
+    ids: Arc<Ids>,
+    /// It gets written down for the next run.
+    is_kept: bool,
 }
 
+enum State {
+    /// Its own code says too little, so what the table says about it counts everywhere.
+    Told,
+    /// Nobody can say what it does, so whoever leads to it is open.
+    Open,
+    Does(Slot),
+}
+
+/// What one of them does. If that's from an earlier run, it's only its bytes, until somebody wants to have it.
+#[derive(Clone)]
+struct Slot {
+    kept: Option<(Mark, Slice)>,
+    effects: Arc<OnceLock<Arc<Effects>>>,
+}
+
+/// In the place of a mark: the table's words count for this one, it's open, and nobody has looked at it at all.
+pub const TOLD: Mark = 0;
+pub const OPEN: Mark = 1;
+pub const UNSEEN: Mark = 2;
+
 impl Known {
-    pub fn new(units: &[Arc<Unit>]) -> Known {
+    pub fn new(units: &[Arc<Unit>], ids: Arc<Ids>, is_kept: bool) -> Known {
         let mut many = 0;
         let mut first = vec![];
         for unit in units {
             first.push(many);
             many += unit.functions.len() as u32;
         }
-        Known { first, all: (0..many).map(|_| OnceLock::new()).collect() }
+        Known { first, all: (0..many).map(|_| OnceLock::new()).collect(), ids, is_kept }
     }
 
-    fn at(&self, one: Fun) -> &OnceLock<Option<Arc<Effects>>> {
+    fn at(&self, one: Fun) -> &OnceLock<State> {
         &self.all[(self.first[one.0 as usize] + one.1) as usize]
     }
 
-    pub fn get(&self, one: Fun) -> Option<&Arc<Effects>> {
-        self.at(one).get()?.as_ref()
+    fn slot(&self, one: Fun) -> Option<&Slot> {
+        match self.at(one).get()? {
+            State::Does(slot) => Some(slot),
+            State::Told | State::Open => None,
+        }
+    }
+
+    pub fn get(&self, one: Fun) -> Option<Arc<Effects>> {
+        let slot = self.slot(one)?;
+        let read = || {
+            let text = &slot.kept.as_ref().expect("it's there, or its bytes are").1;
+            Arc::new(taken(text, &self.ids).expect("what was kept can't be read"))
+        };
+        Some(slot.effects.get_or_init(read).clone())
     }
 
     pub fn set(&self, one: Fun, what: Arc<Effects>) {
-        _ = self.at(one).set(Some(what));
+        let kept = self.is_kept.then(|| written(&what, &self.ids)).map(|one| (super::mark::mark(&one[..]), one));
+        _ = self.at(one).set(State::Does(Slot { kept, effects: Arc::new(OnceLock::from(what)) }));
+    }
+
+    /// An earlier run has found it out, and it still counts.
+    pub fn set_kept(&self, one: Fun, mark: Mark, text: Slice) {
+        _ = self.at(one).set(State::Does(Slot { kept: Some((mark, text)), effects: Arc::default() }));
+    }
+
+    /// The same as the other one knows, if that's something.
+    pub fn set_as(&self, one: Fun, other: &Known) -> bool {
+        other.slot(one).is_some_and(|slot| self.at(one).set(State::Does(slot.clone())).is_ok())
     }
 
     /// From now on, the table's words count for this one.
     pub fn set_told(&self, one: Fun) {
-        _ = self.at(one).set(None);
+        _ = self.at(one).set(State::Told);
+    }
+
+    pub fn set_open(&self, one: Fun) {
+        _ = self.at(one).set(State::Open);
     }
 
     pub fn is_told(&self, one: Fun) -> bool {
-        matches!(self.at(one).get(), Some(None))
+        matches!(self.at(one).get(), Some(State::Told))
+    }
+
+    /// `None`: nobody is through with it yet, or nothing gets kept.
+    pub fn mark(&self, one: Fun) -> Option<Mark> {
+        match self.at(one).get()? {
+            State::Told => Some(TOLD),
+            State::Open => Some(OPEN),
+            State::Does(slot) => Some(slot.kept.as_ref()?.0),
+        }
+    }
+
+    pub fn written(&self, one: Fun) -> Option<(Mark, Slice)> {
+        self.slot(one)?.kept.clone()
     }
 }
 

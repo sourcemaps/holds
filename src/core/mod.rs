@@ -15,6 +15,7 @@
 pub mod answer;
 pub mod ask;
 pub mod begins;
+pub mod between;
 pub mod calls;
 #[cfg(test)]
 mod changes;
@@ -28,11 +29,13 @@ pub mod facts;
 pub mod faults;
 pub mod follow;
 pub mod form;
+pub mod gate;
 pub mod lines;
 #[cfg(test)]
 mod listed;
 pub mod look;
 pub mod loops;
+pub mod mark;
 pub mod memory;
 pub mod needs;
 pub mod packed;

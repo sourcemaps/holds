@@ -3,8 +3,9 @@
 
 use super::effects::{Arg, Args, By, Call, Effects, Held, ONLY_MARKS, Told, mark};
 use super::follow::{FURTHER, Follow, Way, flat, kinds_in, leaves};
-use super::form::{Kind, SymId};
-use super::program::{Fun, function};
+use super::form::Kind;
+use super::gate::Name;
+use super::program::Fun;
 use super::rooms::{ANYBODY, CIRCLE, How, Lies, Now, Piece, Room, Rooms, SOMEBODY};
 use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO};
 use super::look::{Calls, Does, Each, Gets, Has, Items, Keeps, List, Outside, Runs, Writes};
@@ -170,7 +171,7 @@ impl<'a> Follow<'a> {
             let room = self.rooms.room(atom.room);
             if let Some(heap) = self.heap_of(atom.room, self.heaps.len()) {
                 is_known = true;
-                if let Room::Code(_, is_table) | Room::Name(_, _, is_table) = room {
+                if let Room::Code(_, is_table) | Room::Name(_, is_table) = room {
                     self.is_table(is_table);
                 }
                 let has = self.all_of(args);
@@ -184,8 +185,8 @@ impl<'a> Follow<'a> {
                 Room::Code(..) | Room::Name(..) => {
                     is_known = true;
                     let target = match room {
-                        Room::Code(fun, _) => mark(fun),
-                        Room::Name(unit, name, _) => mark((unit, name, 1)),
+                        Room::Code(fun, _) => mark(self.asks.id(fun)),
+                        Room::Name(name, _) => mark((name, 1)),
                         Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Constant(_) | Room::Own(_) | Room::Made(..) | Room::In(_) => 0,
                         Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => 0,
                     };
@@ -260,18 +261,17 @@ impl<'a> Follow<'a> {
     }
 
     /// What's known about somebody without a body, or about one in the library who counts as such here (`as_told`).
-    fn said(&self, unit: u32, name: SymId) -> Option<&'a Outside> {
-        let name = self.rooms.units[unit as usize].name(name);
-        self.program.outside(name).or_else(|| self.program.words(name))
+    fn said(&self, name: Name) -> Option<&'a Outside> {
+        self.asks.said(name)
     }
 
     /// Where the table's words count (`by_words`), a function of the library whose own code is there as well is one without a body. And everywhere, if its own code says too little.
     fn as_told(&mut self, who: Set) -> Set {
-        if !self.program.has_words() {
+        if !self.asks.flags.has_words {
             return who;
         }
         let told = |follow: &Self, room: u32| match follow.rooms.room(room) {
-            Room::Code(fun, is_table) if follow.program.is_told(fun) && (follow.by_words || follow.known.is_told(fun)) => Some(Room::Name(fun.0, function(&follow.rooms.units[fun.0 as usize], fun).symbol, is_table)),
+            Room::Code(fun, is_table) if follow.asks.face(fun).is_told && (follow.by_words || follow.asks.is_told_now(fun)) => Some(Room::Name(follow.asks.name(follow.asks.face(fun).name), is_table)),
             // any other: then its own code gets followed, as everywhere else
             _ => None,
         };
@@ -290,7 +290,7 @@ impl<'a> Follow<'a> {
     /// Is one of these a function without a body that calls what it's handed?
     fn is_among_his(&self, who: Set) -> bool {
         self.rooms.sets.atoms(who).iter().any(|atom| match self.rooms.room(atom.room) {
-            Room::Name(unit, name, _) => self.said(unit, name).is_some_and(|one| one.open.is_none() && one.calls != Calls::Nobody),
+            Room::Name(name, _) => self.said(name).is_some_and(|one| one.open.is_none() && one.calls != Calls::Nobody),
             Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Code(..) | Room::Constant(_) | Room::Own(_) | Room::Made(..) => false,
             Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => false,
         })
@@ -320,9 +320,9 @@ impl<'a> Follow<'a> {
                 self.is_table(is_table);
                 self.apply(fun, way, args)
             }
-            Room::Name(unit, name, is_table) => {
+            Room::Name(name, is_table) => {
                 self.is_table(is_table);
-                self.run_outsider(unit, name, way, args, kind, by)
+                self.run_outsider(name, way, args, kind, by)
             }
             Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Constant(_) | Room::Own(_) | Room::Made(..) | Room::In(_) => self.run_strange(args, kind),
             Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => self.run_strange(args, kind),
@@ -404,12 +404,12 @@ impl<'a> Follow<'a> {
     }
 
     /// Somebody without a body calls another one. Whatever that one can get at, he can get at as well, so he calls it himself. What's left is how the other one does things.
-    fn adds(&mut self, manner: &mut Manner, unit: u32, name: SymId) {
+    fn adds(&mut self, manner: &mut Manner, name: Name) {
         let worst = Outside::unasked();
-        let other = self.said(unit, name).filter(|one| one.open.is_none());
+        let other = self.said(name).filter(|one| one.open.is_none());
         manner.adds(other.unwrap_or(&worst));
         if self.is_shown {
-            eprintln!("{}he calls {} as well: {manner:?}", "  ".repeat(self.active.len() + 1), self.program.shown(self.rooms.units[unit as usize].name(name)));
+            eprintln!("{}he calls {} as well: {manner:?}", "  ".repeat(self.active.len() + 1), self.asks.shown(name));
         }
         // He starts something that goes on, so whoever runs all this has to look at what that finds then
         self.starts_more |= manner.is_later && !self.goes_on;
@@ -428,7 +428,7 @@ impl<'a> Follow<'a> {
         match (which, last) {
             (None, Some(last)) if above == CIRCLE => last,
             (Some(which), _) if above == CIRCLE => if way == CIRCLE { which } else { mark((key, which)) },
-            (which, _) => mark((self.fun, key, which)),
+            (which, _) => mark((self.asks.id(self.fun), key, which)),
         }
     }
 
@@ -489,12 +489,11 @@ impl<'a> Follow<'a> {
     }
 
     /// One without a body. Whatever he does is said in `Outside`.
-    fn run_outsider(&mut self, unit: u32, name: SymId, way: u32, args: &Args, kind: &Kind, by: By) -> Done {
-        let text = self.rooms.units[unit as usize].name(name).clone();
-        let program = self.program;
-        let Some(known) = self.said(unit, name).filter(|one| one.open.is_none()) else {
+    fn run_outsider(&mut self, name: Name, way: u32, args: &Args, kind: &Kind, by: By) -> Done {
+        let program = self.asks;
+        let Some(known) = self.said(name).filter(|one| one.open.is_none()) else {
             if self.is_shown {
-                eprintln!("{}nobody says anything about {}", "  ".repeat(self.active.len() + 1), program.shown(&text));
+                eprintln!("{}nobody says anything about {}", "  ".repeat(self.active.len() + 1), program.shown(name));
             }
             return self.run_strange(args, kind); // and it's open for that reason
         };
@@ -502,17 +501,17 @@ impl<'a> Follow<'a> {
             return Done::default();
         }
         if self.shows_sizes {
-            eprintln!("OUTSIDER {:?} {:?} {:?} {:?} {:?}: {}", known.calls, known.has, known.writes, known.keeps, known.does, program.shown(&text));
+            eprintln!("OUTSIDER {:?} {:?} {:?} {:?} {:?}: {}", known.calls, known.has, known.writes, known.keeps, known.does, program.shown(name));
         }
         if self.is_shown {
-            eprintln!("{}{} without a body on {way:x}: {:?}, {:?}, {:?}, {:?}, {:?}, {}, {:?}", "  ".repeat(self.active.len() + 1), program.shown(&text), known.calls, known.runs, known.has, known.writes, known.keeps, known.is_alone, known.does);
+            eprintln!("{}{} without a body on {way:x}: {:?}, {:?}, {:?}, {:?}, {:?}, {}, {:?}", "  ".repeat(self.active.len() + 1), program.shown(name), known.calls, known.runs, known.has, known.writes, known.keeps, known.is_alone, known.does);
         }
         let given = self.given(args);
         if known.code_is_open && self.has_code(given.addresses) {
             self.verdict.is_unsaid = true;
         }
         let mut manner = Manner { keeps: known.keeps, writes: known.writes, is_alone: known.runs_alone(), by_types: known.by_types, has_anything: known.has == Has::Anything, is_later: false, is_twice: known.is_twice };
-        let is_plain = known.does == Does::Crashes && program.crashes_plainly(&text);
+        let is_plain = known.does == Does::Crashes && program.crashes_plainly(name);
         if is_plain && (known.keeps, known.writes, manner.is_alone) == (Keeps::Nothing, Writes::Nothing, true) && !self.has_code(given.addresses) {
             // All that it gives to whoever catches that is a text
             return Done { crash: Some(self.rooms.now.clone()), throws: self.rooms.error(), ..Done::default() };
@@ -531,7 +530,7 @@ impl<'a> Follow<'a> {
         let to_call = given.addresses;
         let given = if manner.writes == Writes::Anything { Given { addresses: self.rooms.sets.and(given.addresses, given.numbers), ..given } } else { given };
         let kept = Given { addresses: if known.hands_on.is_empty() { given.addresses } else { looked }, ..given };
-        let itself = self.rooms.address(Room::Name(unit, name, false), Off::START);
+        let itself = self.rooms.address(Room::Name(name, false), Off::START);
         // Somebody finds his own things by an address that he gives, or leaves somewhere
         let is_seen = known.calls != Calls::Nobody || known.writes < Writes::There || super::begins::may_lead(kind);
         let (his, mine) = match known.has {
@@ -550,7 +549,7 @@ impl<'a> Follow<'a> {
         if known.calls == Calls::Nobody {
             all = self.does(way, &manner, args, &kept, begin, his);
         } else {
-            let key = self.key(way, mark((unit, name, 1)));
+            let key = self.key(way, mark((name, 1)));
             let mut found = NEW;
             if let Some(memory) = self.memory.get(&key) {
                 (found, thrown, manner) = (memory.found, memory.thrown, memory.manner.unwrap_or(manner));
@@ -597,7 +596,7 @@ impl<'a> Follow<'a> {
             self.rooms.now.join(&self.ever, &mut self.rooms.sets);
         }
         let now = self.rooms.now.clone();
-        let throws = if program.crashes_plainly(&text) {
+        let throws = if program.crashes_plainly(name) {
             // By itself he only throws something of his own
             let error = self.rooms.error();
             self.rooms.sets.and(error, thrown)
@@ -605,7 +604,7 @@ impl<'a> Follow<'a> {
             all
         };
         // Whoever gets or frees memory never crashes in Rust: the language leaves it undefined if an allocator does
-        let is_memory = matches!(known.does, Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. }) && program.has_crash_hook();
+        let is_memory = matches!(known.does, Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. }) && program.flags.has_crash_hook;
         let crash = (!is_memory).then(|| now.clone());
         if known.does == Does::Crashes {
             return Done { crash, throws, ..Done::default() };
@@ -912,7 +911,7 @@ impl<'a> Follow<'a> {
                     Arg { held: Held::One(self.rooms.load(from, Off::exactly(off as i64), 8, How::ADDRESS)), kind: Kind::Address, exact: None }
                 }
                 Gets::InItem(off) => address(self.rooms.load(item, Off::exactly(off as i64), 8, How::ADDRESS)),
-                Gets::Own(name) => match self.program.global_named(name) {
+                Gets::Own(name) => match self.asks.global_named(name) {
                     Some(one) => address(self.rooms.address(Room::Constant(one), Off::START)),
                     None => anything.clone(),
                 },
@@ -984,7 +983,7 @@ impl<'a> Follow<'a> {
                         continue;
                     }
                     functions.push(atom);
-                    let way = self.way(way, 1, mark(fun));
+                    let way = self.way(way, 1, mark(self.asks.id(fun)));
                     let before = self.rooms.now.clone();
                     let done = self.apply(fun, way, &args);
                     self.is_back(before, &done);
@@ -993,7 +992,7 @@ impl<'a> Follow<'a> {
                     found = self.rooms.sets.and(found, done.throws);
                     *thrown = self.rooms.sets.and(*thrown, done.throws);
                 }
-                Room::Name(unit, name, _) => self.adds(manner, unit, name),
+                Room::Name(name, _) => self.adds(manner, name),
                 Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs => {
                     if !self.may_lead_to_code(atom.room) {
                         continue;
@@ -1093,7 +1092,7 @@ impl<'a> Follow<'a> {
 
     /// What each part of each input gets.
     fn slots(&mut self, fun: Fun, args: &Args) -> Vec<Set> {
-        let params = &function(&self.rooms.units[fun.0 as usize], fun).params;
+        let params = &self.asks.face(fun).params;
         let mut found = vec![];
         let all = match args {
             Args::Each(all) => all,
@@ -1136,9 +1135,9 @@ impl<'a> Follow<'a> {
     /// Puts what a function does into the memory of this one.
     fn apply(&mut self, fun: Fun, way: u32, args: &Args) -> Done {
         // It leads back to the one who calls it, so there may be no room left for one more call, whether that ever ends or not
-        let is_deep = self.program.deep_calls_crash && self.circle.contains_key(&fun);
+        let is_deep = self.asks.flags.deep_calls_crash && self.circle.contains_key(&fun);
         // It only runs once, so maybe it has run already, or is running just now, and then whoever calls it goes on at once
-        let is_start = self.program.starts.contains(&fun);
+        let is_start = self.asks.face(fun).is_start;
         let before = (is_deep || is_start).then(|| self.rooms.now.clone());
         let mut done = self.apply_one(fun, way, args);
         let Some(before) = before else { return done };
@@ -1159,8 +1158,8 @@ impl<'a> Follow<'a> {
     }
 
     fn apply_one(&mut self, fun: Fun, way: u32, args: &Args) -> Done {
-        let (all, is_circle) = match (self.words.filter(|_| self.by_words), self.circle.get(&fun)) {
-            (Some(words), _) => match words.get(fun) {
+        let (all, is_circle) = match (self.has_words_of && self.by_words, self.circle.get(&fun)) {
+            (true, _) => match self.asks.result_by_words(fun) {
                 Some(effects) => (vec![effects.clone()], false),
                 // By words it's open for everybody
                 None => {
@@ -1169,8 +1168,8 @@ impl<'a> Follow<'a> {
                 }
             },
             // None: it's looked at once more when somebody knows what this one does
-            (None, Some(all)) => (all.clone(), true),
-            (None, None) => match self.known.get(fun) {
+            (false, Some(all)) => (all.clone(), true),
+            (false, None) => match self.asks.result(fun) {
                 Some(effects) => (vec![effects.clone()], false),
                 None => {
                     self.verdict.is_much = true;
@@ -1197,7 +1196,7 @@ impl<'a> Follow<'a> {
         if is_circle && self.goes_far {
             slots.iter_mut().for_each(|one| *one = self.repeated(*one));
         }
-        let key = self.key(way, mark(fun));
+        let key = self.key(way, mark(self.asks.id(fun)));
         if self.active.contains(&key) {
             // He calls himself in there. So what he does there, he also does with these inputs
             let old = self.memory.get(&key).and_then(|one| one.slots.clone());
@@ -1213,17 +1212,17 @@ impl<'a> Follow<'a> {
             return Done::default();
         }
         if self.active.is_empty() {
-            self.to_ours = function(&self.rooms.units[fun.0 as usize], fun).is_ours;
+            self.to_ours = self.asks.face(fun).is_ours;
         }
         self.active.push(key);
         if self.is_shown {
-            let name = self.program.shown(self.rooms.units[fun.0 as usize].name(function(&self.rooms.units[fun.0 as usize], fun).symbol));
+            let name = self.asks.shown_fun(fun);
             eprintln!("{}{name} on {way:x}: {} rooms, {} calls, work {}, heaps {}", "  ".repeat(self.active.len()), effects.rooms.len(), effects.calls.len(), self.work, self.heaps.len());
         }
         self.rooms.sets.spend(effects.rooms.len() + effects.sets.len() + effects.pieces.len());
         let (rooms, sets) = (vec![NOT_YET; effects.rooms.len()], vec![NOT_YET; effects.sets.len()]);
         let mut numbers = vec![];
-        let params = &function(&self.rooms.units[fun.0 as usize], fun).params;
+        let params = &self.asks.face(fun).params;
         params.iter().for_each(|(_, kind)| kinds_in(kind, &mut |one| numbers.push(*one != Kind::Address)));
         let was = self.by_words;
         self.by_words |= effects.is_by_words;

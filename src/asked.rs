@@ -5,7 +5,7 @@ use crate::alone;
 use crate::core::answer::{Answer, BROKEN, FINE, OPEN, WRONG, loose_json, trouble_json};
 use crate::core::check::{Clock, answers_with};
 use crate::core::lines::{may_be_in, words_in};
-use crate::core::saved::Saved;
+use crate::core::saved::{Saved, mark};
 use crate::core::form::Text;
 use crate::lang::{Language, Listed, Look, Loose, On, Project, Trouble, plain};
 use std::cell::RefCell;
@@ -545,7 +545,10 @@ impl One<'_> {
             alone::break_down(if turn > 1 { "reading again" } else { "reading" });
             alone::break_down(&format!("reading {}", root.file_name().unwrap_or_default().to_string_lossy()));
         }
-        Ok(self.project.look(named, changed))
+        let look = self.project.look(named, changed);
+        // A later look asks for other builds of the same functions, so it has a place of its own. One that isn't a project's first look is about the same names
+        self.saved.is_about(mark((self.place.0, root, turn)));
+        Ok(look)
     }
 }
 

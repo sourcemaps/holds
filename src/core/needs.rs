@@ -11,14 +11,17 @@
 
 use super::check::{BROKE_DOWN, on_all_threads};
 use super::circles;
+use super::between::{Old, Store};
 use super::effects::{Effects, Known};
 use super::follow::{Follow, Verdict};
+use super::gate::{Asks, Gate, Ids};
 use super::form::{End, Reg, SymId, Text, Thrown, Unit, Val, What, Who};
 use super::program::{Fun, Glob, Program, Target, function, global, names_in};
 use super::rooms::{Constants, Table};
 use super::within;
 use super::words::Needs;
 use super::work::{TOO_MUCH, caught};
+use crate::times::{Part, Timed};
 use crate::alone;
 use super::look::{Does, UNASKED};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -82,7 +85,7 @@ struct Node {
 
 /// The same as `find`, for everybody outside of here. If that has broken down before, or takes too much memory, nobody knows anything, and this is why. `mark`: a number that's the same each
 /// time that this process begins again with the same project.
-pub fn search(mark: u64, program: &Program, asked: &[Fun], more: &[Fun]) -> Result<Found, &'static str> {
+pub fn search(mark: u64, program: &Program, asked: &[Fun], more: &[Fun], store: Option<&Store>) -> Result<Found, &'static str> {
     let before = alone::before();
     if before.greedy.contains(&mark) {
         return Err(TOO_MUCH);
@@ -90,11 +93,11 @@ pub fn search(mark: u64, program: &Program, asked: &[Fun], more: &[Fun]) -> Resu
     if before.guilty.contains(&mark) {
         return Err(BROKE_DOWN);
     }
-    caught(|| alone::searching(mark, || find(program, asked, more))).ok_or(BROKE_DOWN)
+    caught(|| alone::searching(mark, || find(program, asked, more, store))).ok_or(BROKE_DOWN)
 }
 
-/// For the functions in `asked` and everything below them. `more` only get looked at as well.
-fn find(program: &Program, asked: &[Fun], more: &[Fun]) -> Found {
+/// For the functions in `asked` and everything below them. `more` only get looked at as well. `store`: what earlier runs have found out, if that's kept.
+fn find(program: &Program, asked: &[Fun], more: &[Fun], store: Option<&Store>) -> Found {
     if std::env::var_os("HOLDS_STACK").is_some() {
         // FOR MEASURING ONLY
         unsafe extern "C" {
@@ -105,12 +108,24 @@ fn find(program: &Program, asked: &[Fun], more: &[Fun]) -> Found {
         }
         signal(27, show as extern "C" fn(i32) as usize);
     }
-    let Some(all) = program.with_own() else { return one_way(program, asked, more, None).0 };
+    let Some(store) = store else { return both_ways(program, asked, more, None) };
+    // If this breaks down over something that was kept, or that turns out to be wrong, nothing of it counts
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| both_ways(program, asked, more, Some(store))));
+    if store.was_wrong(found.is_err()) {
+        return both_ways(program, asked, more, None);
+    }
+    { let _timed = Timed::new(|| "writes what the search has found out".into()); store.write(); }
+    found.unwrap_or_else(|_| unreachable!("then it was wrong"))
+}
+
+fn both_ways(program: &Program, asked: &[Fun], more: &[Fun], store: Option<&Store>) -> Found {
+    let Some(all) = program.with_own() else { return one_way(program, &Arc::new(Ids::new(program)), asked, more, None, store).0 };
+    let ids = { let _timed = Timed::new(|| "names for all functions".into()); Arc::new(Ids::new(&all)) };
     let (units, first) = (all.units(), program.units().len() as u32);
     // Somebody without a body may call each of them. Where the table has words, those count then, and all others have to be known by the first way
     let own = (first..).zip(&units[first as usize..]).flat_map(|(at, unit)| (0..unit.functions.len() as u32).map(move |one| Fun(at, one)));
     let more: Vec<Fun> = more.iter().copied().chain(own.filter(|one| !all.is_told(*one))).collect();
-    let (mut found, known) = one_way(&all, asked, &more, None);
+    let (mut found, known) = one_way(&all, &ids, asked, &more, None, store);
     let open: Vec<Fun> = asked.iter().copied().filter(|one| found.whole[one].open.is_some()).collect();
     if open.len() > MOST_OPEN && std::env::var_os("HOLDS_TIMES").is_some() {
         eprintln!("no second way: {} functions are open by words, {} aren't; {}", open.len(), asked.len() - open.len(), super::counts::memory_now());
@@ -126,7 +141,7 @@ fn find(program: &Program, asked: &[Fun], more: &[Fun]) -> Found {
             eprintln!("with the library in it: {}", super::counts::memory_now());
             eprintln!("{:7.1} ms to put the library into {} functions that are open by words, {} by code", began.elapsed().as_secs_f64() * 1e3, open.len(), asked.len() - open.len());
         }
-        let (by_code, _) = one_way(&all, &open, &[], Some(&Words { nodes: &found.nodes, known: &known }));
+        let (by_code, _) = one_way(&all, &ids, &open, &[], Some(&Words { nodes: &found.nodes, known: &known }), store);
         if shows {
             eprintln!("{:7.1} ms until the second way was over; {}", began.elapsed().as_secs_f64() * 1e3, super::counts::memory_now());
         }
@@ -146,7 +161,7 @@ fn find(program: &Program, asked: &[Fun], more: &[Fun]) -> Found {
 }
 
 /// `words`: what came out of the first way, if this is the second one.
-fn one_way(program: &Program, asked: &[Fun], more: &[Fun], words: Option<&Words>) -> (Found, Known) {
+fn one_way(program: &Program, ids: &Arc<Ids>, asked: &[Fun], more: &[Fun], words: Option<&Words>, store: Option<&Store>) -> (Found, Known) {
     let units = program.units();
     let mut nodes: FxHashMap<Target, Node> = FxHashMap::default();
     let mut order: Vec<Target> = vec![];
@@ -169,7 +184,7 @@ fn one_way(program: &Program, asked: &[Fun], more: &[Fun], words: Option<&Words>
         order.push(one);
     }
     let order = from_below(&nodes, &order);
-    let (known, by_words) = find_open(program, &units, &order, &mut nodes, words);
+    let (known, by_words) = find_open(program, ids, &units, &order, &mut nodes, words, store);
     let mut above: FxHashMap<Target, Vec<Target>> = FxHashMap::default();
     for (one, node) in &nodes {
         for below in node.calls.iter().chain(&node.mentions) {
@@ -393,7 +408,7 @@ struct Circle {
 }
 
 /// Which functions call something that nobody here knows? It also gives what each of them does that isn't open for everybody, and those for which the table's words have to do on the second way.
-fn find_open(program: &Program, units: &[Arc<Unit>], order: &[Target], nodes: &mut FxHashMap<Target, Node>, words: Option<&Words>) -> (Known, Vec<Fun>) {
+fn find_open(program: &Program, ids: &Arc<Ids>, units: &[Arc<Unit>], order: &[Target], nodes: &mut FxHashMap<Target, Node>, words: Option<&Words>, store: Option<&Store>) -> (Known, Vec<Fun>) {
     let constants: Constants = order.iter().filter_map(|one| match one {
         Target::Glob(one) if global(&units[one.0 as usize], *one).is_constant => Some((*one, Table::new(program, units, *one))),
         Target::Glob(_) | Target::Fun(_) | Target::Outside => None,
@@ -418,10 +433,29 @@ fn find_open(program: &Program, units: &[Arc<Unit>], order: &[Target], nodes: &m
             }
         }
     }
-    let known = Known::new(units);
+    // The order in a circle can matter for what comes out. So it may only depend on what's in there, and not on the numbers
+    for (number, circle) in all.iter_mut().enumerate().filter(|one| one.1.nodes.len() > 1) {
+        circle.nodes.sort_by_key(|at| ids.of(order[*at]));
+        let (mut done, mut seen) = (vec![], FxHashSet::default());
+        let mut todo: Vec<(usize, bool)> = circle.nodes.iter().rev().map(|at| (*at, false)).collect();
+        while let Some((at, is_done)) = todo.pop() {
+            if is_done {
+                done.push(at);
+            } else if seen.insert(at) {
+                todo.push((at, true));
+                let mut below: Vec<usize> = next[at].iter().copied().filter(|one| numbers[*one] == number).collect();
+                below.sort_by_key(|at| std::cmp::Reverse(ids.of(order[*at])));
+                todo.extend(below.into_iter().map(|one| (one, false)));
+            }
+        }
+        done.reverse();
+        circle.members = done.iter().filter_map(|at| Fun::of(order[*at])).collect();
+        circle.nodes = done;
+    }
+    let known = Known::new(units, ids.clone(), store.is_some());
     super::counts::graph(program, units, order, |one| (nodes[&one].calls.clone(), nodes[&one].mentions.clone(), nodes[&one].whole.open.is_some()));
     let graph = Graph { next: &next, numbers: &numbers, order, is_open: order.iter().map(|one| nodes[one].whole.open.is_some()).collect(), opens: order.iter().map(|_| AtomicBool::new(false)).collect() };
-    let (verdicts, by_words) = follow_all(program, units, &constants, &known, &all, &graph, words);
+    let (verdicts, by_words) = follow_all(program, ids, units, &constants, &known, &all, &graph, words, store);
     super::counts::end();
     // These do what they do by words, and that has been looked at already. So nothing below them counts here
     for &fun in &by_words {
@@ -494,13 +528,12 @@ impl Graph<'_> {
         let mut by_words = vec![];
         for at in &circle.nodes {
             let Target::Fun(fun) = self.order[*at] else { continue };
-            match words.map(|words| words.known.get(fun)) {
-                Some(_) if program.is_told(fun) => known.set_told(fun),
-                Some(Some(effects)) => known.set(fun, effects.clone()),
-                Some(None) | None => {
-                    self.opens[*at].store(true, Ordering::Relaxed);
-                    continue;
-                }
+            if words.is_some() && program.is_told(fun) {
+                known.set_told(fun);
+            } else if !words.is_some_and(|words| known.set_as(fun, words.known)) {
+                known.set_open(fun);
+                self.opens[*at].store(true, Ordering::Relaxed);
+                continue;
             }
             by_words.push(fun);
         }
@@ -517,7 +550,7 @@ impl Graph<'_> {
 }
 
 /// Each circle as soon as everything that it leads to is known, several at the same time.
-fn follow_all(program: &Program, units: &[Arc<Unit>], constants: &Constants, known: &Known, all: &[Circle], graph: &Graph, words: Option<&Words>) -> (FxHashMap<Fun, Verdict>, Vec<Fun>) {
+fn follow_all(program: &Program, ids: &Ids, units: &[Arc<Unit>], constants: &Constants, known: &Known, all: &[Circle], graph: &Graph, words: Option<&Words>, store: Option<&Store>) -> (FxHashMap<Fun, Verdict>, Vec<Fun>) {
     let Some(first) = all.iter().flat_map(|one| &one.members).next().copied() else { return (FxHashMap::default(), vec![]) };
     // Those that wait for nobody any more, and how many aren't done yet
     let ready: Vec<usize> = (0..all.len()).filter(|one| all[*one].waits_for.load(Ordering::Relaxed) == 0).rev().collect();
@@ -525,8 +558,11 @@ fn follow_all(program: &Program, units: &[Arc<Unit>], constants: &Constants, kno
     let found: Mutex<(FxHashMap<Fun, Verdict>, Vec<Fun>)> = Mutex::default();
     let is_timed = std::env::var_os("HOLDS_TIMES").is_some();
     let explains = std::env::var_os("HOLDS_WHY").is_some();
+    let gate = Gate::new(program, units, constants, ids, words.is_some(), store);
+    let old = store.map(Old::new);
     let run = || {
-        let mut follow = Follow::new(program, units, constants, known, words.map(|one| one.known), first);
+        let asks = Asks::new(&gate, known, words.map(|one| one.known));
+        let mut follow = Follow::new(&asks, words.is_some(), first);
         let (mut mine, mut by_words) = (vec![], vec![]);
         let (mut own, mut count): (Vec<usize>, usize) = (vec![], 0);
         loop {
@@ -558,7 +594,7 @@ fn follow_all(program: &Program, units: &[Arc<Unit>], constants: &Constants, kno
                     let name = |one: &Fun| program.shown(units[one.0 as usize].name(function(&units[one.0 as usize], *one).symbol)).to_string();
                     eprintln!("BEGIN {} functions: {}", circle.members.len(), circle.members.iter().take(3).map(name).collect::<Vec<_>>().join(", "));
                 }
-                is_open = solve(&mut follow, circle, known, &mut mine);
+                is_open = kept_or_solved(&mut follow, &asks, old.as_ref(), circle, &mut mine);
                 if let Some(time) = began.map(|one| one.elapsed().as_millis()).filter(|time| *time >= 100) {
                     let name = |one: &Fun| program.shown(units[one.0 as usize].name(function(&units[one.0 as usize], *one).symbol)).to_string();
                     eprintln!("{time:8} ms for {} functions: {}", circle.members.len(), circle.members.iter().take(3).map(name).collect::<Vec<_>>().join(", "));
@@ -599,6 +635,24 @@ const MOST_ROUNDS: usize = 40;
 const MANY_ROUNDS: usize = 6;
 /// So much work for all of a circle together before fewer things stay apart, and before it's too much. See `Sets::work`.
 const MOST_WORK: [u64; 2] = [20_000_000, 200_000_000];
+
+/// As `solve`, but if an earlier run has found it out and nothing of what it goes by has changed, that's it.
+fn kept_or_solved(follow: &mut Follow, asks: &Asks, old: Option<&Old>, circle: &Circle, into: &mut Vec<(Fun, Verdict)>) -> bool {
+    let Some(old) = old else { return solve(follow, circle, asks.known, into) };
+    let before = { let _timed = Part::new("asks again what an earlier run has asked", 0); old.kept(asks, &circle.members, circle.is_circle) };
+    if let Some(kept) = before.as_ref().filter(|one| !one.is_test()) {
+        circle.members.iter().zip(&kept.results).for_each(|(one, (mark, text))| asks.known.set_kept(*one, *mark, text.clone()));
+        into.extend(circle.members.iter().copied().zip(kept.verdicts.iter().map(|one| Verdict::of_bits(*one))));
+        return kept.is_open;
+    }
+    asks.begin();
+    let begun = into.len();
+    let is_open = { let _timed = Part::new(if before.is_some() { "searches anew what still counts, as a test" } else { "searches" }, 0); solve(follow, circle, asks.known, into) };
+    let _timed = Part::new("keeps what came out", 0);
+    let verdicts: Vec<u8> = into[begun..].iter().map(|one| one.1.bits()).collect();
+    old.keep(asks, &circle.members, circle.is_circle, is_open, &verdicts, before);
+    is_open
+}
 
 /// It gives whether they're open for everybody. If not, it's `known` what they do.
 fn solve(follow: &mut Follow, circle: &Circle, known: &Known, into: &mut Vec<(Fun, Verdict)>) -> bool {

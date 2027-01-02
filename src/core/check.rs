@@ -78,7 +78,7 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
     let more: Vec<Fun> = (0..listed.len()).flat_map(|at| book.all_of(at).skip(book.bodies[at].len()).chain(book.helpers_of(at))).collect();
     let before = alone::before();
     let mark = saved.know(&program.units());
-    let found = needs::search(mark, &program, &asked, &more);
+    let found = needs::search(mark, &program, &asked, &more, saved.search());
     let missing = found.as_ref().err().copied().unwrap_or(BROKE_DOWN);
     let found = found.ok();
     program.starts_need(|one| found.as_ref()?.needs(one));
