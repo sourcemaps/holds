@@ -34,6 +34,10 @@ jobs:
           test "$(node -p 'require("./npm/package/package.json").version')" = "$version"
       - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
       - run: ./get-z3.sh && cargo fetch --locked
+      - name: The .NET that the tests were measured with
+        run: |
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh && bash dotnet-install.sh --version 10.0.405 --install-dir "$HOME/dotnet10"
+          rm dotnet-install.sh; echo "DOTNET_ROOT=$HOME/dotnet10" >> "$GITHUB_ENV"; echo "$HOME/dotnet10" >> "$GITHUB_PATH"
       - run: ./test.sh
       - run: npm/pack.sh . HEAD
       - run: python3 pypi/wheel.py npm/package/linux-x64 pypi
@@ -79,8 +83,10 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: holds-linux-x64.tar.gz
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "holds ${GITHUB_REF_NAME#v}" --generate-notes holds-linux-x64.tar.gz SHA256SUMS
+      # A tag with a dash, such as v0.0.6-pre.1, is for whoever asks for it by name. Everybody else keeps the last version without one
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "holds ${GITHUB_REF_NAME#v}" --generate-notes $KIND holds-linux-x64.tar.gz SHA256SUMS
         env:
+          KIND: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
           GH_TOKEN: ${{ github.token }}
   npm:
     needs: build
@@ -100,10 +106,12 @@ jobs:
           package-manager-cache: false
       - run: npm install -g npm@12.2.3
       # Only staged: it goes public when a maintainer approves it on npmjs.com
-      - run: npm stage publish "$PWD"/holds-*.tgz
+      - run: npm stage publish --tag "$LABEL" "$PWD"/holds-*.tgz
+        env:
+          LABEL: ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
   pypi:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     environment: packages
     permissions:
@@ -116,7 +124,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
   crates:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     environment: packages
     permissions:

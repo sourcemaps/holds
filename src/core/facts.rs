@@ -940,7 +940,8 @@ mod tests {
     /// Whatever gets decided about sums, parts and differences of two numbers with 9 bits, against trying all of them.
     #[test]
     fn what_is_decided_is_true() {
-        std::thread::scope(|scope| (1..=4).for_each(|seed| _ = scope.spawn(move || is_all_true(seed * 1234577))));
+        let next = std::sync::atomic::AtomicU64::new(1);
+        crate::threads::on_many(4, 1 << 22, &|| is_all_true(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) * 1234577));
     }
 
     fn is_all_true(mut seed: u64) {
@@ -1014,11 +1015,8 @@ mod tests {
     /// Facts about two small numbers, against trying all of them.
     #[test]
     fn nothing_possible_gets_lost() {
-        std::thread::scope(|scope| {
-            for seed in [1234567, 7654321, 1357, 24680] {
-                scope.spawn(move || nothing_gets_lost(seed));
-            }
-        });
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        crate::threads::on_many(4, 1 << 22, &|| nothing_gets_lost([1234567, 7654321, 1357, 24680][next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)]));
     }
 
     /// Positions times a size, less or more, where something nearly wraps or does. Against trying the values at the edges.

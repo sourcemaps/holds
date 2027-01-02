@@ -39,18 +39,25 @@ with moment.folder("values") as folder:
     open(folder + "/lib.rs", "w").write("\n".join(text) + "\n"); ran = subprocess.run([command, "check", folder + "/lib.rs"], capture_output=True, text=True)
 all_ = list(map(json.loads, ran.stdout.splitlines()))
 if ran.returncode > 2 or not all_: sys.exit(f"seed {seed}: {[one for one in all_ if 'error' in one][:3]} {ran.stderr[-300:]}")
-said, owner, line = {}, {}, HEAD.count("\n") + 2
+said, unclear, owner, line = {}, set(), {}, HEAD.count("\n") + 2
 for i, one in enumerate(text[1:]):
     # Whatever follows a value begins in its last line, or in the next one. An `IN` that begins in a line of its own answers for itself, and so for the one around it
-    for at, part in enumerate(one.split("\n")): owner[line + at] = f"f{i}" if "pub fn" in part and "static IN" not in part.split("pub fn")[0] else f"G{i}"
+    for at, part in enumerate(one.split("\n")):
+        owner[line + at] = f"f{i}" if "pub fn" in part and "static IN" not in part.split("pub fn")[0] else f"G{i}"
+        if part.count("static IN") > 1: unclear.add(line + at)
     line += one.count("\n") + 1
 for one in all_:
     found = [one] if not one["function"] else one.get("types") or []
     name = one["function"] or one["name"]
-    said.setdefault(owner[one["line"]] if name.startswith("IN:") else name, set()).update(each["verdict"] for each in found if each["what"] == "calls days")
+    # Two of them in one line have the same name, and nobody can tell whose mistake it is
+    is_unclear = name.startswith("IN:") and one["line"] in unclear
+    said.setdefault(owner[one["line"]] if name.startswith("IN:") else name, set()).update("either" if is_unclear and each["verdict"] == "mistake" else each["verdict"] for each in found if each["what"] == "calls days")
 wrong, sure = 0, 0
 for name, (is_wrong, at) in truth.items():
-    found = said.get(name, set()); verdict = "mistake" if "mistake" in found else "unsure" if "unsure" in found else "ok" if found else "silent"
+    found, near = said.get(name, set()), [one for one, (_, spot) in truth.items() if spot == at]
+    # Somebody in there has made the mistake, so one of them has to be wrong
+    if any("either" in said.get(one, ()) for one in near): found = found | {"mistake" if is_wrong or not any(truth[one][0] for one in near) else "unsure"}
+    verdict = "mistake" if "mistake" in found else "unsure" if "unsure" in found else "ok" if found else "silent"
     sure += verdict in ("ok", "mistake")
     # What nobody can tell apart in one line may stand at the other one
     is_said = any(one != name and spot == at and "unsure" in said.get(one, ()) for one, (_, spot) in truth.items())

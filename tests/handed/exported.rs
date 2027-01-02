@@ -7,3 +7,6 @@ pub extern "C" fn r_raw(x: u8) -> u8 { if x >= 1 && x <= 12 { days(x) } else { 1
 pub extern "C" fn r_hash(x: u8) -> u8 { if x >= 1 && x <= 12 { days(x) } else { 1 } }
 #[unsafe(export_name = concat!("con_", "cat"))]
 pub extern "C" fn r_con(x: u8) -> u8 { if x >= 1 && x <= 12 { days(x) } else { 1 } }
+// The linker's name says nothing about the one that a macro has given it here
+macro_rules! exports { ($name:ident) => { #[export_name = "raw_made"] pub extern "C" fn $name(x: u8) -> u8 { if x >= 1 && x <= 12 { days(x) } else { 1 } } } }
+exports!(r_made);

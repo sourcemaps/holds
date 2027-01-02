@@ -1,0 +1,20 @@
+{"file": "src/ops.c", "function": "pure_sum", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "read_clock", "needs": ["clock"], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "open_file_kept", "needs": ["files"], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "print_broken", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/ops.c", "function": "net_and_wait", "needs": ["network", "waits"], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "env_broken", "needs": ["environment"], "open": false, "promise": "broken"}
+{"file": "src/ops.c", "function": "qsort_pure", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "qsort_loud_broken", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/ops.c", "function": "qsort_handed_open", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "closure_dispatch_open", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "const_table_ok", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "mut_table_open", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "macro_hides_print", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/ops.c", "function": "extern_no_body", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "static_clash_a", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/ops.c", "function": "inline_asm_open", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "setjmp_open", "needs": [], "open": true, "promise": "open"}
+{"file": "src/ops.c", "function": "thread_spawn_loud", "needs": ["threads", "prints"], "open": false, "promise": "broken"}
+{"file": "src/extra.c", "function": "static_clash_b", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/extra.c", "function": "shadow_time_pure", "needs": [], "open": false, "promise": "kept"}

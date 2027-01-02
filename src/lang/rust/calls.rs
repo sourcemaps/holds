@@ -3,12 +3,14 @@
 //! (MIR). That also names everything that's mentioned somewhere, and for a function of somebody else's trait, nothing else does.
 
 use super::super::On;
-use super::build::Made;
+use super::build::{Made, made_text};
 use super::library::{close_angle, path_of, top_level};
-use super::read::{Function, bare};
+use super::origin::Defined;
+use super::read::{Function, Read, bare};
 use super::rounds::Crate;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The library doesn't do this with what it gets.
 const OPERATORS: [&str; 23] = [
@@ -35,8 +37,8 @@ pub struct Hidden {
     /// All functions of the project, and all kinds that a macro of it writes.
     own: FxHashSet<String>,
     in_macros: FxHashSet<String>,
-    /// All macros: the file, the first and the last line, and the name.
-    macros: Vec<(PathBuf, u32, u32, String)>,
+    /// The files that have macros.
+    macros: Vec<(PathBuf, Arc<Read>)>,
     /// Macros that use another one, and the name of that one.
     around: FxHashSet<(String, String)>,
     /// What a generic function leaves to whoever chooses its types: its name, what it calls then, and for which type. Nothing there: maybe for any
@@ -65,7 +67,7 @@ pub fn hidden(all: &[Crate<'_>]) -> Hidden {
         found.own = functions().map(|one| one.name.clone()).collect();
         found.in_macros = all.iter().flat_map(|one| &one.reads).flat_map(|one| one.kinds_in_macros()).map(String::from).collect();
         for (file, read) in all.iter().flat_map(|one| std::iter::zip(&one.files, &one.reads)) {
-            found.macros.extend(read.lines_of_macros().map(|(name, from, to)| (file.clone(), from, to, name.into())));
+            found.macros.extend((!read.macros.is_empty()).then(|| (file.clone(), read.clone())));
             found.around.extend(read.uses_outside().filter_map(|one| Some((one.1?.into(), one.0.into()))));
         }
         found.in_traits = functions().filter(|one| one.in_trait && found.limited.iter().any(|limited| one.name == limited.in_trait())).map(|one| one.name.clone()).collect();
@@ -100,16 +102,33 @@ struct Named<'a> {
     place: &'a str,
     /// A place in the function where that is.
     around: &'a str,
+    /// The path of that function. Nothing if it's none.
+    whole: &'a str,
+}
+
+impl<'a> Named<'a> {
+    /// What it's called, without what's around it.
+    fn of(&self) -> &'a str {
+        self.whole.rsplit("::").next().unwrap_or("")
+    }
+}
+
+/// Without what tells an `impl` from the others in the same place: `shelf::{impl}::get` for `shelf::<impl at src/lib.rs:3:1: 3:10>::get` and `shelf::{impl#1}::get`.
+fn plain(path: &str) -> String {
+    let is_impl = |one: &str| one.starts_with("<impl at ") || one.starts_with("{impl#");
+    path.split("::").map(|one| if is_impl(one) { "{impl}" } else { one.split('#').next().unwrap_or(one) }).collect::<Vec<_>>().join("::")
 }
 
 fn named(mir: &str) -> Vec<Named<'_>> {
-    let (mut found, mut around, mut place) = (vec![], None, "");
+    let (mut found, mut around, mut place, mut whole) = (vec![], None, "", "");
     // `_1` and its type
     let mut types: FxHashMap<&str, &str> = FxHashMap::default();
     for line in mir.lines() {
         if line.ends_with('{') && !line.starts_with(' ') {
             around = None;
             types.clear();
+            // `fn day::<impl at src/lib.rs:3:1: 3:10>::shown::{closure#0}(`. A constant or a `static` has no `fn` in front
+            whole = line.strip_prefix("fn ").and_then(|one| one.split('(').next()?.split("::{closure").next()).unwrap_or("");
             // `fn shown(_1: &T, _2: u8) -> u8 {`
             let mut rest = line;
             while let Some(at) = rest.find("_").filter(|_| rest.contains(": ")) {
@@ -130,12 +149,12 @@ fn named(mir: &str) -> Vec<Named<'_>> {
         } else if let Some((name, ty)) = line.strip_prefix("let ").and_then(|one| one.trim_start_matches("mut ").split_once(": ")) {
             types.insert(name, ty.split(';').next().unwrap_or(ty));
         } else if let Some(path) = line.strip_prefix("// + const_: ").and_then(|one| one.split_once("val: Value(")?.1.strip_suffix(") }")) {
-            found.push(Named { path, ty: None, place, around });
+            found.push(Named { path, ty: None, place, around, whole });
         } else if line.starts_with("drop(") && let Some((_, place)) = line.split_once(" at ") {
             // `drop(_3)`, `drop(((_1 as Some).0: T))`
             let what = line["drop(".len()..].split(") -> ").next().unwrap_or("");
             let ty = what.rsplit_once(": ").map_or_else(|| types.get(what).copied(), |one| Some(one.1.trim_end_matches(')')));
-            found.push(Named { path: "drop", ty, place, around });
+            found.push(Named { path: "drop", ty, place, around, whole });
         }
     }
     found
@@ -186,14 +205,38 @@ fn generic<'l>(around: &Option<(usize, &'l Function)>) -> Option<(usize, &'l Fun
     around.filter(|one| one.1.is_generic || one.1.in_trait)
 }
 
-/// Where somebody names or may call one of these, and nothing else that the compiler says shows it: the file, the name of the function, and the line.
-/// The crates that this one uses come before it.
-pub fn calls(one: &Crate<'_>, all: &mut Hidden, made: &Made) -> Vec<(PathBuf, String, u32)> {
-    let text = if all.is_in(one) { std::fs::read_to_string(&made.mir).unwrap_or_default() } else { String::new() };
+/// The file, the name of the function, and the line.
+type Place = (PathBuf, String, u32);
+
+/// Where somebody names or may call one of these, and nothing else that the compiler says shows it. Then the same for the generic functions that a macro
+/// has written: they are on no list, and what else is in that line can't answer for them. The crates that this one uses come before it.
+pub fn calls(one: &Crate<'_>, all: &mut Hidden, made: &Made) -> (Vec<Place>, FxHashSet<Place>) {
+    let text = if all.is_in(one) { made_text(&made.mir) } else { String::new() };
     let mut known: FxHashMap<&str, Option<(usize, &Function)>> = FxHashMap::default();
     let mut function = |place| *known.entry(place).or_insert_with(|| one.token_at(place).and_then(|(file, at)| Some((file, one.reads[file].around(at)?))));
     let each: Vec<_> = named(&text).into_iter().map(|one| (function(one.around), who(one.path), one)).collect();
+    // Is this function, which a macro has written, generic, or a trait's own? Then nobody has seen what it does for all of its types. The text of the macro may
+    // say so. And if fewer of them are compiled than there are with this path, some of them must be
+    let has_unknown = each.iter().any(|one| one.0.is_none() && !one.2.whole.is_empty());
+    let (mut written, mut compiled): (FxHashMap<String, usize>, FxHashMap<String, FxHashSet<String>>) = Default::default();
+    if has_unknown {
+        text.lines().filter_map(|line| line.strip_prefix("fn ")?.split('(').next()).filter(|one| !one.contains("::{closure")).for_each(|one| *written.entry(plain(one)).or_default() += 1);
+        for symbol in one.units.iter().flat_map(|unit| unit.functions.iter().filter(|one| one.is_ours).map(|one| unit.name(one.symbol))) {
+            let Some(path) = Defined::new(symbol).filter(|path| path.name == one.call.name && !symbol.starts_with("_RI")).map(|one| one.path) else { continue };
+            compiled.entry(plain(&path)).or_default().insert(path);
+        }
+    }
+    let is_generic_there = |named: &Named<'_>| {
+        let place = || Some((one.real(named.around.split(':').next()?), named.around.split(':').nth(1)?.parse::<u32>().ok()?));
+        let is_in = |(file, line): (PathBuf, u32)| all.macros.iter().any(|one| one.0 == file && one.1.is_generic_in_macro(line));
+        let path = plain(named.whole);
+        place().is_none_or(is_in) || written.get(&path) > compiled.get(&path).map(FxHashSet::len).as_ref()
+    };
+    let mut generic_there: FxHashMap<(&str, &str), bool> = FxHashMap::default();
+    let is_there: Vec<bool> = each.iter().map(|(around, _, named)| around.is_none() && !named.whole.is_empty() && *generic_there.entry((named.around, named.whole)).or_insert_with(|| is_generic_there(named))).collect();
     let is_kind = |(file, of): (usize, &Function), text: &str| words(text).any(|word| ["Self", "impl"].contains(&word) || one.reads[file].is_kind(of, word));
+    // A macro has written the whole function, and what its kinds are called only shows in the names
+    let is_kind_there = |text: &str| words(text).any(|one| ["Self", "impl"].contains(&one) || all.in_macros.contains(one) || all.in_macros.contains("$") && one.starts_with(char::is_uppercase));
     let mut found: Vec<(usize, &str)> = vec![];
     let old = std::mem::take(&mut all.left);
     let mut left: FxHashSet<(&str, &str, &str)> = old.iter().map(|one| (&*one.0, &*one.1, &*one.2)).collect();
@@ -202,11 +245,12 @@ pub fn calls(one: &Crate<'_>, all: &mut Hidden, made: &Made) -> Vec<(PathBuf, St
             let is_it = *of == limited.of && names[0].ends_with(&format!("::{}", limited.name));
             // Somebody else's function may do what it likes with the types that it gets
             let may_call = || all.is_of_others(limited) && !OPERATORS.contains(&&*limited.of) && !names.iter().any(|one| all.own.contains(one)) && words(named.path).any(|one| one == limited.ty);
-            // A macro has written the whole function, and whether it's generic only shows in the names
-            let is_kind_there = |text: &str| words(text).any(|one| ["Self", "impl"].contains(&one) || all.in_macros.contains(one) || all.in_macros.contains("$") && one.starts_with(char::is_uppercase));
+            // What its own kinds are called isn't known there. So whatever it may call counts, as in any other generic one
+            let is_there = is_there[at];
             let is_left = match generic(around) {
                 _ if is_it && *ty == limited.ty => all.is_of_others(limited).then_some(false),
-                None if around.is_none() && named.path == "drop" => (limited.of == "Drop" && named.ty.is_none_or(is_kind_there)).then_some(false),
+                None if around.is_none() && named.path == "drop" => (limited.of == "Drop" && named.ty.is_none_or(|ty| is_kind_there(ty) || is_there && (ty.contains(['{', '(']) || words(ty).any(|one| one == limited.ty)))).then_some(false),
+                None if is_there && may_call() => Some(false),
                 None if around.is_none() && is_it => is_kind_there(own_of(named.path)).then_some(false),
                 None if around.is_none() => (may_call() || limited.of == "Drop" && !names.iter().any(|one| all.own.contains(one))).then(|| is_kind_there(&without(named.path, &limited.ty))).filter(|one| *one).map(|_| false),
                 None => None,
@@ -227,37 +271,38 @@ pub fn calls(one: &Crate<'_>, all: &mut Hidden, made: &Made) -> Vec<(PathBuf, St
     }
     // Whoever calls such a one chooses them, or leaves that to others, too
     loop {
-        let calls = each.iter().enumerate().filter_map(|one| Some((one.0, generic(&one.1.0)?, one.1)));
-        let calls = calls.flat_map(|(at, of, (_, who, named))| left.iter().filter(|one| who.2.iter().any(|name| name == one.0)).map(move |one| (at, of, named.path, one)));
-        let (more, here): (Vec<_>, Vec<_>) = calls.partition(|one| is_kind(one.1, one.2));
-        let more: Vec<_> = more.into_iter().map(|one| (&*one.1.1.name, one.3.1, one.3.2)).filter(|one| !left.contains(one)).collect();
+        let calls = each.iter().enumerate().filter(|one| is_there[one.0] || generic(&one.1.0).is_some());
+        let calls = calls.flat_map(|(at, (around, who, named))| left.iter().filter(|one| who.2.iter().any(|name| name == one.0)).map(move |one| (at, *around, named, one)));
+        let (more, here): (Vec<_>, Vec<_>) = calls.partition(|one| one.1.map_or_else(|| is_kind_there(one.2.path), |of| is_kind(of, one.2.path)));
+        let more: Vec<_> = more.into_iter().map(|one| (one.1.map_or(one.2.of(), |of| &*of.1.name), one.3.1, one.3.2)).filter(|one| !left.contains(one)).collect();
         if more.is_empty() {
-            found.extend(here.into_iter().filter(|one| one.3.2.is_empty() || words(one.2).any(|word| word == one.3.2)).map(|one| (one.0, one.3.1)));
+            found.extend(here.into_iter().filter(|one| one.3.2.is_empty() || words(one.2.path).any(|word| word == one.3.2)).map(|one| (one.0, one.3.1)));
             break;
         }
         left.extend(more);
     }
     // What a macro has written stands where the macro is used
-    let (mut lines, mut in_macros) = (vec![], FxHashSet::default());
+    let (mut lines, mut in_macros, mut of_generic) = (vec![], FxHashSet::default(), FxHashSet::default());
     for (at, name) in found {
         let (around, _, named) = &each[at];
         let place = one.token_at(named.place).map(|(file, at)| (file, at, one.reads[file].macro_at(at)));
         // Another crate of ours may have the macro
         let theirs = || {
             let (file, line) = (one.real(named.place.split(':').next()?), named.place.split(':').nth(1)?.parse().ok()?);
-            all.macros.iter().find(|one| one.0 == file && (one.1..=one.2).contains(&line)).map(|one| &*one.3)
+            all.macros.iter().filter(|one| one.0 == file).find_map(|one| one.1.macros.iter().find(|one| (one.first..=one.last).contains(&line))).map(|one| &*one.name)
         };
         match (place, around) {
             (Some((file, at, None)), _) => lines.push((one.files[file].clone(), name.to_string(), one.reads[file].code().token(at).line)),
             (_, Some((file, of))) => in_macros.extend(one.reads[*file].uses_in(of, place.and_then(|one| one.2)).into_iter().map(|line| (one.files[*file].clone(), name.to_string(), line))),
             (_, None) => {
                 let of = place.and_then(|one| one.2).or_else(theirs);
-                in_macros.extend(of.into_iter().flat_map(|of| uses_of(one, &all.around, of)).map(|(file, line)| (file, name.to_string(), line)));
+                let uses = of.into_iter().flat_map(|of| uses_of(one, &all.around, of)).map(|(file, line)| (file, name.to_string(), line));
+                if is_there[at] { of_generic.extend(uses) } else { in_macros.extend(uses) }
             }
         }
     }
     lines.extend(in_macros);
     let left = left.into_iter().map(|one| (one.0.into(), one.1.into(), one.2.into())).collect();
     all.left = left;
-    lines
+    (lines, of_generic)
 }

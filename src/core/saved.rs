@@ -1,16 +1,15 @@
-//! What's known from before. A proof stays right as long as nothing has changed that it looked at: the function with its lines, everything that
-//! it leads to, and what the library does. All of that goes into one number, and under that number the proof is kept, also for the next call.
+//! What's known from before. A proof stays right as long as nothing has changed that it looked at, and `view` knows what that was. Here is where proofs lie
+//! between two calls, and what marks the text of each function.
 
 use super::answer::{verdict_from, verdict_json};
 use super::ask::Proof;
 use super::check::in_parallel;
 use super::form::Unit;
-use super::needs::Found;
-use super::program::{Fun, Program, Target};
-use super::rules::{Book, Places, Test, names_of};
-use super::words::Needs;
-use crate::lang::{Listed, Look, Passing};
-use rustc_hash::{FxHashMap, FxHashSet};
+use super::form::SymId;
+use super::rules::names_of;
+use super::view::View;
+use crate::lang::{Listed, Passing};
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -19,12 +18,43 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const MOST_BYTES: u64 = 32 << 20;
+/// If there are more of them than that, the older half goes.
+const MOST_BYTES: usize = 32 << 20;
 
-/// One number for each function and each global of a unit.
-struct Marks {
-    functions: Vec<u64>,
-    globals: Vec<u64>,
+/// One for each function of a unit, and one for each global behind them.
+pub struct Marks(pub Vec<Marked>);
+
+pub struct Marked {
+    /// Of the text, with all names in it, and with all that `view::Here` gives away about the unit.
+    pub mark: u64,
+    /// Every name in there, in the order in which they come up.
+    pub names: Vec<SymId>,
+}
+
+/// Proofs from an earlier call, with everything that has to be the same for them to count.
+pub struct Kept {
+    /// See `View::noted`.
+    pub questions: Vec<u8>,
+    pub answers: u64,
+    proofs: Value,
+}
+
+impl Kept {
+    /// `view` has gone through all the questions, so it knows who's meant.
+    pub fn proofs(&self, view: &View) -> Option<Vec<Proof>> {
+        let one_of = |all: &Value| {
+            let answers = all[0].as_array()?.iter().map(|one| Some((one[0].as_u64()? as usize, verdict_from(&one[1])?)));
+            let calls = all[1].as_array()?.iter().map(|one| Some((one[0].as_u64()? as u32, view.listed_by(one[1].as_u64()? as u32)?, verdict_from(&one[2])?)));
+            let breaks = if all[2].is_null() { None } else { Some(verdict_from(&all[2])?) };
+            Some(Proof::new(answers.collect::<Option<_>>()?, calls.collect::<Option<_>>()?, breaks, false))
+        };
+        self.proofs.as_array()?.iter().map(one_of).collect()
+    }
+}
+
+fn bytes_of(text: &str) -> Option<Vec<u8>> {
+    let digits: Option<Vec<u8>> = text.chars().map(|one| Some(one.to_digit(16)? as u8)).collect();
+    Some(digits?.chunks_exact(2).map(|one| one[0] << 4 | one[1]).collect())
 }
 
 #[derive(Default)]
@@ -34,11 +64,12 @@ pub struct Saved {
     new: Mutex<Vec<u64>>,
     /// When something was written the last time.
     last: Mutex<Option<Instant>>,
-    /// By the address of a unit. It can't be used for another one as long as it's in here.
-    units: FxHashMap<usize, (Arc<Unit>, Arc<Marks>)>,
+    /// By the address of a unit. It can't be used for another one as long as it's in here. The number says in which round it was there the last time.
+    units: FxHashMap<usize, (Arc<Unit>, Arc<Marks>, u32)>,
+    rounds: u32,
 }
 
-fn mark(of: impl Hash) -> u64 {
+pub fn mark(of: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     of.hash(&mut hasher);
     hasher.finish()
@@ -46,26 +77,38 @@ fn mark(of: impl Hash) -> u64 {
 
 /// Another program may find something else out, and so may one with another solver.
 fn of_this_program() -> u64 {
-    let files = [std::env::current_exe().ok(), super::z3::file()];
-    mark(files.map(|one| one.and_then(|one| std::fs::metadata(one).ok()).map(|one| (one.len(), one.modified().ok()))))
+    mark(std::env::current_exe().into_iter().chain(super::z3::places()).map(|one| (of_file(&one), one)).collect::<Vec<_>>())
+}
+
+/// Whoever puts another file there may give it the time of the old one, as `cp -p` does. But nobody can choose when that was.
+fn of_file(path: &Path) -> Option<u64> {
+    let about = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let more = { use std::os::unix::fs::MetadataExt; (about.dev(), about.ino(), about.ctime(), about.ctime_nsec()) };
+    #[cfg(not(unix))]
+    let more = std::fs::read(path).ok()?;
+    Some(mark((about.len(), about.modified().ok(), more)))
 }
 
 fn of_unit(unit: &Unit) -> Marks {
-    let all = mark((&unit.types, &unit.files, unit.globals_stay, unit.shows_unset, unit.raw_addresses));
-    let named = |hasher: &mut DefaultHasher, name| unit.name(name).hash(hasher);
-    let functions = unit.functions.iter().map(|one| {
-        let mut hasher = DefaultHasher::new();
-        (all, one).hash(&mut hasher);
-        names_of(one, &mut |name| named(&mut hasher, name));
-        hasher.finish()
-    });
-    let globals = unit.globals.iter().map(|one| {
-        let mut hasher = DefaultHasher::new();
-        (all, one).hash(&mut hasher);
-        one.parts.iter().for_each(|part| super::program::names_in(&part.1, &mut |name| named(&mut hasher, name)));
-        hasher.finish()
-    });
-    Marks { functions: functions.collect(), globals: globals.collect() }
+    // `begins` goes in with what the starts have written, and `outer` has a unit of its own. `steady` and `assumed` are only about needs
+    let Unit { symbols, functions, globals, types, files, begins: _, steady: _, assumed: _, globals_stay, shows_unset, raw_addresses, outer: _, unread: _, index: _ } = unit;
+    let all = mark((types, files, globals_stay, shows_unset, raw_addresses));
+    let mut last = vec![0u32; symbols.len()];
+    let mut marked = |number: usize, own: SymId, text: u64, each: &dyn Fn(&mut dyn FnMut(SymId))| {
+        let mut names = vec![];
+        each(&mut |name| if std::mem::replace(&mut last[name as usize], number as u32 + 1) != number as u32 + 1 { names.push(name) });
+        let mark = mark((all, text, unit.name(own), names.iter().map(|one| unit.name(*one)).collect::<Vec<_>>()));
+        Marked { mark, names }
+    };
+    let mut found = Vec::with_capacity(functions.len() + globals.len());
+    for one in functions {
+        found.push(marked(found.len(), one.symbol, mark(one), &|mut see| names_of(one, &mut see)));
+    }
+    for one in globals {
+        found.push(marked(found.len(), one.symbol, mark(one), &|mut see| one.parts.iter().for_each(|part| super::program::names_in(&part.1, &mut see))));
+    }
+    Marks(found)
 }
 
 /// What language parts keep for a project goes after so many days without a change in there, or if all of them together take more than this.
@@ -108,23 +151,14 @@ fn tidy(folder: &Path, most: u64) {
 impl Saved {
     /// With what earlier calls have left in this folder.
     pub fn open(folder: PathBuf) -> Self {
-        let name = format!("proofs-{:016x}", of_this_program());
-        let file = folder.join(&name);
-        let mut proofs = FxHashMap::default();
-        if std::fs::metadata(&file).is_ok_and(|one| one.len() > MOST_BYTES) {
-            let _ = std::fs::remove_file(&file);
-        }
-        match std::fs::read_to_string(&file) {
-            // A line that somebody else is still writing has no end yet
-            Ok(text) => proofs.extend(text.split_inclusive('\n').filter_map(|one| {
-                let (key, proof) = one.strip_suffix('\n')?.split_once(' ')?;
-                Some((u64::from_str_radix(key, 16).ok()?, proof.into()))
-            })),
+        let file = folder.join(format!("proofs-{:016x}", of_this_program()));
+        let proofs = proofs_of(&file, MOST_BYTES).unwrap_or_else(|| {
             // The first call of this program: what others before it have left is of no use any more
-            Err(_) => for one in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|one| one.file_name().to_string_lossy().starts_with("proofs-")) {
+            for one in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|one| one.file_name().to_string_lossy().starts_with("proofs-")) {
                 let _ = std::fs::remove_file(one.path());
-            },
-        }
+            }
+            FxHashMap::default()
+        });
         let mark = folder.join("tidied");
         if folder.is_dir() && age_and_size(&mark).0 > HOUR && std::fs::write(mark, "").is_ok() {
             tidy(&folder, MOST_KEPT);
@@ -136,84 +170,51 @@ impl Saved {
     pub fn know(&mut self, units: &[Arc<Unit>]) -> u64 {
         let new: Vec<Arc<Unit>> = units.iter().filter(|one| !self.units.contains_key(&address(one))).cloned().collect();
         let marks = in_parallel(&new, |one| Arc::new(of_unit(one)));
-        self.units.extend(std::iter::zip(new, marks).map(|(unit, marks)| (address(&unit), (unit, marks))));
-        let current: FxHashSet<usize> = units.iter().map(address).collect();
-        self.units.retain(|one, _| current.contains(one));
-        mark(units.iter().map(|one| &self.units[&address(one)].1).map(|one| (&one.functions, &one.globals)).collect::<Vec<_>>())
-    }
-
-    /// Numbers for the proofs of these functions. A function without one: nobody can say what it depends on.
-    pub fn keys(&self, look: &Look, program: &Program, book: &Book, found: &Found, to_do: &[usize], forbidden: &[Needs]) -> FxHashMap<usize, u64> {
-        let units = program.units();
-        let marks: Vec<Arc<Marks>> = units.iter().map(|one| self.units[&address(one)].1.clone()).collect();
-        // A sum doesn't care about the order
-        let outside = look.outside.iter().fold(0u64, |all, one| all.wrapping_add(mark(one)));
-        let bodies = look.bodies.as_ref().map(|one| one.mark());
-        if bodies == Some(None) {
-            return FxHashMap::default();
+        self.units.extend(std::iter::zip(new, marks).map(|(unit, marks)| (address(&unit), (unit, marks, 0))));
+        for one in units {
+            self.units.entry(address(one)).and_modify(|one| one.2 = self.rounds);
         }
-        let every = mark((outside, bodies));
-        let lines: Vec<u64> = look.functions.iter().map(of_listed).collect();
-        let keys = in_parallel(to_do, |&at| {
-            let mut todo: Vec<Target> = book.all_of(at).map(Target::Fun).collect();
-            let mut seen: FxHashSet<Target> = todo.iter().copied().collect();
-            let mut sum = 0u64;
-            while let Some(one) = todo.pop() {
-                let mut add = |below: Target| if below != Target::Outside && seen.insert(below) { todo.push(below) };
-                match one {
-                    Target::Fun(fun) => {
-                        sum = sum.wrapping_add(marks[fun.0 as usize].functions[fun.1 as usize]);
-                        if program.starts.contains(&fun) {
-                            sum = sum.wrapping_add(mark((program.is_done(fun), program.start(fun))));
-                        }
-                        // While it runs itself, nobody has written these yet
-                        program.written_by(fun).iter().for_each(|one| sum = sum.wrapping_add(mark(marks[one.0 as usize].globals[one.1 as usize])));
-                        // Who answers for these depends on that, too
-                        book.told.get(&fun).into_iter().flatten().for_each(|one| sum = sum.wrapping_add(mark(lines[*one])));
-                        if let Some(rules) = book.rules.get(&fun) {
-                            sum = sum.wrapping_add(lines[rules.listed]);
-                            let tests = rules.inputs.iter().map(|one| &one.1.test).chain(rules.answers.iter().map(|one| &one.test));
-                            tests.for_each(|one| if let Test::Asks(helper) = one { add(Target::Fun(*helper)) });
-                        }
-                    }
-                    Target::Glob(one) => sum = sum.wrapping_add(marks[one.0 as usize].globals[one.1 as usize]),
-                    Target::Outside => {}
-                }
-                found.below(one)?.for_each(&mut add);
-            }
-            Some((at, mark((every, lines[at], forbidden[at], sum))))
-        });
-        keys.into_iter().flatten().collect()
+        mark(units.iter().flat_map(|one| &self.units[&address(one)].1.0).map(|one| one.mark).collect::<Vec<_>>())
     }
 
-    /// One number for these functions as they are now, without what they lead to.
-    pub fn mark(&self, program: &Program, funs: impl Iterator<Item = Fun>) -> u64 {
-        funs.fold(1, |all, one| all.wrapping_add(self.units.get(&address(&program.unit(one.0))).map_or(0, |unit| unit.1.functions[one.1 as usize])))
+    /// Everything was looked at once. A unit that nobody has asked about since the last time won't come again.
+    pub fn round(&mut self) {
+        self.units.retain(|_, one| one.2 == self.rounds);
+        self.rounds += 1;
+        // Somebody may work on one project all day, and most of what was once proven never comes back
+        if self.proofs.lock().unwrap().values().map(|one| one.len()).sum::<usize>() > MOST_BYTES {
+            self.write();
+            let newer = self.file.as_ref().and_then(|one| proofs_of(one, MOST_BYTES)).unwrap_or_default();
+            self.proofs = Mutex::new(newer);
+        }
     }
 
-    pub fn proof(&self, key: u64, listed: &[Listed], places: &Places) -> Option<Proof> {
+    /// The marks of these units, which `know` has seen already.
+    pub fn marks(&self, units: &[Arc<Unit>]) -> Vec<Arc<Marks>> {
+        units.iter().map(|one| self.units[&address(one)].1.clone()).collect()
+    }
+
+    /// What was once found out under this key.
+    pub fn proofs(&self, key: u64) -> Option<Kept> {
         let text = self.proofs.lock().unwrap().get(&key)?.clone();
-        let all: Value = serde_json::from_str(&text).ok()?;
-        let answers = all[0].as_array()?.iter().map(|one| Some((one[0].as_u64()? as usize, verdict_from(&one[1])?)));
-        let calls = all[1].as_array()?.iter().map(|one| {
-            let (file, name, first) = (one[1].as_str()?, one[2].as_str()?, one[3].as_u64()? as u32);
-            let called = places.around(file, first).into_iter().find(|one| (listed[*one].first, &*listed[*one].name) == (first, name))?;
-            Some((one[0].as_u64()? as u32, called, verdict_from(&one[4])?))
-        });
-        let breaks = if all[2].is_null() { None } else { Some(verdict_from(&all[2])?) };
-        Some(Proof::new(answers.collect::<Option<_>>()?, calls.collect::<Option<_>>()?, breaks, false))
+        let mut all: Value = serde_json::from_str(&text).ok()?;
+        Some(Kept { questions: bytes_of(all[0].as_str()?)?, answers: u64::from_str_radix(all[1].as_str()?, 16).ok()?, proofs: all[2].take() })
     }
 
-    pub fn keep(&self, key: u64, proof: &Proof, listed: &[Listed]) {
-        if proof.is_partial || self.file.is_none() {
+    /// Keeps the proofs of functions that were proven together.
+    pub fn keep(&self, view: &View, proofs: &[Proof]) {
+        if self.file.is_none() || proofs.iter().any(|one| one.is_partial) {
             return;
         }
-        let answers: Vec<Value> = proof.answers.iter().map(|one| json!([one.0, verdict_json(&one.1)])).collect();
-        let calls = proof.calls.iter().map(|one| {
-            let called = &listed[one.1];
-            json!([one.0, &*called.file, &*called.name, called.first, verdict_json(&one.2)])
-        });
-        let text = json!([answers, calls.collect::<Vec<_>>(), proof.breaks.as_ref().map(verdict_json)]).to_string();
+        let Some((questions, answers)) = view.noted() else { return };
+        let one_of = |proof: &Proof| {
+            let answers: Vec<Value> = proof.answers.iter().map(|one| json!([one.0, verdict_json(&one.1)])).collect();
+            let calls = proof.calls.iter().map(|one| Some(json!([one.0, view.number_of(one.1)?, verdict_json(&one.2)])));
+            Some(json!([answers, calls.collect::<Option<Vec<_>>>()?, proof.breaks.as_ref().map(verdict_json)]))
+        };
+        let Some(all) = proofs.iter().map(one_of).collect::<Option<Vec<_>>>() else { return };
+        let questions: String = questions.iter().map(|one| format!("{one:02x}")).collect();
+        let (key, text) = (view.key(), json!([questions, format!("{answers:x}"), all]).to_string());
         self.proofs.lock().unwrap().insert(key, text.into());
         self.new.lock().unwrap().push(key);
         // If this process breaks down, the next one goes on from here
@@ -232,24 +233,111 @@ impl Saved {
         }
         let Some(file) = self.file.as_ref().filter(|_| !new.is_empty()) else { return };
         let proofs = self.proofs.lock().unwrap();
-        let text: String = new.iter().filter_map(|key| Some(format!("{key:016x} {}\n", proofs.get(key)?))).collect();
+        let text: String = new.iter().filter_map(|key| Some(line_of(*key, proofs.get(key)?))).collect();
         // If that doesn't work, the next call only takes longer
         let _ = file.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut one| one.write_all(text.as_bytes()));
+        // Whoever has written before may have been killed in the middle of a line
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut one| one.write_all(format!("\n{text}").as_bytes()));
     }
+}
+
+/// What earlier calls have written into this file, and if that's too much, only the newer half. `None`: there's no such file.
+fn proofs_of(file: &Path, most: usize) -> Option<FxHashMap<u64, Box<str>>> {
+    let mut text = std::fs::read(file).ok()?;
+    if text.len() > most {
+        text.drain(..text.len() - most / 2);
+        let _ = file.parent().map(|folder| in_one_piece(folder, file, &text));
+    }
+    Some(String::from_utf8_lossy(&text).lines().filter_map(proof_in).collect())
+}
+
+/// Written somewhere else and then renamed: nobody ever finds half of it, and whoever is reading the old one still has that.
+fn in_one_piece(kept: &Path, file: &Path, text: &[u8]) -> std::io::Result<()> {
+    let own = Passing::new(kept);
+    std::fs::write(own.0.join("new"), text).and_then(|()| std::fs::rename(own.0.join("new"), file))
+}
+
+/// Keeps a text for later calls, in a file below `kept`. Its first line says what the rest has to be, because more can happen to a file than that nobody has
+/// written the end: the disk is full, the machine goes down, or somebody copies the folder.
+pub fn keep_text(kept: &Path, file: &Path, text: &str) -> std::io::Result<()> {
+    in_one_piece(kept, file, format!("{:016x}\n{text}", mark(text)).as_bytes())
+}
+
+/// `None`: there's none, or it isn't what `keep_text` has written. Then it has to be made again.
+pub fn kept_text(file: &Path) -> Option<String> {
+    let mut text = std::fs::read_to_string(file).ok()?;
+    let (sum, _) = text.split_once('\n').filter(|one| u64::from_str_radix(one.0, 16) == Ok(mark(one.1)))?;
+    text.drain(..=sum.len());
+    Some(text)
+}
+
+/// Half of a line may be there while somebody else is writing, or because the disk is full. And whatever a file has gone through, only a line that's still
+/// as it was written counts.
+fn line_of(key: u64, proof: &str) -> String {
+    format!("{key:016x} {:016x} {proof}\n", mark((key, proof)))
+}
+
+fn proof_in(line: &str) -> Option<(u64, Box<str>)> {
+    let (key, rest) = line.split_once(' ')?;
+    let (sum, proof) = rest.split_once(' ')?;
+    let key = u64::from_str_radix(key, 16).ok()?;
+    (u64::from_str_radix(sum, 16).ok()? == mark((key, proof))).then(|| (key, proof.into()))
 }
 
 fn address(one: &Arc<Unit>) -> usize {
     Arc::as_ptr(one) as usize
 }
 
-fn of_listed(one: &Listed) -> u64 {
-    mark((&one.file, &one.name, one.first, one.last, &one.bodies, &one.hidden, &one.limits, one.gives_nothing, one.is_value))
-}
-
 /// Which function of the project is it, whatever else has changed?
 pub fn name_of(one: &Listed) -> u64 {
     mark((&one.file, &one.name)).max(1)
+}
+
+#[test]
+fn a_kept_text_counts_only_if_it_is_whole() {
+    let top = Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let file = top.0.join("text");
+    for text in ["", "one\ntwo\n", "one"] {
+        keep_text(&top.0, &file, text).unwrap();
+        assert_eq!(kept_text(&file).as_deref(), Some(text));
+        let whole = std::fs::read(&file).unwrap();
+        for at in 0..whole.len() {
+            std::fs::write(&file, &whole[..at]).unwrap();
+            assert_eq!(kept_text(&file), None, "{at} of {text:?}");
+            std::fs::write(&file, [&whole[..at], &vec![0; whole.len() - at]].concat()).unwrap();
+            assert_eq!(kept_text(&file), None, "nothing from {at} on in {text:?}");
+        }
+    }
+    assert_eq!(kept_text(&top.0.join("nothing")), None);
+}
+
+#[test]
+fn the_newer_proofs_stay() {
+    let top = Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let file = top.0.join("proofs");
+    assert!(proofs_of(&file, 1000).is_none());
+    let text: String = (0..100).map(|one| line_of(one, "[1, 2, 3]")).collect();
+    std::fs::write(&file, &text).unwrap();
+    assert_eq!(proofs_of(&file, text.len()).unwrap().len(), 100);
+    let mut newer: Vec<u64> = proofs_of(&file, text.len() - 1).unwrap().into_keys().collect();
+    newer.sort_unstable();
+    assert!(newer == (100 - newer.len() as u64..100).collect::<Vec<_>>() && (48..=50).contains(&newer.len()), "{newer:?}");
+    // And that's also what the next one finds
+    assert_eq!(proofs_of(&file, text.len()).unwrap().len(), newer.len());
+}
+
+/// Somebody may work on one project all day.
+#[test]
+fn a_long_serve_doesnt_keep_it_all() {
+    let top = Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let mut saved = Saved { file: Some(top.0.join("proofs")), ..Saved::default() };
+    for one in 0..9 {
+        saved.proofs.lock().unwrap().insert(one, format!("[{}]", "1, ".repeat(MOST_BYTES / 24)).into());
+        saved.new.lock().unwrap().push(one);
+        saved.round();
+    }
+    let left = saved.proofs.lock().unwrap();
+    assert!(left.contains_key(&8) && !left.contains_key(&0) && left.values().map(|one| one.len()).sum::<usize>() <= MOST_BYTES, "{}", left.len());
 }
 
 #[test]

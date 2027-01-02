@@ -3,11 +3,11 @@
 
 use super::ask::Seen;
 use super::facts::Found;
-use super::form::{Access, Block, BlockId, End, Function, Reg, What, Who};
-use super::memory::{Atom, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way};
+use super::form::{Access, Block, BlockId, End, Function, Reg, Type, What, Who};
+use super::memory::{About, Atom, GLOBAL, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way};
 use super::needs::vals_of;
-use super::program::{Fun, Target, function, names_in};
-use super::run::{Again, Machine, Next, Path, Res, Stop, Until, give_up};
+use super::program::{Fun, names_in};
+use super::run::{Again, Machine, Next, Path, Res, Stop, Until, give_up, has_own, pieces_of};
 use super::terms::{Op, Range, Term, mask, signed};
 use super::work::{self, TOO_LONG};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,6 +16,8 @@ use std::rc::Rc;
 const MOST_ROUNDS: u32 = 130;
 const MOST_TRIES: usize = 24;
 const MOST_CHANGES: usize = 24;
+/// Whatever still comes up in new places after so many tries moves on through its room with each round.
+const MOVES_ON: usize = 4;
 
 /// What's known about the blocks of a function.
 #[derive(Default)]
@@ -55,6 +57,33 @@ impl Change {
             Change::All(obj) | Change::Gone(obj) => (obj, None),
             Change::Register(_) | Change::RegisterMoves(_) | Change::Turns => return None,
         })
+    }
+}
+
+/// How many objects and unknown things there were before the loop. All others came up later, and in the next round there are others instead of them.
+#[derive(Clone, Copy)]
+struct Known {
+    objects: Obj,
+    unknowns: u32,
+    /// How often this loop was tried before.
+    tries: usize,
+}
+
+/// What doesn't stand where it stood any more, or only since this round: some bytes of an object, or a register. The next round begins with something else there,
+/// so that has to be said in another way.
+#[derive(Default)]
+struct Left {
+    in_rooms: Vec<(Obj, Piece)>,
+    in_registers: Vec<Piece>,
+}
+
+/// If something else stands in this place now, this is what nobody knows any more. An address that stays in its object still leads there, and only how far is
+/// another number.
+fn left_of(one: &Piece, others: &[Piece]) -> Piece {
+    let is_same = |other: &Piece, obj: Obj| (other.at, other.size) == (one.at, one.size) && matches!(other.val, Atom::Ptr(to, _) if to == obj);
+    match one.val {
+        Atom::Ptr(obj, at) if others.iter().any(|other| is_same(other, obj)) => Piece { val: Atom::Num(at), ..*one },
+        _ => *one,
     }
 }
 
@@ -125,7 +154,7 @@ fn targets(end: &End) -> Vec<BlockId> {
         End::Goto(jump) => vec![jump.to],
         End::If { yes, no, .. } => vec![yes.to, no.to],
         End::Switch { cases, other, .. } => cases.iter().map(|one| one.1.to).chain([other.to]).collect(),
-        End::Give(_) | End::Crash(_) | End::Never => vec![],
+        End::Give(_) | End::Crash(..) | End::Never => vec![],
     }
 }
 
@@ -202,8 +231,9 @@ impl Machine<'_> {
         if let Some(known) = self.loops.get(&fun) {
             return known.clone();
         }
-        let found = Rc::new(find(function(&self.unit(fun.0), fun)));
-        work::spend(4 * function(&self.unit(fun.0), fun).blocks.len());
+        let function = self.eyes.function(fun);
+        let found = Rc::new(find(&function));
+        work::spend(4 * function.blocks.len());
         self.loops.insert(fun, found.clone());
         found
     }
@@ -214,8 +244,8 @@ impl Machine<'_> {
         if let Some(&known) = self.mattering.get(&(fun, to)) {
             return known;
         }
-        let unit = self.unit(fun.0);
-        let blocks = &function(&unit, fun).blocks;
+        let function = self.eyes.function(fun);
+        let blocks = &function.blocks;
         let (mut seen, mut todo, mut names, mut matters) = (FxHashSet::from_iter([to]), vec![to], FxHashSet::default(), false);
         while let Some(one) = todo.pop().filter(|_| !matters) {
             let block = &blocks[one as usize];
@@ -235,7 +265,7 @@ impl Machine<'_> {
             }
             todo.extend(next.into_iter().filter(|one| seen.insert(*one)));
         }
-        matters = matters || names.into_iter().any(|name| self.checks.counts(self.names(Target::Fun(fun)), fun.0, name, self.program.is_safe));
+        matters = matters || names.into_iter().any(|name| self.counts(fun.0, name));
         self.mattering.insert((fun, to), matters);
         matters
     }
@@ -279,9 +309,10 @@ impl Machine<'_> {
         let mut numbers: Vec<Guess> = vec![];
         let mut first_values: Vec<Option<Term>> = vec![];
         let (mut has_guessed, mut has_rooms) = (false, false);
-        let known = self.sources.len() as u32;
+        let known = (self.sources.len() as u32, self.terms.count_vars());
         let is_back = |end: &Path| end.frames.len() == depth && end.frames.last().unwrap().block == first;
-        for _ in 0..MOST_TRIES {
+        for tries in 0..MOST_TRIES {
+            let before_it = Known { objects: path.memory.count(), unknowns: path.memory.unknowns, tries };
             let (start, values) = match self.blurred(path, &changes, &guesses, has_rooms) {
                 Err(Stop::Impossible) => {
                     debug_assert!(!self.is_possible(&path.memory), "guesses that can't be true: {guesses:?}");
@@ -302,17 +333,20 @@ impl Machine<'_> {
             }
             let back: Vec<Path> = ends.into_iter().filter(is_back).collect();
             // Inputs that were only looked at inside have to be known before, or changes to them get lost
-            if self.look_before(path, &back, known)? {
+            if self.look_before(path, &back, known, before_it)? || self.take_apart(path, &back)? {
                 continue;
             }
             let before = changes.clone();
+            let mut has_new = false;
             for end in &back {
-                self.compare_paths(&start, end, first, &mut changes)?;
+                let mut left = Left::default();
+                self.compare_paths(&start, end, first, &mut changes, &mut left)?;
+                has_new |= self.remember_left(path, (&start, end), before_it, left, &changes)?;
             }
             if changes.len() > MOST_CHANGES {
                 return give_up("changes a lot in a loop");
             }
-            if changes != before {
+            if changes != before || has_new {
                 guesses.clear();
                 (has_guessed, has_rooms) = (false, false);
                 continue;
@@ -416,21 +450,97 @@ impl Machine<'_> {
         matches!(memory.facts.can_be(&mut self.terms, not, true), Found::No)
     }
 
-    /// Opens on the path before the loop what was only opened inside, if something was written there. True if there was something.
-    fn look_before(&mut self, path: &mut Path, back: &[Path], known: u32) -> Res<bool> {
+    /// Opens on the path before the loop what was only opened inside, if something was written there. True if there was something. `known`: how many things from outside
+    /// and how many numbers had a name before.
+    fn look_before(&mut self, path: &mut Path, back: &[Path], known: (u32, u32), before: Known) -> Res<bool> {
         let mut found = false;
-        for source in back.iter().flat_map(|one| one.memory.written_behind()) {
-            let mut first = source;
-            while let Some(above) = self.about(first).from {
+        let is_own = |one: Source| matches!(self.eyes.here(self.about(one).unit).types()[self.about(one).ty as usize], Type::Address { access: Access::Alone, .. } | Type::List { access: Access::Alone, .. });
+        let changed: Vec<Source> = back.iter().flat_map(|one| one.memory.changed_behind(is_own)).collect();
+        for source in changed {
+            let (mut first, mut list) = (source, None);
+            loop {
+                let About { way, from, .. } = *self.about(first);
+                if matches!(way, Way::At(place) if !self.is_known_before(&path.memory, place, known.1)) {
+                    list = from;
+                }
+                let Some(above) = from else { break };
                 first = above;
             }
-            let is_new = matches!(self.about(first).way, Way::Unknown(..)) && first.0 >= known;
-            if !is_new && !path.memory.is_open(source) {
-                self.open_above(&mut path.memory, source)?;
+            if matches!(self.about(first).way, Way::Unknown(..)) && first.0 >= known.0 {
+                continue;
+            }
+            let Some(list) = list else {
+                if !path.memory.is_open(source) {
+                    self.open_above(&mut path.memory, source)?;
+                    found = true;
+                }
+                continue;
+            };
+            // In each round it's another element, and nobody can name all of them. So what's behind any of them may be something else from the beginning on ..
+            if !path.memory.mixed_up.contains(&list) {
+                Rc::make_mut(&mut path.memory.mixed_up).insert(list);
                 found = true;
+            }
+            // .. and whatever was put there is out of sight
+            for end in back {
+                for piece in end.memory.found_in(source).cloned().iter().flat_map(|one| one.iter()) {
+                    let all = self.from_before(&path.memory, &end.memory, before, *piece);
+                    found |= self.lose_all(path, &all)?;
+                }
             }
         }
         Ok(found)
+    }
+
+    /// Does this number say the same in each round? Not if it's about something that only comes up inside of the loop, such as how far it has got.
+    fn is_known_before(&self, before: &Memory, one: Term, vars: u32) -> bool {
+        self.terms.vars_of(&[one]).iter().all(|&var| {
+            work::spend(1);
+            let is_it = |one: &Term| matches!(self.terms.node(*one).op, Op::Var(other) if other == var);
+            if let Some(((source, _), _)) = self.leaves.iter().find(|one| is_it(one.1)) {
+                let mut next = Some(*source);
+                while let Some(one) = next {
+                    let About { way, from, .. } = *self.about(one);
+                    if matches!(way, Way::Unknown(number, _) if number > before.unknowns) || matches!(way, Way::At(place) if !self.is_known_before(before, place, vars)) {
+                        return false;
+                    }
+                    next = from;
+                }
+                return true;
+            }
+            self.loose.iter().find(|one| is_it(one.1)).map_or(var < vars, |one| one.0.0 <= before.unknowns)
+        })
+    }
+
+    /// If only a part of something from outside gets written in a round, the other parts stay what they are. So the path before the loop has the parts as well,
+    /// which says the same. True if there was something.
+    fn take_apart(&mut self, path: &mut Path, back: &[Path]) -> Res<bool> {
+        let mut found = vec![];
+        for obj in 0..path.memory.count() {
+            let Some(old) = path.memory.peek(obj) else { continue };
+            for end in back {
+                let Some(new) = end.memory.peek(obj).filter(|one| !Rc::ptr_eq(one, old) && one.is_like(old)) else { continue };
+                work::spend(old.pieces.len() / 4);
+                let is_cut = |one: &Piece| new.pieces.iter().any(|part| one.at <= part.at && part.end() <= one.end() && part.size < one.size);
+                found.extend(old.pieces.iter().filter(|one| matches!(one.val, Atom::Later(_)) && is_cut(one)).map(|one| (obj, *one)));
+            }
+        }
+        let mut is_any = false;
+        for (obj, piece) in found {
+            let Atom::Later(source) = piece.val else { continue };
+            let (here, ty) = (self.eyes.here(self.about(source).unit), self.about(source).ty);
+            // Nobody knows which of several it is, so that would be one path for each
+            if matches!(here.types()[ty as usize], Type::Choice { .. }) && !has_own(&here, ty) {
+                continue;
+            }
+            let parts = self.open(&mut path.memory, source)?;
+            let object = path.memory.change(obj).unwrap();
+            if let Some(at) = object.pieces.iter().position(|one| *one == piece) {
+                object.pieces.splice(at..=at, parts.iter().map(|one| Piece { at: one.at + piece.at, ..*one }));
+                is_any = true;
+            }
+        }
+        Ok(is_any)
     }
 
     fn open_above(&mut self, memory: &mut Memory, source: Source) -> Res<()> {
@@ -629,8 +739,7 @@ impl Machine<'_> {
             object.pieces.retain(|one| one.at + one.size <= piece.at || one.at >= piece.at + piece.size);
             object.pieces.push(piece);
             object.pieces.sort_by_key(|one| one.at);
-            object.was_written = true;
-            object.forget_recent();
+            object.gets_written();
         }
     }
 
@@ -661,15 +770,21 @@ impl Machine<'_> {
         Ok(values)
     }
 
-    /// What's different after going around once?
-    fn compare_paths(&mut self, start: &Path, end: &Path, first: BlockId, changes: &mut Vec<Change>) -> Res<()> {
+    /// What's different after going around once? The arms here say what the next round knows instead. What it doesn't know any more isn't up to them: everything
+    /// that isn't the same before and after is in `left`.
+    fn compare_paths(&mut self, start: &Path, end: &Path, first: BlockId, changes: &mut Vec<Change>, left: &mut Left) -> Res<()> {
         let mut add = |change: Change| add(changes, change);
         work::spend(20 + 4 * start.memory.count() as usize);
         let frame = start.frames.last().unwrap();
-        for (reg, _) in &function(&frame.unit, frame.fun).blocks[first as usize].params {
+        for (reg, _) in &frame.body.blocks[first as usize].params {
             let (old, new) = (&frame.registers[*reg as usize], &end.frames.last().unwrap().registers[*reg as usize]);
+            if old == new {
+                continue;
+            }
+            let (old_parts, new_parts) = (pieces_of(std::slice::from_ref(old)), pieces_of(std::slice::from_ref(new)));
+            left.in_registers.extend(old_parts.iter().map(|one| left_of(one, &new_parts)));
+            left.in_registers.extend(new_parts.iter().map(|one| left_of(one, &old_parts)));
             match (old, new) {
-                _ if old == new => {}
                 (Value::One(Atom::Junk), _) => {}
                 (Value::One(Atom::Num(_)), Value::One(new)) if self.shows_unset && !matches!(new, Atom::Num(bits) if self.terms.is_set(*bits)) => return give_up(NEVER_SET),
                 (Value::One(Atom::Num(_)), Value::One(Atom::Num(_) | Atom::Junk)) => add(Change::Register(*reg))?,
@@ -690,6 +805,13 @@ impl Machine<'_> {
             if Rc::ptr_eq(old, new) || old.access == Access::Shared {
                 continue; // nobody relies on what others can change
             }
+            work::spend((new.pieces.len() + old.pieces.len()) / 4);
+            self.left_in(obj, old, new, left);
+            if old.access != new.access {
+                // Somebody else has got it. So others have it from the beginning on, and then this gets compared again
+                left.in_registers.push(Piece { at: 0, size: 8, val: Atom::Ptr(obj, self.terms.number(0, 64)) });
+                continue;
+            }
             if !new.is_like(old) {
                 add(Change::All(obj))?;
                 continue;
@@ -708,6 +830,7 @@ impl Machine<'_> {
                         add(Change::Elsewhere(obj, piece.at))?;
                         for one in [to, *from] {
                             if start.memory.peek(one).is_some_and(|one| one.access != Access::Fixed) {
+                                left.in_registers.push(Piece { at: 0, size: 8, val: Atom::Ptr(one, self.terms.number(0, 64)) });
                                 add(Change::All(one))?;
                             }
                         }
@@ -750,15 +873,140 @@ impl Machine<'_> {
         if end.memory.turns > start.memory.turns {
             add(Change::Turns)?;
         }
-        for change in changes.iter() {
-            let (Change::All(obj) | Change::Elsewhere(obj, _)) = *change else { continue };
-            for path in [start, end] {
-                if let Some(object) = path.memory.peek(obj).cloned() {
-                    self.lose(&path.memory, &object.pieces);
-                }
+        Ok(())
+    }
+
+    /// What stands in this object before or after the round, and not both times.
+    fn left_in(&mut self, obj: Obj, old: &Object, new: &Object, left: &mut Left) {
+        // Others have all that's in there already, and whoever puts something into it gives it to them
+        if old.access != Access::Alone {
+            return;
+        }
+        let has_changed: Vec<Piece> = new.pieces.iter().filter(|one| !old.pieces.contains(one)).copied().collect();
+        left.in_rooms.extend(old.pieces.iter().filter(|one| !new.pieces.contains(one)).map(|one| (obj, left_of(one, &new.pieces))));
+        if let Rest::Every(stride, elements) = old.rest {
+            // Where there was no piece, an element stood
+            for part in has_changed.iter().filter(|part| !old.pieces.iter().any(|one| one.at <= part.at && part.end() <= one.end())) {
+                let numbers = part.at / stride..part.end().div_ceil(stride);
+                left.in_rooms.extend(numbers.map(|number| (obj, Piece { at: number * stride, size: stride, val: Atom::Later(self.element_at(elements, number * stride)) })));
             }
         }
-        Ok(())
+        left.in_rooms.extend(has_changed.iter().map(|one| (obj, left_of(one, &old.pieces))));
+        left.in_rooms.extend(new.maybe.iter().filter(|one| !old.maybe.contains(one)).map(|one| (obj, *one)));
+    }
+
+    /// Writes down on the path before the loop what may be there in some round, although the next one begins with something else in that place. An object that
+    /// only this path has has room for that, also if nothing else is known about what's in there. A register has none: then it's out of sight, and others may have it
+    /// from the beginning on. True if nobody knew that before.
+    fn remember_left(&mut self, path: &mut Path, (start, end): (&Path, &Path), known: Known, left: Left, changes: &[Change]) -> Res<bool> {
+        let mut is_new = false;
+        for (obj, piece) in left.in_rooms {
+            is_new |= self.may_be_there(path, (start, end), known, obj, piece)?;
+        }
+        for piece in left.in_registers {
+            let all = self.from_before(&start.memory, &end.memory, known, piece);
+            is_new |= self.lose_all(path, &all)?;
+        }
+        // What's given back is gone. But where nothing is known any more, everything may still stand
+        for change in changes {
+            let Change::All(obj) = *change else { continue };
+            for piece in path.memory.peek(obj).map_or(vec![], |one| path.memory.content(one)) {
+                let all = self.from_before(&path.memory, &path.memory, known, piece);
+                is_new |= self.may_be_in(path, known, obj, piece, all)?;
+            }
+        }
+        Ok(is_new)
+    }
+
+    fn may_be_there(&mut self, path: &mut Path, (start, end): (&Path, &Path), known: Known, obj: Obj, piece: Piece) -> Res<bool> {
+        let all = self.from_before(&start.memory, &end.memory, known, piece);
+        self.may_be_in(path, known, obj, piece, all)
+    }
+
+    fn may_be_in(&mut self, path: &mut Path, known: Known, obj: Obj, piece: Piece, all: Vec<Atom>) -> Res<bool> {
+        if path.memory.peek(obj).is_none_or(|one| one.access != Access::Alone) {
+            return self.lose_all(path, &all);
+        }
+        let object = path.memory.change(obj).unwrap();
+        let mut may_have = |one: Piece| if known.tries < MOVES_ON { object.may_have(one) } else { object.may_have_on(one) };
+        Ok(all.into_iter().fold(false, |is_new, val| may_have(Piece { val, ..piece }) || is_new))
+    }
+
+    /// Others may have these from now on. True if they didn't before.
+    fn lose_all(&mut self, path: &mut Path, all: &[Atom]) -> Res<bool> {
+        let mut is_new = false;
+        for &one in all {
+            is_new |= match one {
+                Atom::Ptr(obj, _) => path.memory.peek(obj).is_some_and(|one| one.access == Access::Alone),
+                Atom::Later(source) => !path.memory.is_open(source),
+                _ => false,
+            };
+            self.lose_one(&mut path.memory, one)?;
+        }
+        Ok(is_new)
+    }
+
+    /// What a value leads to, as far as it was there before the loop. What has only come up since has no place in the next round, so that's about what lies
+    /// behind it. Nothing others have already is in there: nobody can lose that.
+    fn from_before(&mut self, start: &Memory, now: &Memory, known: Known, piece: Piece) -> Vec<Atom> {
+        let (mut found, mut todo) = (vec![], vec![piece.val]);
+        let (mut seen, mut seen_sources) = (FxHashSet::default(), FxHashSet::default());
+        let zero = self.terms.number(0, 64);
+        while let Some(one) = todo.pop() {
+            work::spend(1);
+            match one {
+                Atom::Ptr(..) | Atom::Num(_) => {
+                    found.extend(self.codes_in(one).map(Atom::Code));
+                    for obj in self.objects_in(one).into_iter().filter(|one| seen.insert(*one)) {
+                        match start.peek(obj).filter(|_| obj < known.objects) {
+                            // Something constant, such as a table with functions in it
+                            _ if obj >= GLOBAL => found.push(Atom::Ptr(obj, zero)),
+                            Some(object) if object.access != Access::Alone => {}
+                            Some(_) => found.push(Atom::Ptr(obj, zero)),
+                            None => todo.extend(now.peek(obj).into_iter().flat_map(|one| now.content(one)).map(|one| one.val)),
+                        }
+                    }
+                }
+                Atom::Code(_) => found.push(one),
+                Atom::Later(source) if seen_sources.insert(source) => {
+                    if let Some(parts) = start.found_in(source).or(now.found_in(source)) {
+                        todo.extend(parts.iter().map(|one| one.val));
+                    }
+                    if !start.is_open(source) && has_own(&self.eyes.here(self.about(source).unit), self.about(source).ty) {
+                        match self.known_from(source, known.unknowns) {
+                            Some((known, true)) => found.push(Atom::Later(known)),
+                            // One of several, and nobody knows which. So it may be any of them
+                            Some((known, false)) => todo.push(Atom::Later(known)),
+                            None => {}
+                        }
+                    }
+                }
+                // Whoever has handed in a function answers for it
+                Atom::Later(_) | Atom::Handed(_) | Atom::Junk => {}
+            }
+        }
+        found
+    }
+
+    /// Where something from outside comes from, as far up as it was there when there were only so many unknown things. The second answer: is that the thing itself?
+    /// None: it has come up since.
+    fn known_from(&self, source: Source, unknowns: u32) -> Option<(Source, bool)> {
+        let (mut known, mut one) = (source, source);
+        loop {
+            work::spend(1);
+            let about = self.about(one);
+            match about.way {
+                Way::Unknown(number, _) if number > unknowns => return None,
+                Way::At(place) if self.terms.value(place).is_none() => {
+                    // For an element of a list, that's the list
+                    let above = about.from?;
+                    known = if matches!(self.about(above).way, Way::Behind | Way::Unknown(..)) { self.about(above).from? } else { above };
+                }
+                _ => {}
+            }
+            let Some(above) = about.from else { return Some((known, known == source)) };
+            one = above;
+        }
     }
 
     fn guessed(&mut self, guess: &Guess, values: &[Option<Term>]) -> Term {

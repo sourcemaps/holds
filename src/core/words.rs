@@ -17,6 +17,8 @@ impl Needs {
     /// Works with something that somebody else has opened, and nobody can say what that is.
     pub const OPEN: Needs = Needs(1 << 17);
     pub const WAITS: Needs = Needs(1 << 16);
+    pub const PROCESS: Needs = Needs(1 << 14);
+    pub const THREADS: Needs = Needs(1 << 9);
     /// `files network programs keyboard prints`: whoever may do that may also work with what's open.
     pub const OPENS: Needs = Needs(1 << 6 | 1 << 7 | 1 << 8 | 1 << 12 | 1 << 13);
 
@@ -59,6 +61,6 @@ impl fmt::Debug for Needs {
 
 #[test]
 fn the_named_bits_are_what_they_say() {
-    assert_eq!(Needs::word("open"), Some(Needs::OPEN));
+    assert_eq!(["open", "waits", "process", "threads"].map(Needs::word), [Needs::OPEN, Needs::WAITS, Needs::PROCESS, Needs::THREADS].map(Some));
     assert_eq!(Needs::OPENS.words().collect::<Vec<_>>(), ["files", "network", "programs", "keyboard", "prints"]);
 }

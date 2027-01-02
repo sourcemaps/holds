@@ -17,7 +17,7 @@ unsafe extern "C" {
 }
 
 /// Where somebody says, or beside this program, or where packages and `holds get-prover` put it. Without the solver, less gets decided, and nothing wrong.
-fn places() -> Vec<std::path::PathBuf> {
+pub fn places() -> Vec<std::path::PathBuf> {
     if let Some(named) = std::env::var_os("HOLDS_Z3") {
         return vec![named.into()];
     }
@@ -171,11 +171,6 @@ const STEPS: [&CStr; 11] =
 /// What each question costs in `core::work` before the solver begins, and what each term in it costs. The solver doesn't count that.
 const QUESTION: usize = 6000;
 const TERM: usize = 70;
-
-/// Which file it comes from.
-pub fn file() -> Option<std::path::PathBuf> {
-    places().into_iter().find(|one| one.is_file())
-}
 
 fn library() -> Option<&'static Library> {
     static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();

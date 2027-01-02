@@ -11,12 +11,12 @@ use super::form::{End, Global, Is, Jump, Kind, Reg, SymId, Symbol, Text, Unit, V
 use super::memory::{Atom, GLOBAL, Memory, Obj, Object, Rest};
 use super::needs::{vals_at_end, vals_of, written};
 use super::program::{Fun, Glob, Program, Start, Target, function, global, names_in};
+use super::view::{View, World};
 use super::rules::{Book, mentions};
 use super::run::{Again, Machine, Outcome, Path, Plan};
 use super::work;
 use crate::lang::Does;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// If a start goes more ways than this, nobody compares them.
@@ -98,7 +98,7 @@ pub fn run(program: &mut Program) {
             return; // the others wait for each other
         }
         let work: Vec<(Fun, Vec<Glob>)> = ready.iter().map(|first| (*first, writes.remove(first).unwrap_or_default())).collect();
-        let found = in_parallel(&work, |(first, own)| catch_unwind(AssertUnwindSafe(|| work::apart(work::QUICK, || run_one(program, *first, own, &spoiled.1)).0)).ok()?);
+        let found = in_parallel(&work, |(first, own)| work::caught(|| work::apart(work::QUICK, || run_one(program, *first, own, &spoiled.1)).0)?);
         for ((first, _), found) in std::iter::zip(work, found) {
             if let Some(Left { unit, links, globals, start }) = found {
                 program.begun(first, unit, links, &globals, start);
@@ -163,9 +163,11 @@ fn uses(program: &Program, unit: &Unit, one: Fun) -> Vec<(Glob, bool)> {
 /// Others hold what lies behind those in `open`.
 fn run_one(program: &Program, first: Fun, own: &[Glob], open: &FxHashSet<Glob>) -> Option<Left> {
     let book = Book::default();
+    let world = World::unnoted(program, &book);
+    let view = View::unnoted(&world);
     let mut plan = Plan::default();
     for _ in 0..MOST_TRIES {
-        let mut machine = Machine::new(program, Checks::new(&book, FxHashSet::default(), vec![]));
+        let mut machine = Machine::new(&view, Checks::new(FxHashSet::default(), vec![]));
         machine.plan = plan;
         machine.begin_again();
         let mut memory = Memory::default();
@@ -210,7 +212,7 @@ fn run_one(program: &Program, first: Fun, own: &[Glob], open: &FxHashSet<Glob>) 
                 let mut ends = ends?;
                 for path in &mut ends {
                     for (_, obj) in std::iter::zip(own, &objects).filter(|one| open.contains(one.0)) {
-                        let pieces = path.memory.peek(*obj)?.pieces.clone();
+                        let pieces = path.memory.content(path.memory.peek(*obj)?);
                         machine.hold(&mut path.memory, &pieces).ok()?;
                     }
                 }
@@ -286,9 +288,8 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
     }
     // What was only fetched for this has to be fetched again by its name
     let for_all = |name: &Text, one: Target| match one {
-        _ if program.has(one) => Some(one),
-        Target::Outside => Some(one),
-        _ => machine.is_fetched_as(name, one).then_some(Target::Outside),
+        _ if !machine.eyes.is_fetched(one) => Some(one),
+        _ => machine.eyes.is_fetched_as(name, one).then_some(Target::Outside),
     };
     for (at, obj) in all.iter().enumerate() {
         let mut parts = vec![];
@@ -306,7 +307,7 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
                         Some(at) => at as SymId,
                         None => {
                             let one = *others.get(&to)?;
-                            let name = machine.unit(one.0).name(global(&machine.unit(one.0), one).symbol).clone();
+                            let name = machine.eyes.global(one).name().clone();
                             let target = for_all(&name, Target::Glob(one))?;
                             link(name, target)
                         }
@@ -469,7 +470,7 @@ impl Flow<'_> {
                             self.spoiled.add(&gives, "it gets given to somebody that nobody can see", fun);
                         }
                     }
-                    End::Give(None) | End::Crash(_) | End::Never => {}
+                    End::Give(None) | End::Crash(..) | End::Never => {}
                 }
                 for jump in jumps {
                     for ((to, _), val) in std::iter::zip(&function.blocks[jump.to as usize].params, &jump.with) {
@@ -505,7 +506,7 @@ impl Flow<'_> {
                         }
                         return to.map(|to| (to, self.gives.get(&below).cloned().unwrap_or_default()));
                     }
-                    (_, Some(known)) if !known.calls_handed && matches!(known.does, Does::Answers | Does::Nothing | Does::Crashes | Does::Ends | Does::ComparesBytes) => return to.map(|to| (to, all)),
+                    (_, Some(known)) if !known.calls_handed() && matches!(known.does, Does::Answers | Does::Nothing | Does::Crashes | Does::Ends | Does::ComparesBytes) => return to.map(|to| (to, all)),
                     _ => {}
                 }
             }

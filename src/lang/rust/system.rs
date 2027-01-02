@@ -100,9 +100,9 @@ pub fn need(name: &str, asker: Asker, is_std: bool) -> Option<Needs> {
     let (comes, goes) = match asker {
         Asker::Anybody => ("open", "open"),
         Asker::Terminal => ("keyboard", "prints"),
-        Asker::Programs => ("programs", "open"),
+        Asker::Programs => ("programs", "programs"),
         Asker::Network => ("network", "network"),
-        Asker::Files => ("open", "files"),
+        Asker::Files => ("files", "files"),
     };
     match name {
         "write" | "writev" | "pwritev2" => Needs::word(goes),

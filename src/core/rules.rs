@@ -2,9 +2,10 @@
 
 use super::form::{Block, Function, Is, SymId, Text, Type, What, Who};
 use super::needs::{vals_at_end, vals_of};
-use super::program::{Fun, Glob, Names, Program, Target, function, global, names_in};
+use super::program::{Fun, Glob, Names, Program, Target, function, names_in};
+use super::view::{Body, Content};
 use super::work;
-use crate::lang::{Fits, Listed, On, Source};
+use crate::lang::{Does, Fits, Listed, On, Outside, Source};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
 
@@ -103,6 +104,55 @@ pub struct Site {
     pub listed: usize,
     /// It's called right there, and not handed to somebody else.
     pub is_call: bool,
+}
+
+/// Names, and who answers for which function.
+pub trait Owners: Names {
+    fn is_owned(&self, one: Fun) -> bool;
+    fn rules(&self, one: Fun) -> Option<&Arc<Rules>>;
+    /// See `Book::told`.
+    fn told(&self, one: Fun) -> Option<&Vec<usize>>;
+    /// See the function of the same name.
+    fn reached(&self, one: Target) -> Arc<Vec<Fun>>;
+}
+
+/// The program with what stands in the book about it.
+struct Known<'a>(&'a Program, &'a Book);
+
+impl Names for Known<'_> {
+    fn function(&self, one: Fun) -> Body {
+        self.0.function(one)
+    }
+
+    fn global(&self, one: Glob) -> Content {
+        self.0.global(one)
+    }
+
+    fn target(&self, unit: u32, name: SymId) -> Target {
+        self.0.target(unit, name)
+    }
+
+    fn outside(&self, name: &Text) -> Option<&Outside> {
+        self.0.outside(name)
+    }
+}
+
+impl Owners for Known<'_> {
+    fn is_owned(&self, one: Fun) -> bool {
+        self.1.is_owned(one)
+    }
+
+    fn rules(&self, one: Fun) -> Option<&Arc<Rules>> {
+        self.1.rules.get(&one)
+    }
+
+    fn told(&self, one: Fun) -> Option<&Vec<usize>> {
+        self.1.told.get(&one)
+    }
+
+    fn reached(&self, one: Target) -> Arc<Vec<Fun>> {
+        self.1.reached(self.0, one)
+    }
 }
 
 impl Book {
@@ -285,70 +335,23 @@ impl Book {
         tests.filter_map(|one| if let Test::Asks(fun) = one { Some(*fun) } else { None })
     }
 
-    pub fn has_inputs(&self, fun: Fun) -> bool {
-        self.rules.get(&fun).is_some_and(|one| !one.inputs.is_empty())
-    }
-
-    /// All functions of the project that this leads to: itself, or through the library and through constants.
-    pub fn reached(&self, names: &dyn Names, from: Target) -> Arc<Vec<Fun>> {
-        if let Some(known) = self.reached.lock().unwrap().get(&from).filter(|_| names.is_for_all()) {
+    /// See the function of the same name.
+    pub fn reached(&self, program: &Program, from: Target) -> Arc<Vec<Fun>> {
+        if let Some(known) = self.reached.lock().unwrap().get(&from) {
             return known.clone();
         }
-        let (mut found, mut seen, mut todo) = (vec![], FxHashSet::from_iter([from]), vec![from]);
-        while let Some(one) = todo.pop() {
-            match one {
-                Target::Fun(fun) if self.is_owned(fun) => found.push(fun),
-                _ => mentions(names, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
-            }
-        }
-        found.sort_unstable();
-        let found = Arc::new(found);
-        if names.is_for_all() {
-            self.reached.lock().unwrap().insert(from, found.clone());
-        }
+        let found = Arc::new(reached(&Known(program, self), from));
+        self.reached.lock().unwrap().insert(from, found.clone());
         found
     }
 
-    /// What a name leads to if somebody gets there after a crash. True: it calls something with limits, or something that it's handed. And the
-    /// functions of the list. What those call themselves is up to them, but not what they're handed, and one of them may call another one's closure.
-    pub fn behind(&self, names: &dyn Names, unit: u32, name: SymId) -> Arc<(bool, Vec<Fun>)> {
-        let from = names.target(unit, name);
-        if let Some(known) = self.behind.lock().unwrap().get(&from).filter(|_| from != Target::Outside && names.is_for_all()) {
+    /// See the function of the same name.
+    pub fn behind(&self, program: &Program, from: Target) -> Arc<(bool, Vec<Fun>)> {
+        if let Some(known) = self.behind.lock().unwrap().get(&from) {
             return known.clone();
         }
-        let (mut counts, mut owned, mut seen, mut todo) = (false, vec![], FxHashSet::default(), vec![]);
-        let mut see = |unit: u32, name: SymId, is_near: bool, todo: &mut Vec<(Target, bool)>| {
-            let target = names.target(unit, name);
-            let is_ours = matches!(target, Target::Fun(fun) if function(&names.unit(fun.0), fun).is_ours);
-            let known = names.outside(names.unit(unit).name(name)).filter(|_| !is_ours);
-            if known.is_none() && target != Target::Outside {
-                todo.extend(Some((target, is_near)).filter(|one| seen.insert(*one)));
-                return false;
-            }
-            known.is_none_or(|one| one.calls_handed)
-        };
-        counts |= see(unit, name, true, &mut todo);
-        while let Some((one, mut is_near)) = todo.pop().filter(|_| !counts) {
-            match one {
-                Target::Outside => {}
-                Target::Glob(at) => global(&names.unit(at.0), at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| counts |= see(at.0, name, is_near, &mut todo))),
-                Target::Fun(fun) => {
-                    if self.is_owned(fun) {
-                        counts |= is_near && self.has_inputs(fun);
-                        owned.push(fun);
-                        is_near = false;
-                    }
-                    let unit = names.unit(fun.0);
-                    let function = function(&unit, fun);
-                    counts |= function.blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Call { who: Who::Value(_), .. }));
-                    names_of(function, &mut |name| counts |= see(fun.0, name, is_near, &mut todo));
-                }
-            }
-        }
-        let found = Arc::new((counts, owned));
-        if names.is_for_all() {
-            self.behind.lock().unwrap().insert(from, found.clone());
-        }
+        let found = Arc::new(behind(&Known(program, self), from));
+        self.behind.lock().unwrap().insert(from, found.clone());
         found
     }
 
@@ -419,22 +422,81 @@ impl Book {
         found
     }
 
-    /// Every place in this function that leads to one with something to say about its inputs.
-    pub fn sites(&self, names: &dyn Names, fun: Fun) -> Vec<Site> {
-        let mut found = vec![];
-        mentions(names, Target::Fun(fun), &mut |line, is_call, target| {
-            for one in self.reached(names, target).iter() {
-                if self.has_inputs(*one) {
-                    found.push(Site { line, listed: self.rules[one].listed, is_call: is_call && target == Target::Fun(*one) });
-                }
-                // Here's where that one gets its types from. What it does with them, it may do anywhere
-                found.extend(self.told.get(one).into_iter().flatten().map(|one| Site { line, listed: *one, is_call: false }));
-            }
-        });
-        found.sort_unstable();
-        found.dedup();
-        found
+    /// See the function of the same name.
+    pub fn sites(&self, program: &Program, fun: Fun) -> Vec<Site> {
+        sites(&Known(program, self), fun)
     }
+}
+
+/// All functions of the project that this leads to: itself, or through the library and through constants.
+pub fn reached(names: &dyn Owners, from: Target) -> Vec<Fun> {
+    let (mut found, mut seen, mut todo) = (vec![], FxHashSet::from_iter([from]), vec![from]);
+    while let Some(one) = todo.pop() {
+        match one {
+            Target::Fun(fun) if names.is_owned(fun) => found.push(fun),
+            _ => mentions(names, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// What this leads to if somebody gets there after a crash. True: it calls something with limits, or something that it's handed. And the
+/// functions of the list. What those call themselves is up to them, but not what they're handed, and one of them may call another one's closure.
+pub fn behind(names: &dyn Owners, from: Target) -> (bool, Vec<Fun>) {
+    let (mut counts, mut owned, mut seen, mut todo) = (false, vec![], FxHashSet::from_iter([(from, true)]), vec![(from, true)]);
+    let mut see = |unit: u32, name: SymId, text: &Text, is_near: bool, todo: &mut Vec<(Target, bool)>| {
+        let (is_called, below) = behind_name(names, unit, name, text);
+        todo.extend(below.map(|one| (one, is_near)).filter(|one| seen.insert(*one)));
+        is_called
+    };
+    while let Some((one, mut is_near)) = todo.pop().filter(|_| !counts) {
+        match one {
+            Target::Outside => {}
+            Target::Glob(at) => {
+                let global = names.global(at);
+                global.parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| counts |= see(at.0, name, global.here.name(name), is_near, &mut todo)));
+            }
+            Target::Fun(fun) => {
+                if names.is_owned(fun) {
+                    counts |= is_near && names.rules(fun).is_some_and(|one| !one.inputs.is_empty());
+                    owned.push(fun);
+                    is_near = false;
+                }
+                let function = names.function(fun);
+                counts |= function.blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Call { who: Who::Value(_), .. }));
+                names_of(&function, &mut |name| counts |= see(fun.0, name, function.here.name(name), is_near, &mut todo));
+            }
+        }
+    }
+    (counts, owned)
+}
+
+/// The first step of that: may this name call something that it's handed? Or else, which body counts for it?
+pub fn behind_name(names: &dyn Names, unit: u32, name: SymId, text: &Text) -> (bool, Option<Target>) {
+    let target = names.target(unit, name);
+    let is_ours = matches!(target, Target::Fun(fun) if names.function(fun).is_ours);
+    match names.outside(text).filter(|_| !is_ours) {
+        Some(known) => (known.calls_handed() && known.does != Does::Crashes, None),
+        None => (target == Target::Outside, Some(target).filter(|one| *one != Target::Outside)),
+    }
+}
+
+/// Every place in this function that leads to one with something to say about its inputs.
+pub fn sites(names: &dyn Owners, fun: Fun) -> Vec<Site> {
+    let mut found = vec![];
+    mentions(names, Target::Fun(fun), &mut |line, is_call, target| {
+        for one in names.reached(target).iter() {
+            if let Some(rules) = names.rules(*one).filter(|one| !one.inputs.is_empty()) {
+                found.push(Site { line, listed: rules.listed, is_call: is_call && target == Target::Fun(*one) });
+            }
+            // Here's where that one gets its types from. What it does with them, it may do anywhere
+            found.extend(names.told(*one).into_iter().flatten().map(|one| Site { line, listed: *one, is_call: false }));
+        }
+    });
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// The line of each step. Where a step has none, it's the one before.
@@ -446,7 +508,7 @@ pub fn lines_of<'a>(function: &Function, block: &'a Block) -> impl Iterator<Item
 }
 
 /// Calls `see` for everything that this mentions: with its line, and whether it's a call.
-pub fn mentions(names: &dyn Names, one: Target, see: &mut impl FnMut(u32, bool, Target)) {
+pub fn mentions<N: Names + ?Sized>(names: &N, one: Target, see: &mut impl FnMut(u32, bool, Target)) {
     let mut name_in = |unit: u32, line: u32, is_call: bool, name| {
         let target = names.target(unit, name);
         if target != Target::Outside {
@@ -456,15 +518,13 @@ pub fn mentions(names: &dyn Names, one: Target, see: &mut impl FnMut(u32, bool, 
     match one {
         Target::Outside => {}
         Target::Glob(at) => {
-            let unit = names.unit(at.0);
-            global(&unit, at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| name_in(at.0, 0, false, name)));
+            names.global(at).parts.iter().for_each(|(_, val, _)| names_in(val, &mut |name| name_in(at.0, 0, false, name)));
         }
         Target::Fun(at) => {
-            let unit = names.unit(at.0);
-            let function = function(&unit, at);
+            let function = names.function(at);
             for block in &function.blocks {
                 let mut line = function.place.line;
-                for (step, at_line) in std::iter::zip(&block.steps, lines_of(function, block)) {
+                for (step, at_line) in std::iter::zip(&block.steps, lines_of(&function, block)) {
                     line = at_line;
                     if let What::Call { who: Who::Known(name), .. } = &step.what {
                         name_in(at.0, line, true, *name);

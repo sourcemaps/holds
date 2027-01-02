@@ -17,6 +17,7 @@ edits = [new("pub fn NEW() -> bool { std::fs::read(\"a\").is_ok() }"), new("// h
 def read(lines, root):
     out = {}
     for line in lines:
+        line = line.replace(os.path.dirname(root) + "/fresh/", "CACHE/").replace(os.path.dirname(root) + "/cache/", "CACHE/")
         one = json.loads(line)
         if one.get("done"): continue
         key = (one["file"], one["function"] or f"{one.get('line')} {one.get('error') or one.get('note')}")

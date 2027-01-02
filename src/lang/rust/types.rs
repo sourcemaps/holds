@@ -1,10 +1,11 @@
 //! What the types of Rust's library mean: which of them are lists, and which hide something.
 
 use crate::core::form::{Access, Field, Shown, Text, Type, TypeId};
+use crate::lang::walk;
 use crate::llvm::debug::{Composite, Types};
 use crate::llvm::{Address, Dialect};
-use super::build::{Copy, direct};
-use rustc_hash::FxHashMap;
+use super::build::{Copy, direct, text_of};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 
 pub struct Rusts<'a> {
@@ -24,7 +25,7 @@ const TOO_HIGH: &str = "is a number of 128 bits that's never 0, and that isn't r
 
 impl Dialect for Rusts<'_> {
     fn ours(&self, file: &str) -> Option<Text> {
-        let path = direct(Path::new(file));
+        let path = direct(Path::new(&walk::name_in(file)));
         self.names.get(&self.copy.map_or(path.clone(), |one| one.real(&path))).or_else(|| self.others.get(&path)).cloned()
     }
 
@@ -43,7 +44,7 @@ impl Dialect for Rusts<'_> {
         if !["std::sync::lazy_lock::LazyLock", "core::cell::lazy::LazyCell"].contains(&&*path) {
             return None;
         }
-        let text = std::fs::read_to_string(self.base.join(file)).ok()?;
+        let text = text_of(&self.base.join(file))?;
         if !super::read::read(file, &text).is_fixed_static(line) {
             return None;
         }
@@ -73,9 +74,17 @@ impl Dialect for Rusts<'_> {
             }
             let data = member(types, of.id, "data_ptr", 0).and_then(|one| types.metadata.get(one.1).id("baseType"));
             let item = data.map(|one| types.of(types.metadata.get(one).id("baseType")))?;
-            if owner.starts_with('*') || has_inside(types, types.metadata.get(data?).id("baseType"), "UnsafeCell<", 0) {
+            if owner.starts_with('*') || has_cell(types, types.metadata.get(data?).id("baseType")) {
                 return hidden("is an address that nobody promises anything about", types.hides_code(item));
             }
+            let item = if inside.starts_with('[') || inside == "str" || inside.starts_with("str,") {
+                item
+            } else {
+                match things_at_end(types, types.metadata.get(data?).id("baseType")?, inside) {
+                    Some(one) => types.of(Some(one)),
+                    None => return hidden("has a list at its end, and nobody here can say what stands in front of it", types.hides_code(item)),
+                }
+            };
             let access = if owner == "&" { Access::Fixed } else { Access::Alone };
             return Some(Type::List { size: 16, address_at: 0, count_at: 8, room_at: None, item, is_text: inside.starts_with("str"), access });
         }
@@ -129,7 +138,7 @@ impl Dialect for Rusts<'_> {
                 let mut fields = types.fields(inner);
                 // What lies in an `Arc` stays as it is as long as somebody has it. Others only change the counts, and each look at one of these is atomic: then
                 // everything counts as new anyway
-                let stays = name.starts_with("Rc") || member(types, inner, "data", 0).is_some_and(|one| !may_change_at_any_time(types, types.metadata.get(one.1).id("baseType"), 0));
+                let stays = name.starts_with("Rc") || member(types, inner, "data", 0).is_some_and(|one| !may_change_at_any_time(types, types.metadata.get(one.1).id("baseType")));
                 let count = Type::Num { bits: 64, signed: false, only: Some([(1, i64::MAX as i128)].into()), shown: Shown::Number };
                 let count = types.add(count);
                 fields.iter_mut().filter(|one| matches!(&*one.name, "strong" | "weak")).for_each(|one| one.ty = count);
@@ -188,37 +197,78 @@ fn member(types: &Types, id: u32, name: &str, depth: u32) -> Option<(u64, u32)> 
     None
 }
 
-/// Is there something in the value itself that another thread can change?
-fn may_change_at_any_time(types: &Types, id: Option<u32>, depth: u32) -> bool {
-    let Some(id) = id else { return false };
+/// Is there such a thing in the value itself? `look` says nothing if this is one, and otherwise where to go on. Each type counts once: one can have the next one
+/// in it twice, and that one the one after it, and with 40 of them nobody would ever come to an end.
+fn is_inside(id: Option<u32>, look: impl Fn(u32) -> Option<Vec<u32>>) -> bool {
+    let (mut seen, mut todo) = (FxHashSet::default(), Vec::from_iter(id));
+    while let Some(one) = todo.pop() {
+        if seen.insert(one) {
+            let Some(more) = look(one) else { return true };
+            todo.extend(more);
+        }
+    }
+    false
+}
+
+/// What lies in such a value. Nothing if it's an address.
+fn parts(types: &Types, id: u32) -> Vec<u32> {
     let one = types.metadata.get(id);
-    let name = one.text("name");
-    if depth > 100 || name.starts_with("UnsafeCell<") {
-        return true;
-    }
     if one.raw("tag") == Some("DW_TAG_pointer_type") {
-        return false;
+        return vec![];
     }
-    if (name.starts_with("Cell<") || name.starts_with("RefCell<")) && types.scope(one.id("scope")) == "core::cell" {
-        return types.params(id).first().is_none_or(|one| may_change_at_any_time(types, one.1, depth + 1));
-    }
-    may_change_at_any_time(types, one.id("baseType"), depth + 1) || types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| may_change_at_any_time(types, Some(one), depth + 1))
+    one.id("baseType").into_iter().chain(types.metadata.list(one.id("elements")).into_iter().flatten()).collect()
+}
+
+fn is_cell(types: &Types, id: u32) -> bool {
+    types.metadata.get(id).text("name").starts_with("UnsafeCell<")
+}
+
+/// Is there something in the value itself that another thread can change?
+fn may_change_at_any_time(types: &Types, id: Option<u32>) -> bool {
+    is_inside(id, |id| {
+        let (one, name) = (types.metadata.get(id), types.metadata.get(id).text("name"));
+        if (name.starts_with("Cell<") || name.starts_with("RefCell<")) && types.scope(one.id("scope")) == "core::cell" {
+            return types.params(id).first().map(|one| Vec::from_iter(one.1));
+        }
+        (!is_cell(types, id)).then(|| parts(types, id))
+    })
 }
 
 /// Who can change such a value where many have its address? Nothing if there's no cell in it.
-fn access_to(types: &Types, id: Option<u32>) -> Option<Access> {
-    has_inside(types, id, "UnsafeCell<", 0).then(|| if may_change_at_any_time(types, id, 0) { Access::Shared } else { Access::Many })
+/// `&Path` and `&Name` with `struct Name([u16])` are lists: this gives the type of one thing in there. None if something stands in front of the list, or if
+/// nobody can say whether it's a `[u8]` or a `str`, or which bytes may be in there.
+///
+/// The library's own types can have rules that they don't say, also somewhere inside of another one: a `CStr` ends with a 0. These only hold something.
+fn things_at_end(types: &Types, mut id: u32, path: &str) -> Option<u32> {
+    const HOLDS: [&str; 8] = ["core::cell::", "core::mem::", "alloc::sync::ArcInner", "alloc::rc::RcInner", "alloc::rc::RcBox", "std::path::Path", "std::ffi::os_str::OsStr", "std::sys::os_str::"];
+    if types.metadata.get(id).number("size") != 0 {
+        return None;
+    }
+    for _ in 0..100 {
+        let one = types.metadata.get(id);
+        let own = format!("{}::{}", types.scope(one.id("scope")), one.text("name"));
+        if one.number("size") == 0 && ["core::", "alloc::", "std::"].iter().any(|of| own.starts_with(of)) && !HOLDS.iter().any(|holds| own.starts_with(holds)) {
+            return None;
+        }
+        let last = types.metadata.list(one.id("elements")).into_iter().flatten().filter(|one| types.metadata.get(*one).raw("tag") == Some("DW_TAG_member")).last();
+        // Whatever has a list at its end shows the size of what's in front of it
+        match last {
+            Some(last) if one.raw("tag") == Some("DW_TAG_structure_type") && one.number("size") == 0 => id = types.metadata.get(last).id("baseType")?,
+            // Since 1.100 that's an array that doesn't say how long it is, and before it was one of the things
+            _ if one.raw("tag") == Some("DW_TAG_array_type") && types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| types.metadata.get(one).raw("count") == Some("-1")) => id = one.id("baseType")?,
+            _ => {
+                let is_known = path.starts_with("std::path::Path") || path.starts_with("std::ffi::os_str::OsStr");
+                return (one.text("name") != "u8" || is_known).then_some(id);
+            }
+        }
+    }
+    None
 }
 
-/// Is there something with this name in the value itself, not behind an address?
-fn has_inside(types: &Types, id: Option<u32>, name: &str, depth: u32) -> bool {
-    let Some(id) = id else { return false };
-    let one = types.metadata.get(id);
-    if depth > 100 || one.text("name").starts_with(name) {
-        return true;
-    }
-    if one.raw("tag") == Some("DW_TAG_pointer_type") {
-        return false;
-    }
-    has_inside(types, one.id("baseType"), name, depth + 1) || types.metadata.list(one.id("elements")).into_iter().flatten().any(|one| has_inside(types, Some(one), name, depth + 1))
+fn access_to(types: &Types, id: Option<u32>) -> Option<Access> {
+    has_cell(types, id).then(|| if may_change_at_any_time(types, id) { Access::Shared } else { Access::Many })
+}
+
+fn has_cell(types: &Types, id: Option<u32>) -> bool {
+    is_inside(id, |one| (!is_cell(types, one)).then(|| parts(types, one)))
 }

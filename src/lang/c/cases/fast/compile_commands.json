@@ -1,0 +1,4 @@
+[
+  {"directory": ".", "file": "src/exact.c", "command": "gcc -O2 -c src/exact.c"},
+  {"directory": ".", "file": "src/fast.c", "command": "gcc -Ofast -c src/fast.c"}
+]

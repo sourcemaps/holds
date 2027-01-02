@@ -1,0 +1,3532 @@
+_Exit -n stdlib.h l
+_Fork n unistd.h l
+__acos nn math.h x
+__acosf nn math.h x
+__acosf32 nn math.h x
+__acosf32x nn math.h x
+__acosf64 nn math.h x
+__acosf64x nn math.h x
+__acosh nn math.h x
+__acoshf nn math.h x
+__acoshf32 nn math.h x
+__acoshf32x nn math.h x
+__acoshf64 nn math.h x
+__acoshf64x nn math.h x
+__acoshl nn math.h x
+__acosl nn math.h x
+__argp_error -ir. argp.h x
+__argp_failure -innr. argp.h x
+__argp_help -rfnw argp.h x
+__argp_input wri argp.h x
+__argp_parse nrnwnww argp.h x
+__argp_state_help -ifn argp.h x
+__argp_usage -i argp.h x
+__argz_count nrn argz.h
+__argz_create niww argz.h x
+__argz_extract -rnw argz.h x
+__argz_next wrnr argz.h
+__argz_stringify -wnn argz.h
+__asin nn math.h x
+__asinf nn math.h x
+__asinf32 nn math.h x
+__asinf32x nn math.h x
+__asinf64 nn math.h x
+__asinf64x nn math.h x
+__asinh nn math.h x
+__asinhf nn math.h x
+__asinhf32 nn math.h x
+__asinhf32x nn math.h x
+__asinhf64 nn math.h x
+__asinhf64x nn math.h x
+__asinhl nn math.h x
+__asinl nn math.h x
+__asprintf nwr. stdio.h atl 0:8
+__assert -rrn assert.h
+__assert_fail -rrnr assert.h atl
+__assert_perror_fail -nrnr assert.h atl
+__atan nn math.h x
+__atan2 nnn math.h x
+__atan2f nnn math.h x
+__atan2f32 nnn math.h x
+__atan2f32x nnn math.h x
+__atan2f64 nnn math.h x
+__atan2f64x nnn math.h x
+__atan2l nnn math.h x
+__atanf nn math.h x
+__atanf32 nn math.h x
+__atanf32x nn math.h x
+__atanf64 nn math.h x
+__atanf64x nn math.h x
+__atanh nn math.h x
+__atanhf nn math.h x
+__atanhf32 nn math.h x
+__atanhf32x nn math.h x
+__atanhf64 nn math.h x
+__atanhf64x nn math.h x
+__atanhl nn math.h x
+__atanl nn math.h x
+__b64_ntop nrnwn resolv.h
+__b64_pton nrwn resolv.h
+__cabs nn complex.h x
+__cabsf nn complex.h x
+__cabsf32 nn complex.h x
+__cabsf32x nn complex.h x
+__cabsf64 nn complex.h x
+__cabsf64x nn complex.h x
+__cabsl nn complex.h x
+__cacos nn complex.h x
+__cacosf nn complex.h x
+__cacosf32 nn complex.h x
+__cacosf32x nn complex.h x
+__cacosf64 nn complex.h x
+__cacosf64x nn complex.h x
+__cacosh nn complex.h x
+__cacoshf nn complex.h x
+__cacoshf32 nn complex.h x
+__cacoshf32x nn complex.h x
+__cacoshf64 nn complex.h x
+__cacoshf64x nn complex.h x
+__cacoshl nn complex.h x
+__cacosl nn complex.h x
+__carg nn complex.h x
+__cargf nn complex.h x
+__cargf32 nn complex.h x
+__cargf32x nn complex.h x
+__cargf64 nn complex.h x
+__cargf64x nn complex.h x
+__cargl nn complex.h x
+__casin nn complex.h x
+__casinf nn complex.h x
+__casinf32 nn complex.h x
+__casinf32x nn complex.h x
+__casinf64 nn complex.h x
+__casinf64x nn complex.h x
+__casinh nn complex.h x
+__casinhf nn complex.h x
+__casinhf32 nn complex.h x
+__casinhf32x nn complex.h x
+__casinhf64 nn complex.h x
+__casinhf64x nn complex.h x
+__casinhl nn complex.h x
+__casinl nn complex.h x
+__catan nn complex.h x
+__catanf nn complex.h x
+__catanf32 nn complex.h x
+__catanf32x nn complex.h x
+__catanf64 nn complex.h x
+__catanf64x nn complex.h x
+__catanh nn complex.h x
+__catanhf nn complex.h x
+__catanhf32 nn complex.h x
+__catanhf32x nn complex.h x
+__catanhf64 nn complex.h x
+__catanhf64x nn complex.h x
+__catanhl nn complex.h x
+__catanl nn complex.h x
+__cbrt nn math.h x
+__cbrtf nn math.h x
+__cbrtf32 nn math.h x
+__cbrtf32x nn math.h x
+__cbrtf64 nn math.h x
+__cbrtf64x nn math.h x
+__cbrtl nn math.h x
+__ccos nn complex.h x
+__ccosf nn complex.h x
+__ccosf32 nn complex.h x
+__ccosf32x nn complex.h x
+__ccosf64 nn complex.h x
+__ccosf64x nn complex.h x
+__ccosh nn complex.h x
+__ccoshf nn complex.h x
+__ccoshf32 nn complex.h x
+__ccoshf32x nn complex.h x
+__ccoshf64 nn complex.h x
+__ccoshf64x nn complex.h x
+__ccoshl nn complex.h x
+__ccosl nn complex.h x
+__ceil nn math.h x
+__ceilf nn math.h x
+__ceilf32 nn math.h x
+__ceilf32x nn math.h x
+__ceilf64 nn math.h x
+__ceilf64x nn math.h x
+__ceill nn math.h x
+__cexp nn complex.h x
+__cexpf nn complex.h x
+__cexpf32 nn complex.h x
+__cexpf32x nn complex.h x
+__cexpf64 nn complex.h x
+__cexpf64x nn complex.h x
+__cexpl nn complex.h x
+__cimag nn complex.h x
+__cimagf nn complex.h x
+__cimagf32 nn complex.h x
+__cimagf32x nn complex.h x
+__cimagf64 nn complex.h x
+__cimagf64x nn complex.h x
+__cimagl nn complex.h x
+__clog nn complex.h x
+__clog10 nn complex.h
+__clog10f nn complex.h
+__clog10f32 nn complex.h x
+__clog10f32x nn complex.h x
+__clog10f64 nn complex.h x
+__clog10f64x nn complex.h x
+__clog10l nn complex.h
+__clogf nn complex.h x
+__clogf32 nn complex.h x
+__clogf32x nn complex.h x
+__clogf64 nn complex.h x
+__clogf64x nn complex.h x
+__clogl nn complex.h x
+__cmsg_nxthdr www netdb.h - 0:56,1:16
+__conj nn complex.h x
+__conjf nn complex.h x
+__conjf32 nn complex.h x
+__conjf32x nn complex.h x
+__conjf64 nn complex.h x
+__conjf64x nn complex.h x
+__conjl nn complex.h x
+__copysign nnn math.h x
+__copysignf nnn math.h x
+__copysignf32 nnn math.h x
+__copysignf32x nnn math.h x
+__copysignf64 nnn math.h x
+__copysignf64x nnn math.h x
+__copysignl nnn math.h x
+__cos nn math.h x
+__cosf nn math.h x
+__cosf32 nn math.h x
+__cosf32x nn math.h x
+__cosf64 nn math.h x
+__cosf64x nn math.h x
+__cosh nn math.h x
+__coshf nn math.h x
+__coshf32 nn math.h x
+__coshf32x nn math.h x
+__coshf64 nn math.h x
+__coshf64x nn math.h x
+__coshl nn math.h x
+__cosl nn math.h x
+__cpow nnn complex.h x
+__cpowf nnn complex.h x
+__cpowf32 nnn complex.h x
+__cpowf32x nnn complex.h x
+__cpowf64 nnn complex.h x
+__cpowf64x nnn complex.h x
+__cpowl nnn complex.h x
+__cproj nn complex.h x
+__cprojf nn complex.h x
+__cprojf32 nn complex.h x
+__cprojf32x nn complex.h x
+__cprojf64 nn complex.h x
+__cprojf64x nn complex.h x
+__cprojl nn complex.h x
+__creal nn complex.h x
+__crealf nn complex.h x
+__crealf32 nn complex.h x
+__crealf32x nn complex.h x
+__crealf64 nn complex.h x
+__crealf64x nn complex.h x
+__creall nn complex.h x
+__csin nn complex.h x
+__csinf nn complex.h x
+__csinf32 nn complex.h x
+__csinf32x nn complex.h x
+__csinf64 nn complex.h x
+__csinf64x nn complex.h x
+__csinh nn complex.h x
+__csinhf nn complex.h x
+__csinhf32 nn complex.h x
+__csinhf32x nn complex.h x
+__csinhf64 nn complex.h x
+__csinhf64x nn complex.h x
+__csinhl nn complex.h x
+__csinl nn complex.h x
+__csqrt nn complex.h x
+__csqrtf nn complex.h x
+__csqrtf32 nn complex.h x
+__csqrtf32x nn complex.h x
+__csqrtf64 nn complex.h x
+__csqrtf64x nn complex.h x
+__csqrtl nn complex.h x
+__ctan nn complex.h x
+__ctanf nn complex.h x
+__ctanf32 nn complex.h x
+__ctanf32x nn complex.h x
+__ctanf64 nn complex.h x
+__ctanf64x nn complex.h x
+__ctanh nn complex.h x
+__ctanhf nn complex.h x
+__ctanhf32 nn complex.h x
+__ctanhf32x nn complex.h x
+__ctanhf64 nn complex.h x
+__ctanhf64x nn complex.h x
+__ctanhl nn complex.h x
+__ctanl nn complex.h x
+__ctype_b_loc w ctype.h
+__ctype_get_mb_cur_max n stdlib.h
+__ctype_tolower_loc w ctype.h
+__ctype_toupper_loc w ctype.h
+__dcgettext wrrn libintl.h atl
+__dgettext wrr libintl.h atl
+__dn_count_labels nr resolv.h
+__drem nnn math.h x
+__dremf nnn math.h x
+__dreml nnn math.h x
+__erf nn math.h x
+__erfc nn math.h x
+__erfcf nn math.h x
+__erfcf32 nn math.h x
+__erfcf32x nn math.h x
+__erfcf64 nn math.h x
+__erfcf64x nn math.h x
+__erfcl nn math.h x
+__erff nn math.h x
+__erff32 nn math.h x
+__erff32x nn math.h x
+__erff64 nn math.h x
+__erff64x nn math.h x
+__erfl nn math.h x
+__errno_location w errno.h
+__exp nn math.h x
+__exp10 nn math.h x
+__exp10f nn math.h x
+__exp10f32 nn math.h x
+__exp10f32x nn math.h x
+__exp10f64 nn math.h x
+__exp10f64x nn math.h x
+__exp10l nn math.h x
+__exp2 nn math.h x
+__exp2f nn math.h x
+__exp2f32 nn math.h x
+__exp2f32x nn math.h x
+__exp2f64 nn math.h x
+__exp2f64x nn math.h x
+__exp2l nn math.h x
+__expf nn math.h x
+__expf32 nn math.h x
+__expf32x nn math.h x
+__expf64 nn math.h x
+__expf64x nn math.h x
+__expl nn math.h x
+__expm1 nn math.h x
+__expm1f nn math.h x
+__expm1f32 nn math.h x
+__expm1f32x nn math.h x
+__expm1f64 nn math.h x
+__expm1f64x nn math.h x
+__expm1l nn math.h x
+__fabs nn math.h x
+__fabsf nn math.h x
+__fabsf32 nn math.h x
+__fabsf32x nn math.h x
+__fabsf64 nn math.h x
+__fabsf64x nn math.h x
+__fabsl nn math.h x
+__fbufsize nf stdio_ext.h
+__fdim nnn math.h x
+__fdimf nnn math.h x
+__fdimf32 nnn math.h x
+__fdimf32x nnn math.h x
+__fdimf64 nnn math.h x
+__fdimf64x nnn math.h x
+__fdiml nnn math.h x
+__finite nn math.h
+__finitef nn math.h
+__finitel nn math.h
+__flbf nf stdio_ext.h
+__floor nn math.h x
+__floorf nn math.h x
+__floorf32 nn math.h x
+__floorf32x nn math.h x
+__floorf64 nn math.h x
+__floorf64x nn math.h x
+__floorl nn math.h x
+__fma nnnn math.h x
+__fmaf nnnn math.h x
+__fmaf32 nnnn math.h x
+__fmaf32x nnnn math.h x
+__fmaf64 nnnn math.h x
+__fmaf64x nnnn math.h x
+__fmal nnnn math.h x
+__fmax nnn math.h x
+__fmaxf nnn math.h x
+__fmaxf32 nnn math.h x
+__fmaxf32x nnn math.h x
+__fmaxf64 nnn math.h x
+__fmaxf64x nnn math.h x
+__fmaximum nnn math.h x
+__fmaximum_mag nnn math.h x
+__fmaximum_mag_num nnn math.h x
+__fmaximum_mag_numf nnn math.h x
+__fmaximum_mag_numf32 nnn math.h x
+__fmaximum_mag_numf32x nnn math.h x
+__fmaximum_mag_numf64 nnn math.h x
+__fmaximum_mag_numf64x nnn math.h x
+__fmaximum_mag_numl nnn math.h x
+__fmaximum_magf nnn math.h x
+__fmaximum_magf32 nnn math.h x
+__fmaximum_magf32x nnn math.h x
+__fmaximum_magf64 nnn math.h x
+__fmaximum_magf64x nnn math.h x
+__fmaximum_magl nnn math.h x
+__fmaximum_num nnn math.h x
+__fmaximum_numf nnn math.h x
+__fmaximum_numf32 nnn math.h x
+__fmaximum_numf32x nnn math.h x
+__fmaximum_numf64 nnn math.h x
+__fmaximum_numf64x nnn math.h x
+__fmaximum_numl nnn math.h x
+__fmaximumf nnn math.h x
+__fmaximumf32 nnn math.h x
+__fmaximumf32x nnn math.h x
+__fmaximumf64 nnn math.h x
+__fmaximumf64x nnn math.h x
+__fmaximuml nnn math.h x
+__fmaxl nnn math.h x
+__fmaxmag nnn math.h x
+__fmaxmagf nnn math.h x
+__fmaxmagf32 nnn math.h x
+__fmaxmagf32x nnn math.h x
+__fmaxmagf64 nnn math.h x
+__fmaxmagf64x nnn math.h x
+__fmaxmagl nnn math.h x
+__fmin nnn math.h x
+__fminf nnn math.h x
+__fminf32 nnn math.h x
+__fminf32x nnn math.h x
+__fminf64 nnn math.h x
+__fminf64x nnn math.h x
+__fminimum nnn math.h x
+__fminimum_mag nnn math.h x
+__fminimum_mag_num nnn math.h x
+__fminimum_mag_numf nnn math.h x
+__fminimum_mag_numf32 nnn math.h x
+__fminimum_mag_numf32x nnn math.h x
+__fminimum_mag_numf64 nnn math.h x
+__fminimum_mag_numf64x nnn math.h x
+__fminimum_mag_numl nnn math.h x
+__fminimum_magf nnn math.h x
+__fminimum_magf32 nnn math.h x
+__fminimum_magf32x nnn math.h x
+__fminimum_magf64 nnn math.h x
+__fminimum_magf64x nnn math.h x
+__fminimum_magl nnn math.h x
+__fminimum_num nnn math.h x
+__fminimum_numf nnn math.h x
+__fminimum_numf32 nnn math.h x
+__fminimum_numf32x nnn math.h x
+__fminimum_numf64 nnn math.h x
+__fminimum_numf64x nnn math.h x
+__fminimum_numl nnn math.h x
+__fminimumf nnn math.h x
+__fminimumf32 nnn math.h x
+__fminimumf32x nnn math.h x
+__fminimumf64 nnn math.h x
+__fminimumf64x nnn math.h x
+__fminimuml nnn math.h x
+__fminl nnn math.h x
+__fminmag nnn math.h x
+__fminmagf nnn math.h x
+__fminmagf32 nnn math.h x
+__fminmagf32x nnn math.h x
+__fminmagf64 nnn math.h x
+__fminmagf64x nnn math.h x
+__fminmagl nnn math.h x
+__fmod nnn math.h x
+__fmodf nnn math.h x
+__fmodf32 nnn math.h x
+__fmodf32x nnn math.h x
+__fmodf64 nnn math.h x
+__fmodf64x nnn math.h x
+__fmodl nnn math.h x
+__fp_nquery -rnf resolv.h atl
+__fp_query -rf resolv.h atl
+__fp_resstat -wf resolv.h atl
+__fpclassify nn math.h
+__fpclassifyf nn math.h
+__fpclassifyl nn math.h
+__fpending nf stdio_ext.h
+__fpurge -f stdio_ext.h a
+__freadable nf stdio_ext.h
+__freading nf stdio_ext.h
+__frexp nnw math.h x
+__frexpf nnw math.h x
+__frexpf32 nnw math.h x
+__frexpf32x nnw math.h x
+__frexpf64 nnw math.h x
+__frexpf64x nnw math.h x
+__frexpl nnw math.h x
+__fromfp nnnn math.h x
+__fromfpf nnnn math.h x
+__fromfpf32 nnnn math.h x
+__fromfpf32x nnnn math.h x
+__fromfpf64 nnnn math.h x
+__fromfpf64x nnnn math.h x
+__fromfpl nnnn math.h x
+__fromfpx nnnn math.h x
+__fromfpxf nnnn math.h x
+__fromfpxf32 nnnn math.h x
+__fromfpxf32x nnnn math.h x
+__fromfpxf64 nnnn math.h x
+__fromfpxf64x nnnn math.h x
+__fromfpxl nnnn math.h x
+__fsetlocking nfn stdio_ext.h
+__fwritable nf stdio_ext.h
+__fwriting nf stdio_ext.h
+__gamma nn math.h x
+__gammaf nn math.h x
+__gammal nn math.h x
+__getdelim nwwnf stdio.h atl 0:8,1:8
+__getpagesize n sys/shm.h
+__getpayload nr math.h x
+__getpayloadf nr math.h x
+__getpayloadf32 nr math.h x
+__getpayloadf32x nr math.h x
+__getpayloadf64 nr math.h x
+__getpayloadf64x nr math.h x
+__getpayloadl nr math.h x
+__getpgid nn unistd.h l
+__h_errno_location w netdb.h
+__hostalias rr resolv.h atl
+__hypot nnn math.h x
+__hypotf nnn math.h x
+__hypotf32 nnn math.h x
+__hypotf32x nnn math.h x
+__hypotf64 nnn math.h x
+__hypotf64x nnn math.h x
+__hypotl nnn math.h x
+__ilogb nn math.h x
+__ilogbf nn math.h x
+__ilogbf32 nn math.h x
+__ilogbf32x nn math.h x
+__ilogbf64 nn math.h x
+__ilogbf64x nn math.h x
+__ilogbl nn math.h x
+__iscanonicall nn math.h
+__iseqsig nnn math.h
+__iseqsigf nnn math.h
+__iseqsigl nnn math.h
+__isinf nn math.h
+__isinff nn math.h
+__isinfl nn math.h
+__isnan nn math.h
+__isnanf nn math.h
+__isnanl nn math.h
+__isoc23_fscanf nfr. stdio.h atl
+__isoc23_fwscanf nfr. wchar.h atl
+__isoc23_scanf nr. stdio.h atl
+__isoc23_sscanf nrr. stdio.h atl
+__isoc23_strtoimax nrwn inttypes.h - 1:8
+__isoc23_strtol nrwn stdlib.h - 1:8
+__isoc23_strtol_l nrwno stdlib.h - 1:8,3:232
+__isoc23_strtoll nrwn stdlib.h - 1:8
+__isoc23_strtoll_l nrwno stdlib.h - 1:8,3:232
+__isoc23_strtoul nrwn stdlib.h - 1:8
+__isoc23_strtoul_l nrwno stdlib.h - 1:8,3:232
+__isoc23_strtoull nrwn stdlib.h - 1:8
+__isoc23_strtoull_l nrwno stdlib.h - 1:8,3:232
+__isoc23_strtoumax nrwn inttypes.h - 1:8
+__isoc23_swscanf nrr. wchar.h atl
+__isoc23_vfscanf nfr. stdio.h atl
+__isoc23_vfwscanf nfr. wchar.h atl
+__isoc23_vscanf nr. stdio.h atl
+__isoc23_vsscanf nrr. stdio.h atl
+__isoc23_vswscanf nrr. wchar.h atl
+__isoc23_vwscanf nr. wchar.h atl
+__isoc23_wcstoimax nrwn inttypes.h - 1:8
+__isoc23_wcstol nrwn wchar.h - 1:8
+__isoc23_wcstol_l nrwno wchar.h - 1:8,3:232
+__isoc23_wcstoll nrwn wchar.h - 1:8
+__isoc23_wcstoll_l nrwno wchar.h - 1:8,3:232
+__isoc23_wcstoul nrwn wchar.h - 1:8
+__isoc23_wcstoul_l nrwno wchar.h - 1:8,3:232
+__isoc23_wcstoull nrwn wchar.h - 1:8
+__isoc23_wcstoull_l nrwno wchar.h - 1:8,3:232
+__isoc23_wcstoumax nrwn inttypes.h - 1:8
+__isoc23_wscanf nr. wchar.h atl
+__isoc99_fscanf nfr. stdio.h atl
+__isoc99_fwscanf nfr. wchar.h atl
+__isoc99_scanf nr. stdio.h atl
+__isoc99_sscanf nrr. stdio.h atl
+__isoc99_swscanf nrr. wchar.h atl
+__isoc99_vfscanf nfr. stdio.h atl
+__isoc99_vfwscanf nfr. wchar.h atl
+__isoc99_vscanf nr. stdio.h atl
+__isoc99_vsscanf nrr. stdio.h atl
+__isoc99_vswscanf nrr. wchar.h atl
+__isoc99_vwscanf nr. wchar.h atl
+__isoc99_wscanf nr. wchar.h atl
+__issignaling nn math.h
+__issignalingf nn math.h
+__issignalingl nn math.h
+__j0 nn math.h x
+__j0f nn math.h x
+__j0f32 nn math.h x
+__j0f32x nn math.h x
+__j0f64 nn math.h x
+__j0f64x nn math.h x
+__j0l nn math.h x
+__j1 nn math.h x
+__j1f nn math.h x
+__j1f32 nn math.h x
+__j1f32x nn math.h x
+__j1f64 nn math.h x
+__j1f64x nn math.h x
+__j1l nn math.h x
+__jn nnn math.h x
+__jnf nnn math.h x
+__jnf32 nnn math.h x
+__jnf32x nnn math.h x
+__jnf64 nnn math.h x
+__jnf64x nnn math.h x
+__jnl nnn math.h x
+__ldexp nnn math.h x
+__ldexpf nnn math.h x
+__ldexpf32 nnn math.h x
+__ldexpf32x nnn math.h x
+__ldexpf64 nnn math.h x
+__ldexpf64x nnn math.h x
+__ldexpl nnn math.h x
+__lgamma nn math.h x
+__lgamma_r nnw math.h x
+__lgammaf nn math.h x
+__lgammaf32 nn math.h x
+__lgammaf32_r nnw math.h x
+__lgammaf32x nn math.h x
+__lgammaf32x_r nnw math.h x
+__lgammaf64 nn math.h x
+__lgammaf64_r nnw math.h x
+__lgammaf64x nn math.h x
+__lgammaf64x_r nnw math.h x
+__lgammaf_r nnw math.h x
+__lgammal nn math.h x
+__lgammal_r nnw math.h x
+__libc_current_sigrtmax n signal.h
+__libc_current_sigrtmin n signal.h
+__llogb nn math.h x
+__llogbf nn math.h x
+__llogbf32 nn math.h x
+__llogbf32x nn math.h x
+__llogbf64 nn math.h x
+__llogbf64x nn math.h x
+__llogbl nn math.h x
+__llrint nn math.h x
+__llrintf nn math.h x
+__llrintf32 nn math.h x
+__llrintf32x nn math.h x
+__llrintf64 nn math.h x
+__llrintf64x nn math.h x
+__llrintl nn math.h x
+__llround nn math.h x
+__llroundf nn math.h x
+__llroundf32 nn math.h x
+__llroundf32x nn math.h x
+__llroundf64 nn math.h x
+__llroundf64x nn math.h x
+__llroundl nn math.h x
+__loc_aton nrw resolv.h
+__loc_ntoa rrw resolv.h atl
+__log nn math.h x
+__log10 nn math.h x
+__log10f nn math.h x
+__log10f32 nn math.h x
+__log10f32x nn math.h x
+__log10f64 nn math.h x
+__log10f64x nn math.h x
+__log10l nn math.h x
+__log1p nn math.h x
+__log1pf nn math.h x
+__log1pf32 nn math.h x
+__log1pf32x nn math.h x
+__log1pf64 nn math.h x
+__log1pf64x nn math.h x
+__log1pl nn math.h x
+__log2 nn math.h x
+__log2f nn math.h x
+__log2f32 nn math.h x
+__log2f32x nn math.h x
+__log2f64 nn math.h x
+__log2f64x nn math.h x
+__log2l nn math.h x
+__logb nn math.h x
+__logbf nn math.h x
+__logbf32 nn math.h x
+__logbf32x nn math.h x
+__logbf64 nn math.h x
+__logbf64x nn math.h x
+__logbl nn math.h x
+__logf nn math.h x
+__logf32 nn math.h x
+__logf32x nn math.h x
+__logf64 nn math.h x
+__logf64x nn math.h x
+__logl nn math.h x
+__lrint nn math.h x
+__lrintf nn math.h x
+__lrintf32 nn math.h x
+__lrintf32x nn math.h x
+__lrintf64 nn math.h x
+__lrintf64x nn math.h x
+__lrintl nn math.h x
+__lround nn math.h x
+__lroundf nn math.h x
+__lroundf32 nn math.h x
+__lroundf32x nn math.h x
+__lroundf64 nn math.h x
+__lroundf64x nn math.h x
+__lroundl nn math.h x
+__mbrlen nrno wchar.h atl 2:8
+__memcmpeq nrrn string.h
+__mempcpy wwrn string.h
+__modf nnw math.h x
+__modff nnw math.h x
+__modff32 nnw math.h x
+__modff32x nnw math.h x
+__modff64 nnw math.h x
+__modff64x nnw math.h x
+__modfl nnw math.h x
+__monstartup -nn sys/gmon.h al
+__nan nr math.h x
+__nanf nr math.h x
+__nanf32 nr math.h x
+__nanf32x nr math.h x
+__nanf64 nr math.h x
+__nanf64x nr math.h x
+__nanl nr math.h x
+__nearbyint nn math.h x
+__nearbyintf nn math.h x
+__nearbyintf32 nn math.h x
+__nearbyintf32x nn math.h x
+__nearbyintf64 nn math.h x
+__nearbyintf64x nn math.h x
+__nearbyintl nn math.h x
+__nextafter nnn math.h x
+__nextafterf nnn math.h x
+__nextafterf32 nnn math.h x
+__nextafterf32x nnn math.h x
+__nextafterf64 nnn math.h x
+__nextafterf64x nnn math.h x
+__nextafterl nnn math.h x
+__nextdown nn math.h x
+__nextdownf nn math.h x
+__nextdownf32 nn math.h x
+__nextdownf32x nn math.h x
+__nextdownf64 nn math.h x
+__nextdownf64x nn math.h x
+__nextdownl nn math.h x
+__nexttoward nnn math.h x
+__nexttowardf nnn math.h x
+__nexttowardl nnn math.h x
+__nextup nn math.h x
+__nextupf nn math.h x
+__nextupf32 nn math.h x
+__nextupf32x nn math.h x
+__nextupf64 nn math.h x
+__nextupf64x nn math.h x
+__nextupl nn math.h x
+__option_is_end nr argp.h x
+__option_is_short nr argp.h x
+__overflow nfn stdio.h atl
+__p_cdname rrrf resolv.h atl
+__p_cdnname rrrnf resolv.h atl
+__p_class rn resolv.h atl
+__p_fqname rrrf resolv.h atl
+__p_fqnname rrrnwn resolv.h
+__p_option rn resolv.h atl
+__p_query -r resolv.h atl
+__p_rcode rn resolv.h atl
+__p_time rn resolv.h atl
+__p_type rn resolv.h atl
+__pow nnn math.h x
+__powf nnn math.h x
+__powf32 nnn math.h x
+__powf32x nnn math.h x
+__powf64 nnn math.h x
+__powf64x nnn math.h x
+__powl nnn math.h x
+__pthread_register_cancel -w pthread.h - 0:104
+__pthread_register_cancel_defer -w pthread.h - 0:104
+__pthread_unregister_cancel -w pthread.h - 0:104
+__pthread_unregister_cancel_restore -w pthread.h - 0:104
+__pthread_unwind_next -w pthread.h - 0:104
+__putlong -nw resolv.h
+__putshort -nw resolv.h
+__remainder nnn math.h x
+__remainderf nnn math.h x
+__remainderf32 nnn math.h x
+__remainderf32x nnn math.h x
+__remainderf64 nnn math.h x
+__remainderf64x nnn math.h x
+__remainderl nnn math.h x
+__remquo nnnw math.h x
+__remquof nnnw math.h x
+__remquof32 nnnw math.h x
+__remquof32x nnnw math.h x
+__remquof64 nnnw math.h x
+__remquof64x nnnw math.h x
+__remquol nnnw math.h x
+__res_close - resolv.h al
+__res_hostalias rwrwn resolv.h atl
+__res_init n resolv.h atl
+__res_isourserver nr resolv.h
+__res_nameinquery nrnnrr resolv.h
+__res_nclose -w resolv.h al
+__res_ninit nw resolv.h atl
+__res_queriesmatch nrrrr resolv.h t
+__res_randomid n resolv.h tl
+__res_state w resolv.h
+__rint nn math.h x
+__rintf nn math.h x
+__rintf32 nn math.h x
+__rintf32x nn math.h x
+__rintf64 nn math.h x
+__rintf64x nn math.h x
+__rintl nn math.h x
+__round nn math.h x
+__roundeven nn math.h x
+__roundevenf nn math.h x
+__roundevenf32 nn math.h x
+__roundevenf32x nn math.h x
+__roundevenf64 nn math.h x
+__roundevenf64x nn math.h x
+__roundevenl nn math.h x
+__roundf nn math.h x
+__roundf32 nn math.h x
+__roundf32x nn math.h x
+__roundf64 nn math.h x
+__roundf64x nn math.h x
+__roundl nn math.h x
+__scalb nnn math.h x
+__scalbf nnn math.h x
+__scalbl nnn math.h x
+__scalbln nnn math.h x
+__scalblnf nnn math.h x
+__scalblnf32 nnn math.h x
+__scalblnf32x nnn math.h x
+__scalblnf64 nnn math.h x
+__scalblnf64x nnn math.h x
+__scalblnl nnn math.h x
+__scalbn nnn math.h x
+__scalbnf nnn math.h x
+__scalbnf32 nnn math.h x
+__scalbnf32x nnn math.h x
+__scalbnf64 nnn math.h x
+__scalbnf64x nnn math.h x
+__scalbnl nnn math.h x
+__sched_cpualloc on sched.h a
+__sched_cpucount nno sched.h - 1:const
+__sched_cpufree -o sched.h a 0:128
+__signbit nn math.h
+__signbitf nn math.h
+__signbitl nn math.h
+__significand nn math.h x
+__significandf nn math.h x
+__significandl nn math.h x
+__sigsetjmp non setjmp.h sl 0:200
+__sin nn math.h x
+__sincos -nww math.h x
+__sincosf -nww math.h x
+__sincosf32 -nww math.h x
+__sincosf32x -nww math.h x
+__sincosf64 -nww math.h x
+__sincosf64x -nww math.h x
+__sincosl -nww math.h x
+__sinf nn math.h x
+__sinf32 nn math.h x
+__sinf32x nn math.h x
+__sinf64 nn math.h x
+__sinf64x nn math.h x
+__sinh nn math.h x
+__sinhf nn math.h x
+__sinhf32 nn math.h x
+__sinhf32x nn math.h x
+__sinhf64 nn math.h x
+__sinhf64x nn math.h x
+__sinhl nn math.h x
+__sinl nn math.h x
+__sqrt nn math.h x
+__sqrtf nn math.h x
+__sqrtf32 nn math.h x
+__sqrtf32x nn math.h x
+__sqrtf64 nn math.h x
+__sqrtf64x nn math.h x
+__sqrtl nn math.h x
+__stpcpy wwr string.h
+__stpncpy wwrn string.h
+__strtok_r wwrw string.h - 2:8
+__sym_ntop rinw resolv.h atl 2:4
+__sym_ntos rinw resolv.h atl 2:4
+__sym_ston nirw resolv.h - 2:4
+__sysconf nn argp.h l
+__sysv_signal cnc signal.h l
+__tan nn math.h x
+__tanf nn math.h x
+__tanf32 nn math.h x
+__tanf32x nn math.h x
+__tanf64 nn math.h x
+__tanf64x nn math.h x
+__tanh nn math.h x
+__tanhf nn math.h x
+__tanhf32 nn math.h x
+__tanhf32x nn math.h x
+__tanhf64 nn math.h x
+__tanhf64x nn math.h x
+__tanhl nn math.h x
+__tanl nn math.h x
+__tgamma nn math.h x
+__tgammaf nn math.h x
+__tgammaf32 nn math.h x
+__tgammaf32x nn math.h x
+__tgammaf64 nn math.h x
+__tgammaf64x nn math.h x
+__tgammal nn math.h x
+__tolower_l nno ctype.h - 1:232
+__toupper_l nno ctype.h - 1:232
+__trunc nn math.h x
+__truncf nn math.h x
+__truncf32 nn math.h x
+__truncf32x nn math.h x
+__truncf64 nn math.h x
+__truncf64x nn math.h x
+__truncl nn math.h x
+__uflow nf stdio.h atl
+__ufromfp nnnn math.h x
+__ufromfpf nnnn math.h x
+__ufromfpf32 nnnn math.h x
+__ufromfpf32x nnnn math.h x
+__ufromfpf64 nnnn math.h x
+__ufromfpf64x nnnn math.h x
+__ufromfpl nnnn math.h x
+__ufromfpx nnnn math.h x
+__ufromfpxf nnnn math.h x
+__ufromfpxf32 nnnn math.h x
+__ufromfpxf32x nnnn math.h x
+__ufromfpxf64 nnnn math.h x
+__ufromfpxf64x nnnn math.h x
+__ufromfpxl nnnn math.h x
+__xpg_basename ww libgen.h
+__xpg_sigpause nn signal.h sl
+__xpg_strerror_r nnwn string.h atl
+__y0 nn math.h x
+__y0f nn math.h x
+__y0f32 nn math.h x
+__y0f32x nn math.h x
+__y0f64 nn math.h x
+__y0f64x nn math.h x
+__y0l nn math.h x
+__y1 nn math.h x
+__y1f nn math.h x
+__y1f32 nn math.h x
+__y1f32x nn math.h x
+__y1f64 nn math.h x
+__y1f64x nn math.h x
+__y1l nn math.h x
+__yn nnn math.h x
+__ynf nnn math.h x
+__ynf32 nnn math.h x
+__ynf32x nnn math.h x
+__ynf64 nnn math.h x
+__ynf64x nnn math.h x
+__ynl nnn math.h x
+_argp_input wri argp.h x
+_dl_find_object nww dlfcn.h t 1:96
+_dl_mcount_wrapper_check -w link.h t
+_exit -n unistd.h l
+_flushlbf - stdio_ext.h atl
+_longjmp -on setjmp.h tsl 0:200
+_mcleanup - sys/gmon.h atl
+_obstack_begin nwnncc obstack.h t 0:88
+_obstack_begin_1 nwnnccw obstack.h t 0:88
+_obstack_memory_used nw obstack.h - 0:88
+_obstack_newchunk -wn obstack.h t 0:88
+_option_is_end nr argp.h x
+_option_is_short nr argp.h x
+_setjmp no setjmp.h sl 0:200
+_tolower nn ctype.h
+_toupper nn ctype.h
+a64l nr stdlib.h
+abort - stdlib.h sl
+abs nn stdlib.h
+accept nnnw netinet/in.h l 2:4
+accept4 nnnwn sys/socket.h l 2:4
+access nrn unistd.h l
+acct nr unistd.h l
+acos nn tgmath.h
+acosf nn math.h
+acosf32 nn math.h
+acosf32x nn math.h
+acosf64 nn math.h
+acosf64x nn math.h
+acosh nn tgmath.h
+acoshf nn math.h
+acoshf32 nn math.h
+acoshf32x nn math.h
+acoshf64 nn math.h
+acoshf64x nn math.h
+acoshl nn math.h
+acosl nn math.h
+addmntent nfi mntent.h atl
+addseverity nnr fmtmsg.h al
+adjtime nrw sys/time.h l 1:16
+adjtimex nw sys/timex.h l 0:208
+aio_cancel nnw aio.h atsl 1:168
+aio_cancel64 nnw aio.h atsl 1:168
+aio_error ni aio.h al
+aio_error64 ni aio.h al
+aio_fsync nnw aio.h atsl 1:168
+aio_fsync64 nnw aio.h atsl 1:168
+aio_init -r aio.h al
+aio_read nw aio.h atsl 0:168
+aio_read64 nw aio.h atsl 0:168
+aio_return nw aio.h - 0:168
+aio_return64 nw aio.h - 0:168
+aio_suspend ninr aio.h atl
+aio_suspend64 ninr aio.h atl
+aio_write nw aio.h atsl 0:168
+aio_write64 nw aio.h atsl 0:168
+alarm nn unistd.h l
+aligned_alloc wnn stdlib.h tl
+alloca wn alloca.h x
+alphasort nww dirent.h - 0:8,1:8
+alphasort64 nww dirent.h - 0:8,1:8
+arc4random n stdlib.h l
+arc4random_buf -wn stdlib.h l
+arc4random_uniform nn stdlib.h l
+argp_error -ir. argp.h atl
+argp_failure -innr. argp.h atl
+argp_help -rfnw argp.h atl
+argp_parse nrnwnww argp.h atl 2:8,4:4
+argp_state_help -ifn argp.h atl
+argp_usage -i argp.h atl
+argz_add nwwr argz.h a 0:8,1:8
+argz_add_sep nwwrn argz.h a 0:8,1:8
+argz_append nwwrn argz.h a 0:8,1:8
+argz_count nrn argz.h
+argz_create niww argz.h a 1:8,2:8
+argz_create_sep nrnww argz.h a 2:8,3:8
+argz_delete -www argz.h a 0:8,1:8
+argz_extract -rnw argz.h - 2:8
+argz_insert nwwwr argz.h a 0:8,1:8
+argz_next wrnr argz.h
+argz_replace nwwrrw argz.h a 0:8,1:8,4:4
+argz_stringify -wnn argz.h
+asctime wr time.h atl
+asctime_r wrw time.h atl
+asin nn tgmath.h
+asinf nn math.h
+asinf32 nn math.h
+asinf32x nn math.h
+asinf64 nn math.h
+asinf64x nn math.h
+asinh nn tgmath.h
+asinhf nn math.h
+asinhf32 nn math.h
+asinhf32x nn math.h
+asinhf64 nn math.h
+asinhf64x nn math.h
+asinhl nn math.h
+asinl nn math.h
+asprintf nwr. stdio.h atl 0:8
+at_quick_exit nc stdlib.h x
+atan nn tgmath.h
+atan2 nnn tgmath.h
+atan2f nnn math.h
+atan2f32 nnn math.h
+atan2f32x nnn math.h
+atan2f64 nnn math.h
+atan2f64x nnn math.h
+atan2l nnn math.h
+atanf nn math.h
+atanf32 nn math.h
+atanf32x nn math.h
+atanf64 nn math.h
+atanf64x nn math.h
+atanh nn tgmath.h
+atanhf nn math.h
+atanhf32 nn math.h
+atanhf32x nn math.h
+atanhf64 nn math.h
+atanhf64x nn math.h
+atanhl nn math.h
+atanl nn math.h
+atexit nc stdlib.h x
+atof nr stdlib.h
+atoi nr stdlib.h
+atol nr stdlib.h
+atoll nr stdlib.h
+backtrace nwn execinfo.h t 0:8
+backtrace_symbols win execinfo.h atl
+backtrace_symbols_fd -inn execinfo.h al
+basename wr string.h
+bcmp nrrn string.h
+bcopy -rwn strings.h
+bind nnnn netdb.h l
+bind_textdomain_codeset wrr libintl.h al
+bindresvport nnw netinet/in.h l 1:16
+bindresvport6 nnw netinet/in.h x
+bindtextdomain wrr libintl.h al
+brk nw unistd.h
+bsd_signal cnc signal.h l
+bsearch wrrnnc stdlib.h t
+btowc nn wchar.h atl
+bzero -wn strings.h
+c16rtomb nwno uchar.h atl 2:8
+c32rtomb nwno uchar.h atl 2:8
+c8rtomb nwno uchar.h atl 2:8
+cabs nn tgmath.h
+cabsf nn complex.h
+cabsf32 nn complex.h
+cabsf32x nn complex.h
+cabsf64 nn complex.h
+cabsf64x nn complex.h
+cabsl nn complex.h
+cacos nn tgmath.h
+cacosf nn complex.h
+cacosf32 nn complex.h
+cacosf32x nn complex.h
+cacosf64 nn complex.h
+cacosf64x nn complex.h
+cacosh nn tgmath.h
+cacoshf nn complex.h
+cacoshf32 nn complex.h
+cacoshf32x nn complex.h
+cacoshf64 nn complex.h
+cacoshf64x nn complex.h
+cacoshl nn complex.h
+cacosl nn complex.h
+call_once -oc threads.h tl 0:4
+calloc wnn malloc.h tl
+canonicalize nwr math.h - 0:8
+canonicalize_file_name wr stdlib.h al
+canonicalizef nwr math.h - 0:4
+canonicalizef32 nwr math.h - 0:4
+canonicalizef32x nwr math.h - 0:8
+canonicalizef64 nwr math.h - 0:8
+canonicalizef64x nwr math.h - 0:16
+canonicalizel nwr math.h - 0:16
+carg nn tgmath.h
+cargf nn complex.h
+cargf32 nn complex.h
+cargf32x nn complex.h
+cargf64 nn complex.h
+cargf64x nn complex.h
+cargl nn complex.h
+casin nn tgmath.h
+casinf nn complex.h
+casinf32 nn complex.h
+casinf32x nn complex.h
+casinf64 nn complex.h
+casinf64x nn complex.h
+casinh nn tgmath.h
+casinhf nn complex.h
+casinhf32 nn complex.h
+casinhf32x nn complex.h
+casinhf64 nn complex.h
+casinhf64x nn complex.h
+casinhl nn complex.h
+casinl nn complex.h
+catan nn tgmath.h
+catanf nn complex.h
+catanf32 nn complex.h
+catanf32x nn complex.h
+catanf64 nn complex.h
+catanf64x nn complex.h
+catanh nn tgmath.h
+catanhf nn complex.h
+catanhf32 nn complex.h
+catanhf32x nn complex.h
+catanhf64 nn complex.h
+catanhf64x nn complex.h
+catanhl nn complex.h
+catanl nn complex.h
+catclose nw nl_types.h a
+catgets wwnnr nl_types.h
+catopen wrn nl_types.h atl
+cbrt nn tgmath.h
+cbrtf nn math.h
+cbrtf32 nn math.h
+cbrtf32x nn math.h
+cbrtf64 nn math.h
+cbrtf64x nn math.h
+cbrtl nn math.h
+ccos nn tgmath.h
+ccosf nn complex.h
+ccosf32 nn complex.h
+ccosf32x nn complex.h
+ccosf64 nn complex.h
+ccosf64x nn complex.h
+ccosh nn tgmath.h
+ccoshf nn complex.h
+ccoshf32 nn complex.h
+ccoshf32x nn complex.h
+ccoshf64 nn complex.h
+ccoshf64x nn complex.h
+ccoshl nn complex.h
+ccosl nn complex.h
+ceil nn tgmath.h
+ceilf nn math.h
+ceilf32 nn math.h
+ceilf32x nn math.h
+ceilf64 nn math.h
+ceilf64x nn math.h
+ceill nn math.h
+cexp nn tgmath.h
+cexpf nn complex.h
+cexpf32 nn complex.h
+cexpf32x nn complex.h
+cexpf64 nn complex.h
+cexpf64x nn complex.h
+cexpl nn complex.h
+cfgetispeed nr termios.h
+cfgetospeed nr termios.h
+cfmakeraw -w termios.h - 0:60
+cfsetispeed nwn termios.h - 0:60
+cfsetospeed nwn termios.h - 0:60
+cfsetspeed nwn termios.h - 0:60
+chdir nr unistd.h l
+chmod nrn sys/stat.h l
+chown nrnn unistd.h l
+chroot nr unistd.h l
+cimag nn tgmath.h
+cimagf nn complex.h
+cimagf32 nn complex.h
+cimagf32x nn complex.h
+cimagf64 nn complex.h
+cimagf64x nn complex.h
+cimagl nn complex.h
+clearenv n stdlib.h al
+clearerr -f stdio.h l
+clearerr_unlocked -f stdio.h
+clock n time.h tl
+clock_adjtime nnw time.h l 1:208
+clock_getcpuclockid nnw time.h l 1:4
+clock_getres nnw time.h tl 1:16
+clock_gettime nnw time.h tl 1:16
+clock_nanosleep nnnrw time.h tl 3:16
+clock_settime nnr time.h l
+clog nn tgmath.h
+clog10 nn tgmath.h
+clog10f nn complex.h
+clog10f32 nn complex.h
+clog10f32x nn complex.h
+clog10f64 nn complex.h
+clog10f64x nn complex.h
+clog10l nn complex.h
+clogf nn complex.h
+clogf32 nn complex.h
+clogf32x nn complex.h
+clogf64 nn complex.h
+clogf64x nn complex.h
+clogl nn complex.h
+clone ncwnw. sched.h tl
+close nn unistd.h l
+close_range nnnn unistd.h l
+closedir no dirent.h al 0:?
+closefrom -n unistd.h l
+closelog - sys/syslog.h tl
+cnd_broadcast no threads.h l 0:48
+cnd_destroy -o threads.h l 0:48
+cnd_init no threads.h - 0:48
+cnd_signal no threads.h l 0:48
+cnd_timedwait noor threads.h atl 0:48,1:40
+cnd_wait noo threads.h atl 0:48,1:40
+confstr nnwn unistd.h l
+conj nn tgmath.h
+conjf nn complex.h
+conjf32 nn complex.h
+conjf32x nn complex.h
+conjf64 nn complex.h
+conjf64x nn complex.h
+conjl nn complex.h
+connect nnnn sys/socket.h l
+copy_file_range nnwnwnn unistd.h l 1:8,3:8
+copysign nnn tgmath.h
+copysignf nnn math.h
+copysignf32 nnn math.h
+copysignf32x nnn math.h
+copysignf64 nnn math.h
+copysignf64x nnn math.h
+copysignl nnn math.h
+cos nn tgmath.h
+cosf nn math.h
+cosf32 nn math.h
+cosf32x nn math.h
+cosf64 nn math.h
+cosf64x nn math.h
+cosh nn tgmath.h
+coshf nn math.h
+coshf32 nn math.h
+coshf32x nn math.h
+coshf64 nn math.h
+coshf64x nn math.h
+coshl nn math.h
+cosl nn math.h
+cpow nnn tgmath.h
+cpowf nnn complex.h
+cpowf32 nnn complex.h
+cpowf32x nnn complex.h
+cpowf64 nnn complex.h
+cpowf64x nnn complex.h
+cpowl nnn complex.h
+cproj nn tgmath.h
+cprojf nn complex.h
+cprojf32 nn complex.h
+cprojf32x nn complex.h
+cprojf64 nn complex.h
+cprojf64x nn complex.h
+cprojl nn complex.h
+creal nn tgmath.h
+crealf nn complex.h
+crealf32 nn complex.h
+crealf32x nn complex.h
+crealf64 nn complex.h
+crealf64x nn complex.h
+creall nn complex.h
+creat nrn fcntl.h l
+creat64 nrn fcntl.h l
+crypt wrr crypt.h t
+crypt_checksalt nr crypt.h t
+crypt_gensalt wrnrn crypt.h t
+crypt_gensalt_ra wrnrn crypt.h t
+crypt_gensalt_rn wrnrnwn crypt.h t
+crypt_preferred_method r crypt.h
+crypt_r wrrw crypt.h t 2:32768
+crypt_ra wrrww crypt.h t 2:8,3:4
+crypt_rn wrrwn crypt.h t
+csin nn tgmath.h
+csinf nn complex.h
+csinf32 nn complex.h
+csinf32x nn complex.h
+csinf64 nn complex.h
+csinf64x nn complex.h
+csinh nn tgmath.h
+csinhf nn complex.h
+csinhf32 nn complex.h
+csinhf32x nn complex.h
+csinhf64 nn complex.h
+csinhf64x nn complex.h
+csinhl nn complex.h
+csinl nn complex.h
+csqrt nn tgmath.h
+csqrtf nn complex.h
+csqrtf32 nn complex.h
+csqrtf32x nn complex.h
+csqrtf64 nn complex.h
+csqrtf64x nn complex.h
+csqrtl nn complex.h
+ctan nn tgmath.h
+ctanf nn complex.h
+ctanf32 nn complex.h
+ctanf32x nn complex.h
+ctanf64 nn complex.h
+ctanf64x nn complex.h
+ctanh nn tgmath.h
+ctanhf nn complex.h
+ctanhf32 nn complex.h
+ctanhf32x nn complex.h
+ctanhf64 nn complex.h
+ctanhf64x nn complex.h
+ctanhl nn complex.h
+ctanl nn complex.h
+ctermid ww stdio.h
+ctime wr time.h atl
+ctime_r wrw time.h atl
+cuserid ww stdio.h atl
+daddl nnn math.h
+daemon nnn unistd.h atl
+dcgettext wrrn libintl.h atl
+dcngettext wrrrnn libintl.h atl
+ddivl nnn math.h
+dfmal nnnn math.h
+dgettext wrr libintl.h atl
+difftime nnn time.h
+dirfd no dirent.h - 0:?
+dirname ww libgen.h
+div nnn stdlib.h
+dl_iterate_phdr ncw link.h atl
+dladdr nrw dlfcn.h atl 1:32
+dladdr1 nrwwn dlfcn.h atl 1:32,2:8
+dlclose nw dlfcn.h at
+dlerror w dlfcn.h atl
+dlinfo nwnw dlfcn.h at
+dlmopen wnrn dlfcn.h at
+dlopen wrn dlfcn.h at
+dlsym wwr link.h atl
+dlvsym wwrr dlfcn.h atl
+dmull nnn math.h
+dn_comp nrwnww resolv.h - 3:8,4:8
+dn_expand nrrrwn resolv.h
+dn_skipname nrr resolv.h
+dngettext wrrrn libintl.h atl
+dprintf nnr. stdio.h atl
+drand48 n stdlib.h
+drand48_r now stdlib.h - 0:24,1:8
+drem nnn math.h
+dremf nnn math.h
+dreml nnn math.h
+dsqrtl nn math.h
+dsubl nnn math.h
+dup nn unistd.h l
+dup2 nnn unistd.h l
+dup3 nnnn unistd.h l
+duplocale oo locale.h al 0:232
+dysize nn time.h
+eaccess nrn unistd.h l
+ecvt wnnww stdlib.h atl 2:4,3:4
+ecvt_r nnnwwwn stdlib.h atl 2:4,3:4
+endaliasent - aliases.h atl
+endfsent - fstab.h atl
+endgrent - grp.h atl
+endhostent - netdb.h atl
+endmntent nf mntent.h atl
+endnetent - netdb.h atl
+endnetgrent - netdb.h atl
+endprotoent - netdb.h atl
+endpwent - pwd.h atl
+endrpcent - rpc/netdb.h atl
+endservent - netdb.h atl
+endsgent - gshadow.h atl
+endspent - shadow.h atl
+endttyent n ttyent.h atl
+endusershell - unistd.h a
+endutent - utmp.h l
+endutxent - utmpx.h l
+envz_add nwwrr envz.h a 0:8,1:8
+envz_entry wrnr envz.h
+envz_get wrnr envz.h
+envz_merge nwwrnn envz.h a 0:8,1:8
+envz_remove -wwr envz.h a 0:8,1:8
+envz_strip -ww envz.h - 0:8,1:8
+epoll_create nn sys/epoll.h l
+epoll_create1 nn sys/epoll.h l
+epoll_ctl nnnnw sys/epoll.h l 3:12
+epoll_pwait nnwnno sys/epoll.h sl 1:12,4:const
+epoll_pwait2 nnwnro sys/epoll.h sl 1:12,4:const
+epoll_wait nnwnn sys/epoll.h l 1:12
+erand48 nw stdlib.h - 0:2
+erand48_r nwow stdlib.h - 0:2,1:24,2:8
+erf nn tgmath.h
+erfc nn tgmath.h
+erfcf nn math.h
+erfcf32 nn math.h
+erfcf32x nn math.h
+erfcf64 nn math.h
+erfcf64x nn math.h
+erfcl nn math.h
+erff nn math.h
+erff32 nn math.h
+erff32x nn math.h
+erff64 nn math.h
+erff64x nn math.h
+erfl nn math.h
+err -nr err.h atl
+error -nnr. error.h atl
+error_at_line -nnrnr. error.h atl
+errx -nr err.h atl
+ether_aton wr netinet/ether.h
+ether_aton_r wrw netinet/ether.h - 1:6
+ether_hostton nrw netinet/ether.h atl 1:6
+ether_line nrww netinet/ether.h - 1:6
+ether_ntoa wr netinet/ether.h atl
+ether_ntoa_r wrw netinet/ether.h atl
+ether_ntohost nwr netinet/ether.h atl
+euidaccess nrn unistd.h l
+eventfd nnn sys/eventfd.h l
+eventfd_read nnw sys/eventfd.h l 1:8
+eventfd_write nnn sys/eventfd.h l
+execl nrr. unistd.h l
+execle nrr. unistd.h l
+execlp nrr. unistd.h l
+execv nri unistd.h l
+execve nrii unistd.h l
+execveat nnriin unistd.h l
+execvp nri unistd.h l
+execvpe nrii unistd.h l
+exit -n stdlib.h atl
+exp nn tgmath.h
+exp10 nn tgmath.h
+exp10f nn math.h
+exp10f32 nn math.h
+exp10f32x nn math.h
+exp10f64 nn math.h
+exp10f64x nn math.h
+exp10l nn math.h
+exp2 nn tgmath.h
+exp2f nn math.h
+exp2f32 nn math.h
+exp2f32x nn math.h
+exp2f64 nn math.h
+exp2f64x nn math.h
+exp2l nn math.h
+expf nn math.h
+expf32 nn math.h
+expf32x nn math.h
+expf64 nn math.h
+expf64x nn math.h
+expl nn math.h
+explicit_bzero -wn string.h
+expm1 nn tgmath.h
+expm1f nn math.h
+expm1f32 nn math.h
+expm1f32x nn math.h
+expm1f64 nn math.h
+expm1f64x nn math.h
+expm1l nn math.h
+f32addf32x nnn math.h
+f32addf64 nnn math.h
+f32addf64x nnn math.h
+f32divf32x nnn math.h
+f32divf64 nnn math.h
+f32divf64x nnn math.h
+f32fmaf32x nnnn math.h
+f32fmaf64 nnnn math.h
+f32fmaf64x nnnn math.h
+f32mulf32x nnn math.h
+f32mulf64 nnn math.h
+f32mulf64x nnn math.h
+f32sqrtf32x nn math.h
+f32sqrtf64 nn math.h
+f32sqrtf64x nn math.h
+f32subf32x nnn math.h
+f32subf64 nnn math.h
+f32subf64x nnn math.h
+f32xaddf64 nnn math.h
+f32xaddf64x nnn math.h
+f32xdivf64 nnn math.h
+f32xdivf64x nnn math.h
+f32xfmaf64 nnnn math.h
+f32xfmaf64x nnnn math.h
+f32xmulf64 nnn math.h
+f32xmulf64x nnn math.h
+f32xsqrtf64 nn math.h
+f32xsqrtf64x nn math.h
+f32xsubf64 nnn math.h
+f32xsubf64x nnn math.h
+f64addf64x nnn math.h
+f64divf64x nnn math.h
+f64fmaf64x nnnn math.h
+f64mulf64x nnn math.h
+f64sqrtf64x nn math.h
+f64subf64x nnn math.h
+fabs nn tgmath.h
+fabsf nn math.h
+fabsf32 nn math.h
+fabsf32x nn math.h
+fabsf64 nn math.h
+fabsf64x nn math.h
+fabsl nn math.h
+faccessat nnrnn unistd.h l
+fadd nnn tgmath.h
+faddl nnn math.h
+fallocate nnnnn fcntl.h l
+fallocate64 nnnnn fcntl.h l
+fanotify_init nnn sys/fanotify.h l
+fanotify_mark nnnnnr sys/fanotify.h l
+fchdir nn unistd.h l
+fchmod nnn sys/stat.h l
+fchmodat nnrnn sys/stat.h l
+fchown nnnn unistd.h l
+fchownat nnrnnn unistd.h l
+fclose nf stdio.h atl
+fcloseall n stdio.h atl
+fcntl nnn. fcntl.h l
+fcntl64 nnn. fcntl.h l
+fcvt wnnww stdlib.h atl 2:4,3:4
+fcvt_r nnnwwwn stdlib.h atl 2:4,3:4
+fdatasync nn unistd.h l
+fdim nnn tgmath.h
+fdimf nnn math.h
+fdimf32 nnn math.h
+fdimf32x nnn math.h
+fdimf64 nnn math.h
+fdimf64x nnn math.h
+fdiml nnn math.h
+fdiv nnn tgmath.h
+fdivl nnn math.h
+fdopen fnr stdio.h atl
+fdopendir on dirent.h al
+feclearexcept nn fenv.h
+fedisableexcept nn fenv.h
+feenableexcept nn fenv.h
+fegetenv nw fenv.h - 0:32
+fegetexcept n fenv.h
+fegetexceptflag nwn fenv.h - 0:2
+fegetmode nw fenv.h - 0:8
+fegetround n fenv.h
+feholdexcept nw fenv.h - 0:32
+feof nf stdio.h l
+feof_unlocked nf stdio.h
+feraiseexcept nn fenv.h
+ferror nf stdio.h l
+ferror_unlocked nf stdio.h
+fesetenv nr fenv.h
+fesetexcept nn fenv.h
+fesetexceptflag nrn fenv.h
+fesetmode nr fenv.h
+fesetround nn fenv.h
+fetestexcept nn fenv.h
+fetestexceptflag nrn fenv.h
+feupdateenv nr fenv.h
+fexecve nnii unistd.h l
+fflush nf stdio.h atl
+fflush_unlocked nf stdio.h atl
+ffma nnnn tgmath.h
+ffmal nnnn math.h
+ffs nn strings.h
+ffsl nn strings.h
+ffsll nn strings.h
+fgetc nf stdio.h atl
+fgetc_unlocked nf stdio.h atl
+fgetgrent wf grp.h atl
+fgetgrent_r nfwwnw grp.h atl 1:32,4:8
+fgetpos nfo stdio.h atl 1:16
+fgetpos64 nfo stdio.h atl 1:16
+fgetpwent wf pwd.h atl
+fgetpwent_r nfwwnw pwd.h atl 1:48,4:8
+fgets wwnf stdio.h atl
+fgets_unlocked wwnf stdio.h atl
+fgetsgent wf gshadow.h atl
+fgetsgent_r nfwwnw gshadow.h atl 1:32,4:8
+fgetspent wf shadow.h atl
+fgetspent_r nfwwnw shadow.h atl 1:72,4:8
+fgetwc nf wchar.h atl
+fgetwc_unlocked nf wchar.h atl
+fgetws wwnf wchar.h atl
+fgetws_unlocked wwnf wchar.h atl
+fgetxattr nnrwn sys/xattr.h l
+fileno nf stdio.h
+fileno_unlocked nf stdio.h
+finite nn math.h
+finitef nn math.h
+finitel nn math.h
+flistxattr nnwn sys/xattr.h l
+flock nnn sys/file.h l
+flockfile -f stdio.h l
+floor nn tgmath.h
+floorf nn math.h
+floorf32 nn math.h
+floorf32x nn math.h
+floorf64 nn math.h
+floorf64x nn math.h
+floorl nn math.h
+fma nnnn math.h
+fmaf nnnn math.h
+fmaf32 nnnn math.h
+fmaf32x nnnn math.h
+fmaf64 nnnn math.h
+fmaf64x nnnn math.h
+fmal nnnn math.h
+fmax nnn tgmath.h
+fmaxf nnn math.h
+fmaxf32 nnn math.h
+fmaxf32x nnn math.h
+fmaxf64 nnn math.h
+fmaxf64x nnn math.h
+fmaximum nnn tgmath.h
+fmaximum_mag nnn tgmath.h
+fmaximum_mag_num nnn tgmath.h
+fmaximum_mag_numf nnn math.h
+fmaximum_mag_numf32 nnn math.h
+fmaximum_mag_numf32x nnn math.h
+fmaximum_mag_numf64 nnn math.h
+fmaximum_mag_numf64x nnn math.h
+fmaximum_mag_numl nnn math.h
+fmaximum_magf nnn math.h
+fmaximum_magf32 nnn math.h
+fmaximum_magf32x nnn math.h
+fmaximum_magf64 nnn math.h
+fmaximum_magf64x nnn math.h
+fmaximum_magl nnn math.h
+fmaximum_num nnn tgmath.h
+fmaximum_numf nnn math.h
+fmaximum_numf32 nnn math.h
+fmaximum_numf32x nnn math.h
+fmaximum_numf64 nnn math.h
+fmaximum_numf64x nnn math.h
+fmaximum_numl nnn math.h
+fmaximumf nnn math.h
+fmaximumf32 nnn math.h
+fmaximumf32x nnn math.h
+fmaximumf64 nnn math.h
+fmaximumf64x nnn math.h
+fmaximuml nnn math.h
+fmaxl nnn math.h
+fmaxmag nnn tgmath.h
+fmaxmagf nnn math.h
+fmaxmagf32 nnn math.h
+fmaxmagf32x nnn math.h
+fmaxmagf64 nnn math.h
+fmaxmagf64x nnn math.h
+fmaxmagl nnn math.h
+fmemopen fwnr stdio.h al
+fmin nnn tgmath.h
+fminf nnn math.h
+fminf32 nnn math.h
+fminf32x nnn math.h
+fminf64 nnn math.h
+fminf64x nnn math.h
+fminimum nnn tgmath.h
+fminimum_mag nnn tgmath.h
+fminimum_mag_num nnn tgmath.h
+fminimum_mag_numf nnn math.h
+fminimum_mag_numf32 nnn math.h
+fminimum_mag_numf32x nnn math.h
+fminimum_mag_numf64 nnn math.h
+fminimum_mag_numf64x nnn math.h
+fminimum_mag_numl nnn math.h
+fminimum_magf nnn math.h
+fminimum_magf32 nnn math.h
+fminimum_magf32x nnn math.h
+fminimum_magf64 nnn math.h
+fminimum_magf64x nnn math.h
+fminimum_magl nnn math.h
+fminimum_num nnn tgmath.h
+fminimum_numf nnn math.h
+fminimum_numf32 nnn math.h
+fminimum_numf32x nnn math.h
+fminimum_numf64 nnn math.h
+fminimum_numf64x nnn math.h
+fminimum_numl nnn math.h
+fminimumf nnn math.h
+fminimumf32 nnn math.h
+fminimumf32x nnn math.h
+fminimumf64 nnn math.h
+fminimumf64x nnn math.h
+fminimuml nnn math.h
+fminl nnn math.h
+fminmag nnn tgmath.h
+fminmagf nnn math.h
+fminmagf32 nnn math.h
+fminmagf32x nnn math.h
+fminmagf64 nnn math.h
+fminmagf64x nnn math.h
+fminmagl nnn math.h
+fmod nnn tgmath.h
+fmodf nnn math.h
+fmodf32 nnn math.h
+fmodf32x nnn math.h
+fmodf64 nnn math.h
+fmodf64x nnn math.h
+fmodl nnn math.h
+fmtmsg nnrnrrr fmtmsg.h atl
+fmul nnn tgmath.h
+fmull nnn math.h
+fnmatch nrrn fnmatch.h atl
+fopen frr stdio.h atl
+fopen64 frr stdio.h atl
+fopencookie fwri stdio.h al
+fork n unistd.h atl
+forkpty nwwrr pty.h atl 0:4
+fpathconf nnn unistd.h atl
+fprintf nfr. stdio.h atl
+fputc nnf stdio.h atl
+fputc_unlocked nnf stdio.h atl
+fputs nrf stdio.h atl
+fputs_unlocked nrf stdio.h atl
+fputwc nnf wchar.h atl
+fputwc_unlocked nnf wchar.h atl
+fputws nrf wchar.h atl
+fputws_unlocked nrf wchar.h atl
+fread nwnnf stdio.h atl
+fread_unlocked nwnnf stdio.h atl
+free -w malloc.h l
+freeaddrinfo -w netdb.h a 0:48
+freeifaddrs -w ifaddrs.h a 0:56
+freelocale -o locale.h atl 0:232
+fremovexattr nnr sys/xattr.h l
+freopen frrf stdio.h atl
+freopen64 frrf stdio.h atl
+frexp nnw tgmath.h - 1:4
+frexpf nnw math.h - 1:4
+frexpf32 nnw math.h - 1:4
+frexpf32x nnw math.h - 1:4
+frexpf64 nnw math.h - 1:4
+frexpf64x nnw math.h - 1:4
+frexpl nnw math.h - 1:4
+fromfp nnnn math.h
+fromfpf nnnn math.h
+fromfpf32 nnnn math.h
+fromfpf32x nnnn math.h
+fromfpf64 nnnn math.h
+fromfpf64x nnnn math.h
+fromfpl nnnn math.h
+fromfpx nnnn tgmath.h
+fromfpxf nnnn math.h
+fromfpxf32 nnnn math.h
+fromfpxf32x nnnn math.h
+fromfpxf64 nnnn math.h
+fromfpxf64x nnnn math.h
+fromfpxl nnnn math.h
+fscanf nfr. stdio.h atl
+fsconfig nnnrrn sys/mount.h l
+fseek nfnn stdio.h atl
+fseeko nfnn stdio.h atl
+fseeko64 nfnn stdio.h atl
+fsetpos nfo stdio.h atl 1:const
+fsetpos64 nfo stdio.h atl 1:const
+fsetxattr nnrrnn sys/xattr.h l
+fsmount nnnn sys/mount.h l
+fsopen nrn sys/mount.h l
+fspick nnrn sys/mount.h l
+fsqrt nn tgmath.h
+fsqrtl nn math.h
+fstat nnw sys/stat.h l 1:144
+fstat64 nnw sys/stat.h l 1:144
+fstatat nnrwn sys/stat.h l 2:144
+fstatat64 nnrwn sys/stat.h l 2:144
+fstatfs nnw sys/statfs.h l 1:120
+fstatfs64 nnw sys/statfs.h l 1:120
+fstatvfs nnw sys/statvfs.h l 1:112
+fstatvfs64 nnw sys/statvfs.h l 1:112
+fsub nnn tgmath.h
+fsubl nnn math.h
+fsync nn unistd.h l
+ftell nf stdio.h atl
+ftello nf stdio.h atl
+ftello64 nf stdio.h atl
+ftime nw sys/timeb.h tl 0:16
+ftok nrn sys/ipc.h l
+ftruncate nnn unistd.h l
+ftruncate64 nnn unistd.h l
+ftrylockfile nf stdio.h
+fts64_children wwn fts.h atl 0:72
+fts64_close nw fts.h al 0:72
+fts64_open winc fts.h atl
+fts64_read ww fts.h atl 0:72
+fts64_set nwwn fts.h - 0:72,1:120
+fts_children won fts.h atl 0:72
+fts_close no fts.h al 0:72
+fts_open oinc fts.h atl
+fts_read wo fts.h atl 0:72
+fts_set nown fts.h - 0:72,1:120
+ftw nrcn ftw.h atl
+ftw64 nrcn ftw.h atl
+funlockfile -f stdio.h l
+futimens nnr sys/stat.h l
+futimes nnr sys/time.h l
+futimesat nnrr sys/time.h l
+fwide nfn wchar.h atl
+fwprintf nfr. wchar.h atl
+fwrite nrnnf stdio.h atl
+fwrite_unlocked nrnnf stdio.h atl
+fwscanf nfr. wchar.h atl
+gai_cancel nw netdb.h al 0:56
+gai_error nw netdb.h - 0:56
+gai_strerror rn netdb.h atl
+gai_suspend ninr netdb.h atl
+gamma nn math.h
+gammaf nn math.h
+gammal nn math.h
+gcvt wnnw stdlib.h atl
+get_avphys_pages n sys/sysinfo.h l
+get_current_dir_name w unistd.h al
+get_nprocs n sys/sysinfo.h l
+get_nprocs_conf n sys/sysinfo.h l
+get_phys_pages n sys/sysinfo.h l
+getaddrinfo nrriw netdb.h atl 3:8
+getaddrinfo_a nnwnw netdb.h atsl 1:8,3:64
+getaliasbyname wr aliases.h atl
+getaliasbyname_r nrwwnw aliases.h atl 1:32,4:8
+getaliasent w aliases.h atl
+getaliasent_r nwwnw aliases.h atl 0:32,3:8
+getauxval nn sys/auxv.h
+getc nf stdio.h atl
+getc_unlocked nf stdio.h atl
+getchar n stdio.h atl
+getchar_unlocked n stdio.h atl
+getcontext nw ucontext.h sl 0:968
+getcpu nww sched.h tl 0:4,1:4
+getcwd wwn unistd.h al
+getdate wr time.h atl
+getdate_r nrw time.h atl 1:56
+getdelim nwwnf stdio.h atl 0:8,1:8
+getdents64 nnwn dirent.h l
+getdirentries nnwnw dirent.h l 3:8
+getdirentries64 nnwnw dirent.h l 3:8
+getdomainname nwn unistd.h l
+getdtablesize n unistd.h l
+getegid n unistd.h l
+getentropy nwn resolv.h l
+getenv wr stdlib.h
+geteuid n unistd.h l
+getfsent w fstab.h atl
+getfsfile wr fstab.h atl
+getfsspec wr fstab.h atl
+getgid n unistd.h l
+getgrent w grp.h atl
+getgrent_r nwwnw grp.h atl 0:32,3:8
+getgrgid wn grp.h atl
+getgrgid_r nnwwnw grp.h atl 1:32,4:8
+getgrnam wr grp.h atl
+getgrnam_r nrwwnw grp.h atl 1:32,4:8
+getgrouplist nrnww grp.h atl 2:4,3:4
+getgroups nnw unistd.h l 1:4
+gethostbyaddr wrnn netdb.h atl
+gethostbyaddr_r nrnnwwnww netdb.h atl 3:32,6:8,7:4
+gethostbyname wr netdb.h atl
+gethostbyname2 wrn netdb.h atl
+gethostbyname2_r nrnwwnww netdb.h atl 2:32,5:8,6:4
+gethostbyname_r nrwwnww netdb.h atl 1:32,4:8,5:4
+gethostent w netdb.h atl
+gethostent_r nwwnww netdb.h atl 0:32,3:8,4:4
+gethostid n unistd.h atl
+gethostname nwn unistd.h l
+getifaddrs nw ifaddrs.h atl 0:8
+getipv4sourcefilter nnnnwww netinet/in.h al 3:4,4:4,5:4
+getitimer nnw sys/time.h l 1:32
+getline nwwf stdio.h atl 0:8,1:8
+getloadavg nwn stdlib.h l 0:8
+getlogin w unistd.h atl
+getlogin_r nwn unistd.h atl
+getmntent wf mntent.h atl
+getmntent_r wfwwn mntent.h atl 1:40
+getnameinfo nrnwnwnn netdb.h atl
+getnetbyaddr wnn netdb.h atl
+getnetbyaddr_r nnnwwnww netdb.h atl 2:24,5:8,6:4
+getnetbyname wr netdb.h atl
+getnetbyname_r nrwwnww netdb.h atl 1:24,4:8,5:4
+getnetent w netdb.h atl
+getnetent_r nwwnww netdb.h atl 0:24,3:8,4:4
+getnetgrent nwww netdb.h atl 0:8,1:8,2:8
+getnetgrent_r nwwwwn netdb.h atl 0:8,1:8,2:8
+getopt nnir argp.h atl
+getopt_long nniriw getopt.h atl 4:4
+getopt_long_only nniriw getopt.h atl 4:4
+getpagesize n unistd.h
+getpass wr unistd.h atl
+getpayload nr math.h
+getpayloadf nr math.h
+getpayloadf32 nr math.h
+getpayloadf32x nr math.h
+getpayloadf64 nr math.h
+getpayloadf64x nr math.h
+getpayloadl nr math.h
+getpeername nnnw sys/socket.h l 2:4
+getpgid nn unistd.h l
+getpgrp n unistd.h l
+getpid n unistd.h l
+getppid n unistd.h l
+getpriority nnn sys/resource.h l
+getprotobyname wr netdb.h atl
+getprotobyname_r nrwwnw netdb.h atl 1:24,4:8
+getprotobynumber wn netdb.h atl
+getprotobynumber_r nnwwnw netdb.h atl 1:24,4:8
+getprotoent w netdb.h atl
+getprotoent_r nwwnw netdb.h atl 0:24,3:8
+getpt n stdlib.h l
+getpw nnw pwd.h atl
+getpwent w pwd.h atl
+getpwent_r nwwnw pwd.h atl 0:48,3:8
+getpwnam wr pwd.h atl
+getpwnam_r nrwwnw pwd.h atl 1:48,4:8
+getpwuid wn pwd.h atl
+getpwuid_r nnwwnw pwd.h atl 1:48,4:8
+getrandom nwnn sys/random.h l
+getresgid nwww unistd.h l 0:4,1:4,2:4
+getresuid nwww unistd.h l 0:4,1:4,2:4
+getrlimit nnw sys/resource.h l 1:16
+getrlimit64 nnw sys/resource.h l 1:16
+getrpcbyname wr rpc/netdb.h atl
+getrpcbyname_r nrwwnw rpc/netdb.h atl 1:24,4:8
+getrpcbynumber wn rpc/netdb.h atl
+getrpcbynumber_r nnwwnw rpc/netdb.h atl 1:24,4:8
+getrpcent w rpc/netdb.h atl
+getrpcent_r nwwnw rpc/netdb.h atl 0:24,3:8
+getrusage nnw sys/resource.h l 1:144
+gets ww elf.h atl
+getservbyname wrr netdb.h atl
+getservbyname_r nrrwwnw netdb.h atl 2:32,5:8
+getservbyport wnr netdb.h atl
+getservbyport_r nnrwwnw netdb.h atl 2:32,5:8
+getservent w netdb.h atl
+getservent_r nwwnw netdb.h atl 0:32,3:8
+getsgent w gshadow.h atl
+getsgent_r nwwnw gshadow.h atl 0:32,3:8
+getsgnam wr gshadow.h atl
+getsgnam_r nrwwnw gshadow.h atl 1:32,4:8
+getsid nn unistd.h l
+getsockname nnnw sys/socket.h l 2:4
+getsockopt nnnnww sys/socket.h l 4:4
+getsourcefilter nnnrnwww netinet/in.h al 4:4,5:4,6:128
+getspent w shadow.h atl
+getspent_r nwwnw shadow.h atl 0:72,3:8
+getspnam wr shadow.h atl
+getspnam_r nrwwnw shadow.h atl 1:72,4:8
+getsubopt nwiw stdlib.h - 0:8,2:8
+gettext wr libintl.h atl
+gettid n wait.h l
+gettimeofday nww sys/time.h - 0:16
+getttyent w ttyent.h atl
+getttynam wr ttyent.h atl
+getuid n unistd.h l
+getumask n sys/stat.h x
+getusershell w unistd.h atl
+getutent w utmp.h al
+getutent_r nww utmp.h l 0:384,1:8
+getutid wr utmp.h al
+getutid_r nrww utmp.h l 1:384,2:8
+getutline wr utmp.h al
+getutline_r nrww utmp.h l 1:384,2:8
+getutmp -rw utmpx.h
+getutmpx -rw utmpx.h - 1:384
+getutxent w utmpx.h al
+getutxid wr utmpx.h al
+getutxline wr utmpx.h al
+getw nf stdio.h atl
+getwc nf wchar.h atl
+getwc_unlocked nf wchar.h atl
+getwchar n wchar.h atl
+getwchar_unlocked n wchar.h atl
+getwd ww unistd.h atl
+getxattr nrrwn sys/xattr.h l
+glob nrncw glob.h atl 3:72
+glob64 nrncw glob.h atl 3:72
+glob_pattern_p nrn glob.h
+globfree -w glob.h a 0:72
+globfree64 -w glob.h a 0:72
+gmtime wr time.h atl
+gmtime_r wrw time.h atl 1:56
+gnu_dev_major nn sys/sysmacros.h
+gnu_dev_makedev nnn sys/sysmacros.h
+gnu_dev_minor nn sys/sysmacros.h
+grantpt nn stdlib.h l
+group_member nn unistd.h l
+gsignal nn signal.h sl
+gtty nnw sgtty.h
+hasmntopt wir mntent.h
+hcreate nn search.h a
+hcreate_r nnw search.h a 1:16
+hdestroy - search.h a
+hdestroy_r -w search.h a 0:16
+herror -r netdb.h atl
+hsearch win search.h
+hsearch_r ninww search.h - 2:8,3:16
+hstrerror rn netdb.h atl
+htonl nn netinet/in.h
+htons nn netinet/in.h
+hypot nnn tgmath.h
+hypotf nnn math.h
+hypotf32 nnn math.h
+hypotf32x nnn math.h
+hypotf64 nnn math.h
+hypotf64x nnn math.h
+hypotl nnn math.h
+iconv nwwwww iconv.h t 1:8,2:8,3:8,4:8
+iconv_close nw iconv.h atl
+iconv_open wrr iconv.h atl
+if_freenameindex -w net/if.h a 0:16
+if_indextoname wnw net/if.h l
+if_nameindex w net/if.h atl
+if_nametoindex nr net/if.h l
+ilogb nn math.h
+ilogbf nn math.h
+ilogbf32 nn math.h
+ilogbf32x nn math.h
+ilogbf64 nn math.h
+ilogbf64x nn math.h
+ilogbl nn math.h
+imaxabs nn inttypes.h
+imaxdiv nnn inttypes.h
+index wrn strings.h
+inet6_opt_append nwnnnnnw netinet/in.h - 6:8
+inet6_opt_find nwnnnww netinet/in.h - 4:4,5:8
+inet6_opt_finish nwnn netinet/in.h
+inet6_opt_get_val nwnwn netinet/in.h
+inet6_opt_init nwn netinet/in.h
+inet6_opt_next nwnnwww netinet/in.h - 4:4,5:8
+inet6_opt_set_val nwnwn netinet/in.h
+inet6_option_alloc wwnnn netinet/in.h - 0:16
+inet6_option_append nwrnn netinet/in.h - 0:16
+inet6_option_find nrwn netinet/in.h - 1:8
+inet6_option_init nwwn netinet/in.h - 1:8
+inet6_option_next nrw netinet/in.h - 1:8
+inet6_option_space nn netinet/in.h
+inet6_rth_add nwr netinet/in.h
+inet6_rth_getaddr wrn netinet/in.h
+inet6_rth_init wwnnn netinet/in.h
+inet6_rth_reverse nrw netinet/in.h
+inet6_rth_segments nr netinet/in.h
+inet6_rth_space nnn netinet/in.h
+inet_addr nr arpa/inet.h
+inet_aton nrw arpa/inet.h - 1:4
+inet_lnaof nn arpa/inet.h
+inet_makeaddr nnn arpa/inet.h
+inet_net_ntop wnrnwn arpa/inet.h atl
+inet_net_pton nnrwn arpa/inet.h
+inet_neta wnwn arpa/inet.h atl
+inet_netof nn arpa/inet.h
+inet_network nr arpa/inet.h
+inet_nsap_addr nrwn arpa/inet.h
+inet_nsap_ntoa wnrw arpa/inet.h
+inet_ntoa wn arpa/inet.h atl
+inet_ntop rnrwn arpa/inet.h atl
+inet_pton nnrw arpa/inet.h
+initgroups nrn grp.h atsl
+initstate wnwn stdlib.h l
+initstate_r nnwno stdlib.h - 3:48
+innetgr nrrrr netdb.h atl
+inotify_add_watch nnrn sys/inotify.h l
+inotify_init n sys/inotify.h l
+inotify_init1 nn sys/inotify.h l
+inotify_rm_watch nnn sys/inotify.h l
+insque -ww search.h
+ioctl nnn. pty.h l
+ioperm nnnn sys/io.h l
+iopl nn sys/io.h l
+iruserok nnnrr netdb.h atsl
+iruserok_af nrnrrn netdb.h atsl
+isalnum nn ctype.h
+isalnum_l nno ctype.h - 1:232
+isalpha nn ctype.h
+isalpha_l nno ctype.h - 1:232
+isascii nn ctype.h
+isatty nn unistd.h l
+isblank nn ctype.h
+isblank_l nno ctype.h - 1:232
+iscntrl nn ctype.h
+iscntrl_l nno ctype.h - 1:232
+isctype nnn ctype.h
+isdigit nn ctype.h
+isdigit_l nno ctype.h - 1:232
+isfdtype nnn sys/socket.h l
+isgraph nn ctype.h
+isgraph_l nno ctype.h - 1:232
+isinf nn math.h
+isinff nn math.h
+isinfl nn math.h
+islower nn ctype.h
+islower_l nno ctype.h - 1:232
+isnan nn math.h
+isnanf nn math.h
+isnanl nn math.h
+isprint nn argp.h
+isprint_l nno ctype.h - 1:232
+ispunct nn ctype.h
+ispunct_l nno ctype.h - 1:232
+isspace nn ctype.h
+isspace_l nno ctype.h - 1:232
+isupper nn ctype.h
+isupper_l nno ctype.h - 1:232
+iswalnum nn wctype.h
+iswalnum_l nno wctype.h - 1:232
+iswalpha nn wctype.h
+iswalpha_l nno wctype.h - 1:232
+iswblank nn wctype.h
+iswblank_l nno wctype.h - 1:232
+iswcntrl nn wctype.h
+iswcntrl_l nno wctype.h - 1:232
+iswctype nnn wctype.h
+iswctype_l nnno wctype.h - 2:232
+iswdigit nn wctype.h
+iswdigit_l nno wctype.h - 1:232
+iswgraph nn wctype.h
+iswgraph_l nno wctype.h - 1:232
+iswlower nn wctype.h
+iswlower_l nno wctype.h - 1:232
+iswprint nn wctype.h
+iswprint_l nno wctype.h - 1:232
+iswpunct nn wctype.h
+iswpunct_l nno wctype.h - 1:232
+iswspace nn wctype.h
+iswspace_l nno wctype.h - 1:232
+iswupper nn wctype.h
+iswupper_l nno wctype.h - 1:232
+iswxdigit nn wctype.h
+iswxdigit_l nno wctype.h - 1:232
+isxdigit nn ctype.h
+isxdigit_l nno ctype.h - 1:232
+j0 nn math.h
+j0f nn math.h
+j0f32 nn math.h
+j0f32x nn math.h
+j0f64 nn math.h
+j0f64x nn math.h
+j0l nn math.h
+j1 nn math.h
+j1f nn math.h
+j1f32 nn math.h
+j1f32x nn math.h
+j1f64 nn math.h
+j1f64x nn math.h
+j1l nn math.h
+jn nnn math.h
+jnf nnn math.h
+jnf32 nnn math.h
+jnf32x nnn math.h
+jnf64 nnn math.h
+jnf64x nnn math.h
+jnl nnn math.h
+jrand48 nw stdlib.h - 0:2
+jrand48_r nwow stdlib.h - 0:2,1:24,2:8
+kill nnn signal.h sl
+killpg nnn signal.h sl
+klogctl nnwn sys/klog.h l
+l64a wn stdlib.h
+la_activity -wn link.h x
+la_objclose nw link.h x
+la_objopen nwnw link.h x
+la_objsearch wrwn link.h x
+la_preinit -w link.h x
+la_symbind32 nwnwwwr link.h x
+la_symbind64 nwnwwwr link.h x
+la_version nn link.h x
+la_x32_gnu_pltenter nwnwwwwrw link.h x
+la_x32_gnu_pltexit nwnwwrwr link.h x
+la_x86_64_gnu_pltenter nwnwwwwrw link.h x
+la_x86_64_gnu_pltexit nwnwwrwr link.h x
+labs nn stdlib.h
+lchmod nrn sys/stat.h l
+lchown nrnn unistd.h l
+lckpwdf n shadow.h sl
+lcong48 -w stdlib.h - 0:2
+lcong48_r nwo stdlib.h - 0:2,1:24
+ldexp nnn tgmath.h
+ldexpf nnn math.h
+ldexpf32 nnn math.h
+ldexpf32x nnn math.h
+ldexpf64 nnn math.h
+ldexpf64x nnn math.h
+ldexpl nnn math.h
+ldiv nnn stdlib.h
+lfind wrrwnc search.h t 2:8
+lgamma nn math.h
+lgamma_r nnw math.h - 1:4
+lgammaf nn math.h
+lgammaf32 nn math.h
+lgammaf32_r nnw math.h - 1:4
+lgammaf32x nn math.h
+lgammaf32x_r nnw math.h - 1:4
+lgammaf64 nn math.h
+lgammaf64_r nnw math.h - 1:4
+lgammaf64x nn math.h
+lgammaf64x_r nnw math.h - 1:4
+lgammaf_r nnw math.h - 1:4
+lgammal nn math.h
+lgammal_r nnw math.h - 1:4
+lgetxattr nrrwn sys/xattr.h l
+link nrr unistd.h l
+linkat nnrnrn unistd.h l
+lio_listio nninw aio.h atsl 3:64
+lio_listio64 nninw aio.h atsl 3:64
+listen nnn sys/socket.h l
+listxattr nrwn sys/xattr.h l
+llabs nn stdlib.h
+lldiv nnn stdlib.h
+llistxattr nrwn sys/xattr.h l
+llogb nn math.h
+llogbf nn math.h
+llogbf32 nn math.h
+llogbf32x nn math.h
+llogbf64 nn math.h
+llogbf64x nn math.h
+llogbl nn math.h
+llrint nn tgmath.h
+llrintf nn math.h
+llrintf32 nn math.h
+llrintf32x nn math.h
+llrintf64 nn math.h
+llrintf64x nn math.h
+llrintl nn math.h
+llround nn tgmath.h
+llroundf nn math.h
+llroundf32 nn math.h
+llroundf32x nn math.h
+llroundf64 nn math.h
+llroundf64x nn math.h
+llroundl nn math.h
+localeconv w locale.h
+localtime wr time.h atl
+localtime_r wrw time.h atl 1:56
+lockf nnnn fcntl.h l
+lockf64 nnnn fcntl.h l
+log nn math.h
+log10 nn tgmath.h
+log10f nn math.h
+log10f32 nn math.h
+log10f32x nn math.h
+log10f64 nn math.h
+log10f64x nn math.h
+log10l nn math.h
+log1p nn tgmath.h
+log1pf nn math.h
+log1pf32 nn math.h
+log1pf32x nn math.h
+log1pf64 nn math.h
+log1pf64x nn math.h
+log1pl nn math.h
+log2 nn tgmath.h
+log2f nn math.h
+log2f32 nn math.h
+log2f32x nn math.h
+log2f64 nn math.h
+log2f64x nn math.h
+log2l nn math.h
+logb nn math.h
+logbf nn math.h
+logbf32 nn math.h
+logbf32x nn math.h
+logbf64 nn math.h
+logbf64x nn math.h
+logbl nn math.h
+logf nn math.h
+logf32 nn math.h
+logf32x nn math.h
+logf64 nn math.h
+logf64x nn math.h
+login -r utmp.h al
+login_tty nn utmp.h l
+logl nn math.h
+logout nr utmp.h atl
+logwtmp -rrr utmp.h tl
+longjmp -on setjmp.h tsl 0:200
+lrand48 n stdlib.h
+lrand48_r now stdlib.h - 0:24,1:8
+lremovexattr nrr sys/xattr.h l
+lrint nn tgmath.h
+lrintf nn math.h
+lrintf32 nn math.h
+lrintf32x nn math.h
+lrintf64 nn math.h
+lrintf64x nn math.h
+lrintl nn math.h
+lround nn tgmath.h
+lroundf nn math.h
+lroundf32 nn math.h
+lroundf32x nn math.h
+lroundf64 nn math.h
+lroundf64x nn math.h
+lroundl nn math.h
+lsearch wrwwnc search.h t 2:8
+lseek nnnn unistd.h l
+lseek64 nnnn unistd.h l
+lsetxattr nrrrnn sys/xattr.h l
+lstat nrw sys/stat.h l 1:144
+lstat64 nrw sys/stat.h l 1:144
+lutimes nrr sys/time.h l
+madvise nwnn sys/mman.h
+makecontext -wcn. ucontext.h atsl 0:968
+mallinfo n malloc.h tl
+mallinfo2 n malloc.h tl
+malloc wn malloc.h tl
+malloc_info nnf malloc.h atl
+malloc_stats - malloc.h atl
+malloc_trim nn malloc.h tl
+malloc_usable_size nw malloc.h
+mallopt nnn malloc.h tl
+mblen nrn stdlib.h atl
+mbrlen nrno wchar.h atl 2:8
+mbrtoc16 nwrno uchar.h atl 3:8
+mbrtoc32 nwrno uchar.h atl 3:8
+mbrtoc8 nwrno uchar.h atl 3:8
+mbrtowc nwrno wchar.h atl 3:8
+mbsinit no wchar.h - 0:const
+mbsnrtowcs nwwnno wchar.h atl 1:8,4:8
+mbsrtowcs nwwno wchar.h atl 1:8,3:8
+mbstowcs nwrn stdlib.h atl
+mbtowc nwrn stdlib.h atl
+mcheck nc mcheck.h
+mcheck_check_all - mcheck.h
+mcheck_pedantic nc mcheck.h
+memalign wnn malloc.h tl
+memccpy wwrnn string.h
+memchr wrnn string.h
+memcmp nrrn string.h
+memcpy wwrn string.h
+memfd_create nrn sys/mman.h l
+memfrob wwn string.h
+memmem wrnrn string.h
+memmove wwrn string.h
+mempcpy wwrn string.h
+memrchr wrnn string.h
+memset wwnn string.h
+mincore nwnw sys/mman.h l
+mkdir nrn sys/stat.h l
+mkdirat nnrn sys/stat.h l
+mkdtemp ww stdlib.h tl
+mkfifo nrn sys/stat.h l
+mkfifoat nnrn sys/stat.h l
+mknod nrnn sys/stat.h l
+mknodat nnrnn sys/stat.h l
+mkostemp nwn stdlib.h tl
+mkostemp64 nwn stdlib.h tl
+mkostemps nwnn stdlib.h tl
+mkostemps64 nwnn stdlib.h tl
+mkstemp nw stdlib.h tl
+mkstemp64 nw stdlib.h tl
+mkstemps nwn stdlib.h tl
+mkstemps64 nwn stdlib.h tl
+mktemp ww stdlib.h tl
+mktime nw time.h atl 0:56
+mlock nrn sys/mman.h l
+mlock2 nrnn sys/mman.h l
+mlockall nn sys/mman.h l
+mmap wwnnnnn sys/mman.h
+mmap64 wwnnnnn sys/mman.h
+modf nnw math.h - 1:8
+modff nnw math.h - 1:4
+modff32 nnw math.h - 1:4
+modff32x nnw math.h - 1:8
+modff64 nnw math.h - 1:8
+modff64x nnw math.h - 1:16
+modfl nnw math.h - 1:16
+monstartup -nn sys/gmon.h al
+mount nrrrnr sys/mount.h l
+mount_setattr nnrnwn sys/mount.h l 3:32
+move_mount nnrnrn sys/mount.h l
+mprobe nw mcheck.h
+mprotect nwnn sys/mman.h
+mq_close nn mqueue.h l
+mq_getattr nnw mqueue.h l 1:64
+mq_notify nni mqueue.h atl
+mq_open nrn. mqueue.h l
+mq_receive nnwnw mqueue.h l 3:4
+mq_send nnrnn mqueue.h l
+mq_setattr nnrw mqueue.h l 2:64
+mq_timedreceive nnwnwr mqueue.h l 3:4
+mq_timedsend nnrnnr mqueue.h l
+mq_unlink nr mqueue.h l
+mrand48 n stdlib.h
+mrand48_r now stdlib.h - 0:24,1:8
+mremap wwnnn. sys/mman.h
+msgctl nnnw sys/msg.h l 2:120
+msgget nnn sys/msg.h l
+msgrcv nnwnnn sys/msg.h l
+msgsnd nnrnn sys/msg.h l
+msync nwnn sys/mman.h l
+mtrace - mcheck.h
+mtx_destroy -o threads.h - 0:40
+mtx_init non threads.h l 0:40
+mtx_lock no threads.h al 0:40
+mtx_timedlock nor threads.h al 0:40
+mtx_trylock no threads.h al 0:40
+mtx_unlock no threads.h al 0:40
+munlock nrn sys/mman.h l
+munlockall n sys/mman.h l
+munmap nwn sys/mman.h
+muntrace - mcheck.h
+name_to_handle_at nnrwwn fcntl.h l 2:8,3:4
+nan nr math.h
+nanf nr math.h
+nanf32 nr math.h
+nanf32x nr math.h
+nanf64 nr math.h
+nanf64x nr math.h
+nanl nr math.h
+nanosleep nrw time.h tl 1:16
+nearbyint nn tgmath.h
+nearbyintf nn math.h
+nearbyintf32 nn math.h
+nearbyintf32x nn math.h
+nearbyintf64 nn math.h
+nearbyintf64x nn math.h
+nearbyintl nn math.h
+newlocale onro locale.h atl 2:232
+nextafter nnn math.h
+nextafterf nnn math.h
+nextafterf32 nnn math.h
+nextafterf32x nnn math.h
+nextafterf64 nnn math.h
+nextafterf64x nnn math.h
+nextafterl nnn math.h
+nextdown nn tgmath.h
+nextdownf nn math.h
+nextdownf32 nn math.h
+nextdownf32x nn math.h
+nextdownf64 nn math.h
+nextdownf64x nn math.h
+nextdownl nn math.h
+nexttoward nnn math.h
+nexttowardf nnn math.h
+nexttowardl nnn math.h
+nextup nn tgmath.h
+nextupf nn math.h
+nextupf32 nn math.h
+nextupf32x nn math.h
+nextupf64 nn math.h
+nextupf64x nn math.h
+nextupl nn math.h
+nftw nrcnn ftw.h atl
+nftw64 nrcnn ftw.h atl
+ngettext wrrn libintl.h atl
+nice nn unistd.h l
+nl_langinfo wn langinfo.h
+nl_langinfo_l wno langinfo.h - 1:232
+nrand48 nw stdlib.h - 0:2
+nrand48_r nwow stdlib.h - 0:2,1:24,2:8
+ns_datetosecs nrw arpa/nameser.h - 1:4
+ns_format_ttl nnwn arpa/nameser.h atl
+ns_get16 nr arpa/nameser.h
+ns_get32 nr arpa/nameser.h
+ns_initparse nrnw arpa/nameser.h - 2:80
+ns_makecanon nrwn arpa/nameser.h
+ns_msg_getflag nnn arpa/nameser.h
+ns_name_compress nrwnww arpa/nameser.h - 3:8,4:8
+ns_name_ntol nrwn arpa/nameser.h
+ns_name_ntop nrwn arpa/nameser.h
+ns_name_pack nrwnww arpa/nameser.h - 3:8,4:8
+ns_name_pton nrwn arpa/nameser.h
+ns_name_rollback -rww arpa/nameser.h - 1:8,2:8
+ns_name_skip nwr arpa/nameser.h - 0:8
+ns_name_uncompress nrrrwn arpa/nameser.h
+ns_name_unpack nrrrwn arpa/nameser.h
+ns_parse_ttl nrw arpa/nameser.h - 1:8
+ns_parserr nwnnw arpa/nameser.h - 0:80,3:1048
+ns_put16 -nw arpa/nameser.h
+ns_put32 -nw arpa/nameser.h
+ns_samedomain nrr arpa/nameser.h
+ns_samename nrr arpa/nameser.h
+ns_skiprr nrrnn arpa/nameser.h
+ns_sprintrr nrrrrwn arpa/nameser.h atl
+ns_sprintrrf nrnrnnnrnrrwn arpa/nameser.h atl
+ns_subdomain nrr arpa/nameser.h
+ntohl nn netinet/in.h
+ntohs nn netinet/in.h
+ntp_adjtime nw sys/timex.h l 0:208
+ntp_gettimex nw sys/timex.h l 0:72
+obstack_free -ww obstack.h t 0:88
+obstack_printf nwr. stdio.h atl
+obstack_vprintf nwr. stdio.h atl
+on_exit ncw stdlib.h al
+open nrn. fcntl.h l
+open64 nrn. fcntl.h l
+open_by_handle_at nnwn fcntl.h l 1:8
+open_memstream fww stdio.h a 0:8,1:8
+open_tree nnrn sys/mount.h l
+open_wmemstream fww wchar.h atl 0:8,1:8
+openat nnrn. fcntl.h l
+openat64 nnrn. fcntl.h l
+opendir or dirent.h al
+openlog -rnn sys/syslog.h tl
+openpty nwwwrr pty.h al 0:4,1:4
+parse_printf_format nrnw printf.h t 2:4
+pathconf nrn unistd.h atl
+pause n unistd.h l
+pclose nf stdio.h atl
+perror -r stdio.h atl
+personality nn sys/personality.h l
+pidfd_getfd nnnn sys/pidfd.h l
+pidfd_getpid nn sys/pidfd.h tl
+pidfd_open nnn sys/pidfd.h l
+pidfd_send_signal nnnwn sys/pidfd.h l 2:128
+pidfd_spawn nwrooii spawn.h tsl 0:4,2:const,3:const
+pidfd_spawnp nwrooii spawn.h tsl 0:4,2:const,3:const
+pipe nw unistd.h l 0:4
+pipe2 nwn unistd.h l 0:4
+pkey_alloc nnn sys/mman.h l
+pkey_free nn sys/mman.h l
+pkey_get nn sys/mman.h
+pkey_mprotect nwnnn sys/mman.h l
+pkey_set nnn sys/mman.h
+poll nwnn poll.h l 0:8
+popen frr stdio.h atsl
+posix_fadvise nnnnn fcntl.h l
+posix_fadvise64 nnnnn fcntl.h l
+posix_fallocate nnnn fcntl.h l
+posix_fallocate64 nnnn fcntl.h l
+posix_madvise nwnn sys/mman.h
+posix_memalign nwnn stdlib.h tl 0:8
+posix_openpt nn stdlib.h l
+posix_spawn nwrooii spawn.h tsl 0:4,2:const,3:const
+posix_spawn_file_actions_addchdir_np nor spawn.h a 0:80
+posix_spawn_file_actions_addclose non spawn.h al 0:80
+posix_spawn_file_actions_addclosefrom_np non spawn.h al 0:80
+posix_spawn_file_actions_adddup2 nonn spawn.h al 0:80
+posix_spawn_file_actions_addfchdir_np non spawn.h a 0:80
+posix_spawn_file_actions_addopen nonrnn spawn.h al 0:80
+posix_spawn_file_actions_addtcsetpgrp_np non spawn.h al 0:80
+posix_spawn_file_actions_destroy no spawn.h a 0:80
+posix_spawn_file_actions_init no spawn.h - 0:80
+posix_spawnattr_destroy no spawn.h - 0:336
+posix_spawnattr_getcgroup_np now spawn.h - 0:const,1:4
+posix_spawnattr_getflags now spawn.h - 0:const,1:2
+posix_spawnattr_getpgroup now spawn.h - 0:const,1:4
+posix_spawnattr_getschedparam now spawn.h - 0:const,1:4
+posix_spawnattr_getschedpolicy now spawn.h - 0:const,1:4
+posix_spawnattr_getsigdefault noo spawn.h - 0:const,1:128
+posix_spawnattr_getsigmask noo spawn.h - 0:const,1:128
+posix_spawnattr_init no spawn.h - 0:336
+posix_spawnattr_setcgroup_np non spawn.h - 0:336
+posix_spawnattr_setflags non spawn.h - 0:336
+posix_spawnattr_setpgroup non spawn.h - 0:336
+posix_spawnattr_setschedparam nor spawn.h - 0:336
+posix_spawnattr_setschedpolicy non spawn.h - 0:336
+posix_spawnattr_setsigdefault noo spawn.h - 0:336,1:const
+posix_spawnattr_setsigmask noo spawn.h - 0:336,1:const
+posix_spawnp nwrooii spawn.h tsl 0:4,2:const,3:const
+pow nnn tgmath.h
+powf nnn math.h
+powf32 nnn math.h
+powf32x nnn math.h
+powf64 nnn math.h
+powf64x nnn math.h
+powl nnn math.h
+ppoll nwnro sys/poll.h sl 0:8,3:const
+prctl nn. sys/prctl.h l
+pread nnwnn unistd.h l
+pread64 nnwnn unistd.h l
+preadv nninn sys/uio.h l
+preadv2 nninnn sys/uio.h l
+preadv64 nninn sys/uio.h l
+preadv64v2 nninnn sys/uio.h l
+printf nr. argp.h atl
+printf_size nfri printf.h atl
+printf_size_info nrnw printf.h - 2:4
+prlimit nnnrw sys/resource.h l 3:16
+prlimit64 nnnrw sys/resource.h l 3:16
+process_madvise nninnn sys/mman.h l
+process_mrelease nnn sys/mman.h l
+process_vm_readv nnininn sys/uio.h l
+process_vm_writev nnininn sys/uio.h l
+profil nwnnn unistd.h l 0:2
+pselect nnwwwro sys/select.h sl 1:128,2:128,3:128,5:const
+psiginfo -rr signal.h atl
+psignal -nr signal.h atl
+pthread_atfork nccc pthread.h al
+pthread_attr_destroy no pthread.h a 0:56
+pthread_attr_getaffinity_np nono pthread.h - 0:const,2:128
+pthread_attr_getdetachstate now pthread.h - 0:const,1:4
+pthread_attr_getguardsize now pthread.h - 0:const,1:8
+pthread_attr_getinheritsched now pthread.h - 0:const,1:4
+pthread_attr_getschedparam now pthread.h - 0:const,1:4
+pthread_attr_getschedpolicy now pthread.h - 0:const,1:4
+pthread_attr_getscope now pthread.h - 0:const,1:4
+pthread_attr_getsigmask_np noo pthread.h - 0:const,1:128
+pthread_attr_getstack noww pthread.h - 0:const,1:8,2:8
+pthread_attr_getstackaddr now pthread.h - 0:const,1:8
+pthread_attr_getstacksize now pthread.h l 0:const,1:8
+pthread_attr_init no pthread.h - 0:56
+pthread_attr_setaffinity_np nono pthread.h a 0:56,2:const
+pthread_attr_setdetachstate non pthread.h - 0:56
+pthread_attr_setguardsize non pthread.h - 0:56
+pthread_attr_setinheritsched non pthread.h - 0:56
+pthread_attr_setschedparam nor pthread.h l 0:56
+pthread_attr_setschedpolicy non pthread.h - 0:56
+pthread_attr_setscope non pthread.h - 0:56
+pthread_attr_setsigmask_np noo pthread.h a 0:56,1:const
+pthread_attr_setstack nown pthread.h - 0:56
+pthread_attr_setstackaddr now pthread.h - 0:56
+pthread_attr_setstacksize non pthread.h - 0:56
+pthread_barrier_destroy no pthread.h l 0:32
+pthread_barrier_init noon pthread.h - 0:32,1:const
+pthread_barrier_wait no pthread.h l 0:32
+pthread_barrierattr_destroy no pthread.h - 0:4
+pthread_barrierattr_getpshared now pthread.h - 0:const,1:4
+pthread_barrierattr_init no pthread.h - 0:4
+pthread_barrierattr_setpshared non pthread.h - 0:4
+pthread_cancel nn pthread.h sl
+pthread_clockjoin_np nnwnr pthread.h atl 1:8
+pthread_cond_broadcast no pthread.h al 0:48
+pthread_cond_clockwait noonr pthread.h atl 0:48,1:40
+pthread_cond_destroy no pthread.h al 0:48
+pthread_cond_init noo pthread.h - 0:48,1:const
+pthread_cond_signal no pthread.h al 0:48
+pthread_cond_timedwait noor pthread.h atl 0:48,1:40
+pthread_cond_wait noo pthread.h atl 0:48,1:40
+pthread_condattr_destroy no pthread.h - 0:4
+pthread_condattr_getclock now pthread.h - 0:const,1:4
+pthread_condattr_getpshared now pthread.h - 0:const,1:4
+pthread_condattr_init no pthread.h - 0:4
+pthread_condattr_setclock non pthread.h - 0:4
+pthread_condattr_setpshared non pthread.h - 0:4
+pthread_create nwocw pthread.h atsl 0:8,1:const
+pthread_detach nn pthread.h al
+pthread_equal nnn pthread.h
+pthread_exit -w pthread.h
+pthread_getaffinity_np nnno pthread.h l 2:128
+pthread_getattr_default_np no pthread.h al 0:56
+pthread_getattr_np nno pthread.h atl 1:56
+pthread_getconcurrency n pthread.h
+pthread_getcpuclockid nnw pthread.h - 1:4
+pthread_getname_np nnwn pthread.h atl
+pthread_getschedparam nnww pthread.h l 1:4,2:4
+pthread_getspecific wn pthread.h
+pthread_join nnw pthread.h atl 1:8
+pthread_key_create noc pthread.h - 0:4
+pthread_key_delete nn pthread.h
+pthread_kill nnn wait.h sl
+pthread_mutex_clocklock nonr pthread.h al 0:40
+pthread_mutex_consistent no pthread.h - 0:40
+pthread_mutex_destroy no pthread.h - 0:40
+pthread_mutex_getprioceiling now pthread.h - 0:const,1:4
+pthread_mutex_init noo pthread.h l 0:40,1:const
+pthread_mutex_lock no pthread.h al 0:40
+pthread_mutex_setprioceiling nonw pthread.h al 0:40,2:4
+pthread_mutex_timedlock nor pthread.h al 0:40
+pthread_mutex_trylock no pthread.h al 0:40
+pthread_mutex_unlock no pthread.h al 0:40
+pthread_mutexattr_destroy no pthread.h - 0:4
+pthread_mutexattr_getprioceiling now pthread.h l 0:const,1:4
+pthread_mutexattr_getprotocol now pthread.h - 0:const,1:4
+pthread_mutexattr_getpshared now pthread.h - 0:const,1:4
+pthread_mutexattr_getrobust now pthread.h - 0:const,1:4
+pthread_mutexattr_gettype now pthread.h - 0:const,1:4
+pthread_mutexattr_init no pthread.h - 0:4
+pthread_mutexattr_setprioceiling non pthread.h l 0:4
+pthread_mutexattr_setprotocol non pthread.h - 0:4
+pthread_mutexattr_setpshared non pthread.h - 0:4
+pthread_mutexattr_setrobust non pthread.h - 0:4
+pthread_mutexattr_settype non pthread.h - 0:4
+pthread_once noc pthread.h tl 0:4
+pthread_rwlock_clockrdlock nonr pthread.h l 0:56
+pthread_rwlock_clockwrlock nonr pthread.h l 0:56
+pthread_rwlock_destroy no pthread.h - 0:56
+pthread_rwlock_init noo pthread.h - 0:56,1:const
+pthread_rwlock_rdlock no pthread.h l 0:56
+pthread_rwlock_timedrdlock nor pthread.h l 0:56
+pthread_rwlock_timedwrlock nor pthread.h l 0:56
+pthread_rwlock_tryrdlock no pthread.h l 0:56
+pthread_rwlock_trywrlock no pthread.h - 0:56
+pthread_rwlock_unlock no pthread.h l 0:56
+pthread_rwlock_wrlock no pthread.h l 0:56
+pthread_rwlockattr_destroy no pthread.h - 0:8
+pthread_rwlockattr_getkind_np now pthread.h - 0:const,1:4
+pthread_rwlockattr_getpshared now pthread.h - 0:const,1:4
+pthread_rwlockattr_init no pthread.h - 0:8
+pthread_rwlockattr_setkind_np non pthread.h - 0:8
+pthread_rwlockattr_setpshared non pthread.h - 0:8
+pthread_self n pthread.h
+pthread_setaffinity_np nnno pthread.h l 2:const
+pthread_setattr_default_np no pthread.h al 0:const
+pthread_setcancelstate nnw pthread.h - 1:4
+pthread_setcanceltype nnw pthread.h - 1:4
+pthread_setconcurrency nn pthread.h
+pthread_setname_np nnr pthread.h atl
+pthread_setschedparam nnnr pthread.h l
+pthread_setschedprio nnn pthread.h l
+pthread_setspecific nnr pthread.h a
+pthread_sigmask nnoo wait.h sl 1:const,2:128
+pthread_sigqueue nnni wait.h sl
+pthread_spin_destroy no pthread.h - 0:4
+pthread_spin_init non pthread.h - 0:4
+pthread_spin_lock no pthread.h - 0:4
+pthread_spin_trylock no pthread.h - 0:4
+pthread_spin_unlock no pthread.h - 0:4
+pthread_testcancel - pthread.h
+pthread_timedjoin_np nnwr pthread.h atl 1:8
+pthread_tryjoin_np nnw pthread.h atl 1:8
+pthread_yield n pthread.h l
+ptrace nn. sys/ptrace.h l
+ptsname wn stdlib.h l
+ptsname_r nnwn stdlib.h l
+putc nnf stdio.h atl
+putc_unlocked nnf stdio.h atl
+putchar nn stdio.h atl
+putchar_unlocked nn stdio.h atl
+putenv nw stdlib.h atl
+putgrent nif grp.h atl
+putpwent nif pwd.h atl
+puts nr stdio.h atl
+putsgent nif gshadow.h atl
+putspent nif shadow.h atl
+pututline wr utmp.h l
+pututxline wr utmpx.h l
+putw nnf stdio.h atl
+putwc nnf wchar.h atl
+putwc_unlocked nnf wchar.h atl
+putwchar nn wchar.h atl
+putwchar_unlocked nn wchar.h atl
+pvalloc wn malloc.h tl
+pwrite nnrnn unistd.h l
+pwrite64 nnrnn unistd.h l
+pwritev nninn sys/uio.h l
+pwritev2 nninnn sys/uio.h l
+pwritev64 nninn sys/uio.h l
+pwritev64v2 nninnn sys/uio.h l
+qecvt wnnww stdlib.h atl 2:4,3:4
+qecvt_r nnnwwwn stdlib.h atl 2:4,3:4
+qfcvt wnnww stdlib.h atl 2:4,3:4
+qfcvt_r nnnwwwn stdlib.h atl 2:4,3:4
+qgcvt wnnw stdlib.h atl
+qsort -wnnc stdlib.h at
+qsort_r -wnncw stdlib.h at
+quick_exit -n stdlib.h atl
+quotactl nnrnw sys/quota.h l
+raise nn signal.h sl
+rand n stdlib.h l
+rand_r nw stdlib.h - 0:4
+random n stdlib.h l
+random_r now stdlib.h - 0:48,1:4
+rawmemchr wrn string.h
+rcmd nwnrrrw netdb.h atsl 0:8,5:4
+rcmd_af nwnrrrwn netdb.h atsl 0:8,5:4
+re_compile_fastmap no regex.h atl 0:64
+re_compile_pattern rrno regex.h atl 2:64
+re_match nornnw regex.h atl 0:64,4:24
+re_match_2 nornrnnwn regex.h atl 0:64,6:24
+re_search nornnnw regex.h atl 0:64,5:24
+re_search_2 nornrnnnwn regex.h atl 0:64,7:24
+re_set_registers -ownww regex.h - 0:64,1:24,3:4,4:4
+re_set_syntax nn regex.h
+read nnwn unistd.h l
+readahead nnnn fcntl.h l
+readdir wo dirent.h l 0:?
+readdir64 wo dirent.h l 0:?
+readdir64_r noww dirent.h l 0:?,1:280,2:8
+readdir_r noww dirent.h l 0:?,1:280,2:8
+readlink nrwn unistd.h l
+readlinkat nnrwn unistd.h l
+readv nnin sys/uio.h l
+realloc wwn malloc.h tl
+reallocarray wwnn malloc.h a
+realpath wrw stdlib.h al
+reboot nn sys/reboot.h l
+recv nnwnn net/if_ppp.h l
+recvfrom nnwnnnw sys/socket.h l 5:4
+recvmmsg nnwnnw sys/socket.h l 1:64,4:16
+recvmsg nnwn sys/socket.h l 1:56
+regcomp norn regex.h atl 0:64
+regerror nnown regex.h atl 1:const
+regexec nornwn regex.h atl 0:const,3:8
+regfree -o regex.h a 0:64
+register_printf_function nnww printf.h al 1:1,2:1
+register_printf_modifier nr printf.h al
+register_printf_specifier nnww printf.h al 1:1,2:1
+register_printf_type nw printf.h al 0:1
+remainder nnn tgmath.h
+remainderf nnn math.h
+remainderf32 nnn math.h
+remainderf32x nnn math.h
+remainderf64 nnn math.h
+remainderf64x nnn math.h
+remainderl nnn math.h
+remap_file_pages nwnnnn sys/mman.h l
+remove nr stdio.h l
+removexattr nrr sys/xattr.h l
+remque -w search.h
+remquo nnnw tgmath.h - 2:4
+remquof nnnw math.h - 2:4
+remquof32 nnnw math.h - 2:4
+remquof32x nnnw math.h - 2:4
+remquof64 nnnw math.h - 2:4
+remquof64x nnnw math.h - 2:4
+remquol nnnw math.h - 2:4
+rename nrr stdio.h l
+renameat nnrnr stdio.h l
+renameat2 nnrnrn stdio.h l
+res_dnok nr resolv.h
+res_hnok nr resolv.h
+res_mailok nr resolv.h
+res_mkquery nnrnnrnrwn resolv.h atl
+res_nmkquery nwnrnnrnrwn resolv.h atl
+res_nquery nwrnnwn resolv.h atl
+res_nquerydomain nwrrnnwn resolv.h atl
+res_nsearch nwrnnwn resolv.h atl
+res_nsend nwrnwn resolv.h atl
+res_ownok nr resolv.h
+res_query nrnnwn resolv.h atl
+res_querydomain nrrnnwn resolv.h atl
+res_search nrnnwn resolv.h atl
+res_send nrnwn resolv.h atl
+revoke nr unistd.h
+rewind -f stdio.h atl
+rewinddir -o dirent.h l 0:?
+rexec nwnrrrw netdb.h atl 0:8,5:4
+rexec_af nwnrrrwn netdb.h atl 0:8,5:4
+rindex wrn strings.h
+rint nn tgmath.h
+rintf nn math.h
+rintf32 nn math.h
+rintf32x nn math.h
+rintf64 nn math.h
+rintf64x nn math.h
+rintl nn math.h
+rmdir nr unistd.h l
+round nn tgmath.h
+roundeven nn tgmath.h
+roundevenf nn math.h
+roundevenf32 nn math.h
+roundevenf32x nn math.h
+roundevenf64 nn math.h
+roundevenf64x nn math.h
+roundevenl nn math.h
+roundf nn math.h
+roundf32 nn math.h
+roundf32x nn math.h
+roundf64 nn math.h
+roundf64x nn math.h
+roundl nn math.h
+rpmatch nr stdlib.h atl
+rresvport nw netdb.h l 0:4
+rresvport_af nwn netdb.h l 0:4
+ruserok nrnrr netdb.h atsl
+ruserok_af nrnrrn netdb.h atsl
+sbrk wn unistd.h
+scalb nnn tgmath.h
+scalbf nnn math.h
+scalbl nnn math.h
+scalbln nnn tgmath.h
+scalblnf nnn math.h
+scalblnf32 nnn math.h
+scalblnf32x nnn math.h
+scalblnf64 nnn math.h
+scalblnf64x nnn math.h
+scalblnl nnn math.h
+scalbn nnn tgmath.h
+scalbnf nnn math.h
+scalbnf32 nnn math.h
+scalbnf32x nnn math.h
+scalbnf64 nnn math.h
+scalbnf64x nnn math.h
+scalbnl nnn math.h
+scandir nrwcc dirent.h atl 1:8
+scandir64 nrwcc dirent.h atl 1:8
+scandirat nnrwcc dirent.h atl 2:8
+scandirat64 nnrwcc dirent.h atl 2:8
+scanf nr. stdio.h atl
+sched_get_priority_max nn sched.h l
+sched_get_priority_min nn sched.h l
+sched_getaffinity nnno sched.h l 2:128
+sched_getcpu n sched.h tl
+sched_getparam nnw sched.h l 1:4
+sched_getscheduler nn sched.h l
+sched_rr_get_interval nnw sched.h l 1:16
+sched_setaffinity nnno sched.h l 2:const
+sched_setparam nnr sched.h l
+sched_setscheduler nnnr sched.h l
+sched_yield n sched.h l
+secure_getenv wr stdlib.h
+seed48 ww stdlib.h - 0:2
+seed48_r nwo stdlib.h - 0:2,1:24
+seekdir -on dirent.h l 0:?
+select nnwwww net/if.h sl 1:128,2:128,3:128,4:16
+sem_clockwait nonr semaphore.h tl 0:32
+sem_close no semaphore.h atl 0:32
+sem_destroy no semaphore.h - 0:32
+sem_getvalue now semaphore.h - 0:32,1:4
+sem_init nonn semaphore.h - 0:32
+sem_open orn. semaphore.h atl
+sem_post no semaphore.h l 0:32
+sem_timedwait nor semaphore.h tl 0:32
+sem_trywait no semaphore.h - 0:32
+sem_unlink nr semaphore.h atl
+sem_wait no semaphore.h tl 0:32
+semctl nnnn. sys/sem.h l
+semget nnnn sys/sem.h l
+semop nnwn sys/sem.h l 1:6
+semtimedop nnwnr sys/sem.h l 1:6
+send nnrnn net/route.h l
+sendfile nnnwn sys/sendfile.h l 2:8
+sendfile64 nnnwn sys/sendfile.h l 2:8
+sendmmsg nnwnn sys/socket.h l 1:64
+sendmsg nnin sys/socket.h l
+sendto nnrnnnn sys/socket.h l
+seqbuf_dump - sys/soundcard.h x
+setaliasent - aliases.h atl
+setbuf -fw stdio.h atl
+setbuffer -fwn stdio.h atl
+setcontext ni ucontext.h tsl
+setdomainname nrn unistd.h l
+setegid nn unistd.h sl
+setenv nrrn stdlib.h atl
+seteuid nn unistd.h sl
+setfsent n fstab.h atl
+setfsgid nn sys/fsuid.h l
+setfsuid nn sys/fsuid.h l
+setgid nn unistd.h sl
+setgrent - grp.h atl
+setgroups nnr grp.h sl
+sethostent -n netdb.h atl
+sethostid nn unistd.h l
+sethostname nrn unistd.h l
+setipv4sourcefilter nnnnnnr netinet/in.h al
+setitimer nnrw sys/time.h l 2:32
+setjmp no setjmp.h sl 0:200
+setlinebuf -f stdio.h atl
+setlocale wnr locale.h atl
+setlogin nr unistd.h
+setlogmask nn sys/syslog.h l
+setmntent frr mntent.h atl
+setnetent -n netdb.h atl
+setnetgrent nr netdb.h atl
+setns nnn sched.h l
+setpayload nwn math.h - 0:8
+setpayloadf nwn math.h - 0:4
+setpayloadf32 nwn math.h - 0:4
+setpayloadf32x nwn math.h - 0:8
+setpayloadf64 nwn math.h - 0:8
+setpayloadf64x nwn math.h - 0:16
+setpayloadl nwn math.h - 0:16
+setpayloadsig nwn math.h - 0:8
+setpayloadsigf nwn math.h - 0:4
+setpayloadsigf32 nwn math.h - 0:4
+setpayloadsigf32x nwn math.h - 0:8
+setpayloadsigf64 nwn math.h - 0:8
+setpayloadsigf64x nwn math.h - 0:16
+setpayloadsigl nwn math.h - 0:16
+setpgid nnn unistd.h l
+setpgrp n unistd.h l
+setpriority nnnn sys/resource.h l
+setprotoent -n netdb.h atl
+setpwent - pwd.h atl
+setregid nnn unistd.h sl
+setresgid nnnn unistd.h sl
+setresuid nnnn unistd.h sl
+setreuid nnn unistd.h sl
+setrlimit nnr sys/resource.h l
+setrlimit64 nnr sys/resource.h l
+setrpcent -n rpc/netdb.h atl
+setservent -n netdb.h atl
+setsgent - gshadow.h atl
+setsid n unistd.h l
+setsockopt nnnnrn sys/socket.h l
+setsourcefilter nnnrnnnr netinet/in.h al
+setspent - shadow.h atl
+setstate ww stdlib.h l
+setstate_r nwo stdlib.h - 1:48
+settimeofday nrr sys/time.h l
+setttyent n ttyent.h atl
+setuid nn unistd.h sl
+setusershell - unistd.h atl
+setutent - utmp.h l
+setutxent - utmpx.h l
+setvbuf nfwnn stdio.h atl
+setxattr nrrrnn sys/xattr.h l
+sgetsgent wr gshadow.h al
+sgetsgent_r nrwwnw gshadow.h - 1:32,4:8
+sgetspent wr shadow.h al
+sgetspent_r nrwwnw shadow.h - 1:72,4:8
+shm_open nrnn sys/mman.h atl
+shm_unlink nr sys/mman.h atl
+shmat wnrn sys/shm.h l
+shmctl nnnw sys/shm.h l 2:112
+shmdt nr sys/shm.h l
+shmget nnnn sys/shm.h l
+shutdown nnn sys/socket.h l
+sigabbrev_np rn string.h
+sigaction nnrw signal.h l 2:152
+sigaddset non signal.h - 0:128
+sigaltstack nrw signal.h l 1:24
+sigandset nooo signal.h - 0:128,1:const,2:const
+sigblock nn signal.h sl
+sigdelset non signal.h - 0:128
+sigdescr_np rn string.h
+sigemptyset no signal.h - 0:128
+sigfillset no signal.h - 0:128
+siggetmask n signal.h sl
+sighold nn signal.h sl
+sigignore nn signal.h l
+siginterrupt nnn signal.h l
+sigisemptyset no signal.h - 0:const
+sigismember non signal.h - 0:const
+siglongjmp -on setjmp.h tsl 0:200
+signal cnc signal.h l
+signalfd nnon sys/signalfd.h l 1:const
+significand nn math.h
+significandf nn math.h
+significandl nn math.h
+sigorset nooo signal.h - 0:128,1:const,2:const
+sigpending no signal.h l 0:128
+sigprocmask nnoo signal.h sl 1:const,2:128
+sigqueue nnni signal.h sl
+sigrelse nn signal.h sl
+sigreturn nw signal.h - 0:256
+sigset cnc signal.h sl
+sigsetmask nn signal.h sl
+sigstack nww signal.h l 0:16,1:16
+sigsuspend no signal.h sl 0:const
+sigtimedwait nowr signal.h l 0:const,1:128
+sigwait now signal.h l 0:const,1:4
+sigwaitinfo now signal.h l 0:const,1:128
+sin nn tgmath.h
+sincos -nww math.h - 1:8,2:8
+sincosf -nww math.h - 1:4,2:4
+sincosf32 -nww math.h - 1:4,2:4
+sincosf32x -nww math.h - 1:8,2:8
+sincosf64 -nww math.h - 1:8,2:8
+sincosf64x -nww math.h - 1:16,2:16
+sincosl -nww math.h - 1:16,2:16
+sinf nn math.h
+sinf32 nn math.h
+sinf32x nn math.h
+sinf64 nn math.h
+sinf64x nn math.h
+sinh nn tgmath.h
+sinhf nn math.h
+sinhf32 nn math.h
+sinhf32x nn math.h
+sinhf64 nn math.h
+sinhf64x nn math.h
+sinhl nn math.h
+sinl nn math.h
+sleep nn unistd.h tl
+snprintf nwnr. stdio.h atl
+sockatmark nn sys/socket.h l
+socket nnnn netdb.h l
+socketpair nnnnw sys/socket.h l 3:4
+splice nnwnwnn fcntl.h l 1:8,3:8
+sprintf nwr. stdio.h atl
+sprofil nwnwn sys/profil.h atl 0:32,2:16
+sqrt nn math.h
+sqrtf nn math.h
+sqrtf32 nn math.h
+sqrtf32x nn math.h
+sqrtf64 nn math.h
+sqrtf64x nn math.h
+sqrtl nn math.h
+srand -n stdlib.h l
+srand48 -n stdlib.h
+srand48_r nno stdlib.h - 1:24
+srandom -n stdlib.h l
+srandom_r nno stdlib.h - 1:48
+sscanf nrr. stdio.h atl
+ssignal cnc signal.h l
+stat nrw ftw.h l 1:144
+stat64 nrw ftw.h l 1:144
+statfs nrw sys/vfs.h l 1:120
+statfs64 nrw sys/statfs.h l 1:120
+statvfs nrw sys/statvfs.h l 1:112
+statvfs64 nrw sys/statvfs.h l 1:112
+statx nnrnnw sys/stat.h l 4:256
+stdc_bit_ceil_uc nn stdbit.h
+stdc_bit_ceil_ui nn stdbit.h
+stdc_bit_ceil_ul nn stdbit.h
+stdc_bit_ceil_ull nn stdbit.h
+stdc_bit_ceil_us nn stdbit.h
+stdc_bit_floor_uc nn stdbit.h
+stdc_bit_floor_ui nn stdbit.h
+stdc_bit_floor_ul nn stdbit.h
+stdc_bit_floor_ull nn stdbit.h
+stdc_bit_floor_us nn stdbit.h
+stdc_bit_width_uc nn stdbit.h
+stdc_bit_width_ui nn stdbit.h
+stdc_bit_width_ul nn stdbit.h
+stdc_bit_width_ull nn stdbit.h
+stdc_bit_width_us nn stdbit.h
+stdc_count_ones_uc nn stdbit.h
+stdc_count_ones_ui nn stdbit.h
+stdc_count_ones_ul nn stdbit.h
+stdc_count_ones_ull nn stdbit.h
+stdc_count_ones_us nn stdbit.h
+stdc_count_zeros_uc nn stdbit.h
+stdc_count_zeros_ui nn stdbit.h
+stdc_count_zeros_ul nn stdbit.h
+stdc_count_zeros_ull nn stdbit.h
+stdc_count_zeros_us nn stdbit.h
+stdc_first_leading_one_uc nn stdbit.h
+stdc_first_leading_one_ui nn stdbit.h
+stdc_first_leading_one_ul nn stdbit.h
+stdc_first_leading_one_ull nn stdbit.h
+stdc_first_leading_one_us nn stdbit.h
+stdc_first_leading_zero_uc nn stdbit.h
+stdc_first_leading_zero_ui nn stdbit.h
+stdc_first_leading_zero_ul nn stdbit.h
+stdc_first_leading_zero_ull nn stdbit.h
+stdc_first_leading_zero_us nn stdbit.h
+stdc_first_trailing_one_uc nn stdbit.h
+stdc_first_trailing_one_ui nn stdbit.h
+stdc_first_trailing_one_ul nn stdbit.h
+stdc_first_trailing_one_ull nn stdbit.h
+stdc_first_trailing_one_us nn stdbit.h
+stdc_first_trailing_zero_uc nn stdbit.h
+stdc_first_trailing_zero_ui nn stdbit.h
+stdc_first_trailing_zero_ul nn stdbit.h
+stdc_first_trailing_zero_ull nn stdbit.h
+stdc_first_trailing_zero_us nn stdbit.h
+stdc_has_single_bit_uc nn stdbit.h
+stdc_has_single_bit_ui nn stdbit.h
+stdc_has_single_bit_ul nn stdbit.h
+stdc_has_single_bit_ull nn stdbit.h
+stdc_has_single_bit_us nn stdbit.h
+stdc_leading_ones_uc nn stdbit.h
+stdc_leading_ones_ui nn stdbit.h
+stdc_leading_ones_ul nn stdbit.h
+stdc_leading_ones_ull nn stdbit.h
+stdc_leading_ones_us nn stdbit.h
+stdc_leading_zeros_uc nn stdbit.h
+stdc_leading_zeros_ui nn stdbit.h
+stdc_leading_zeros_ul nn stdbit.h
+stdc_leading_zeros_ull nn stdbit.h
+stdc_leading_zeros_us nn stdbit.h
+stdc_trailing_ones_uc nn stdbit.h
+stdc_trailing_ones_ui nn stdbit.h
+stdc_trailing_ones_ul nn stdbit.h
+stdc_trailing_ones_ull nn stdbit.h
+stdc_trailing_ones_us nn stdbit.h
+stdc_trailing_zeros_uc nn stdbit.h
+stdc_trailing_zeros_ui nn stdbit.h
+stdc_trailing_zeros_ul nn stdbit.h
+stdc_trailing_zeros_ull nn stdbit.h
+stdc_trailing_zeros_us nn stdbit.h
+stpcpy wwr string.h
+stpncpy wwrn string.h
+strcasecmp nrr strings.h
+strcasecmp_l nrro strings.h - 2:232
+strcasestr wrr string.h
+strcat wwr string.h
+strchr wrn argz.h
+strchrnul wrn string.h
+strcmp nrr string.h
+strcoll nrr string.h
+strcoll_l nrro string.h - 2:232
+strcpy wwr string.h
+strcspn nrr string.h
+strdup wr string.h a
+strerror wn string.h atl
+strerror_l wno string.h atl 1:232
+strerror_r wnwn string.h atl
+strerrordesc_np rn string.h
+strerrorname_np rn string.h
+strfmon nwnr. monetary.h atl
+strfmon_l nwnor. monetary.h atl 2:232
+strfromd nwnrn stdlib.h atl
+strfromf nwnrn stdlib.h atl
+strfromf32 nwnrn stdlib.h atl
+strfromf32x nwnrn stdlib.h atl
+strfromf64 nwnrn stdlib.h atl
+strfromf64x nwnrn stdlib.h atl
+strfroml nwnrn stdlib.h atl
+strfry ww string.h tl
+strftime nwnrr time.h atl
+strftime_l nwnrro time.h atl 4:232
+strlcat nwrn string.h
+strlcpy nwrn string.h
+strlen nr string.h
+strncasecmp nrrn strings.h
+strncasecmp_l nrrno strings.h - 3:232
+strncat wwrn string.h
+strncmp nrrn string.h
+strncpy wwrn string.h
+strndup wrn string.h a
+strnlen nrn string.h
+strpbrk wrr string.h
+strptime wrrw time.h atl 2:56
+strptime_l wrrwo time.h atl 2:56,3:232
+strrchr wrn string.h
+strsep wwr string.h - 0:8
+strsignal wn string.h atl
+strspn nrr string.h
+strstr wrr string.h
+strtod nrw stdlib.h - 1:8
+strtod_l nrwo stdlib.h - 1:8,2:232
+strtof nrw stdlib.h - 1:8
+strtof32 nrw stdlib.h - 1:8
+strtof32_l nrwo stdlib.h - 1:8,2:232
+strtof32x nrw stdlib.h - 1:8
+strtof32x_l nrwo stdlib.h - 1:8,2:232
+strtof64 nrw stdlib.h - 1:8
+strtof64_l nrwo stdlib.h - 1:8,2:232
+strtof64x nrw stdlib.h - 1:8
+strtof64x_l nrwo stdlib.h - 1:8,2:232
+strtof_l nrwo stdlib.h - 1:8,2:232
+strtoimax nrwn inttypes.h - 1:8
+strtok wwr string.h
+strtok_r wwrw string.h - 2:8
+strtol nrwn stdlib.h - 1:8
+strtol_l nrwno stdlib.h - 1:8,3:232
+strtold nrw stdlib.h - 1:8
+strtold_l nrwo stdlib.h - 1:8,2:232
+strtoll nrwn stdlib.h - 1:8
+strtoll_l nrwno stdlib.h - 1:8,3:232
+strtoq nrwn stdlib.h - 1:8
+strtoul nrwn stdlib.h - 1:8
+strtoul_l nrwno stdlib.h - 1:8,3:232
+strtoull nrwn stdlib.h - 1:8
+strtoull_l nrwno stdlib.h - 1:8,3:232
+strtoumax nrwn inttypes.h - 1:8
+strtouq nrwn stdlib.h - 1:8
+strverscmp nrr string.h
+strxfrm nwrn string.h
+strxfrm_l nwrno string.h - 3:232
+stty nnr sgtty.h
+swab -rwn unistd.h
+swapcontext nwi ucontext.h tsl 0:968
+swapoff nr sys/swap.h l
+swapon nrn sys/swap.h l
+swprintf nwnr. wchar.h atl
+swscanf nrr. wchar.h atl
+symlink nrr unistd.h l
+symlinkat nrnr unistd.h l
+sync - unistd.h l
+sync_file_range nnnnn fcntl.h l
+syncfs nn unistd.h l
+syscall nn. unistd.h l
+sysconf nn unistd.h l
+sysinfo nw sys/sysinfo.h l 0:112
+syslog -nr. syslog.h atl
+system nr stdlib.h tsl
+sysv_signal cnc signal.h l
+tan nn tgmath.h
+tanf nn math.h
+tanf32 nn math.h
+tanf32x nn math.h
+tanf64 nn math.h
+tanf64x nn math.h
+tanh nn tgmath.h
+tanhf nn math.h
+tanhf32 nn math.h
+tanhf32x nn math.h
+tanhf64 nn math.h
+tanhf64x nn math.h
+tanhl nn math.h
+tanl nn math.h
+tcdrain nn termios.h l
+tcflow nnn termios.h l
+tcflush nnn termios.h l
+tcgetattr nnw termios.h l 1:60
+tcgetpgrp nn unistd.h l
+tcgetsid nn termios.h l
+tcsendbreak nnn termios.h l
+tcsetattr nnnr termios.h l
+tcsetpgrp nnn unistd.h l
+tdelete wrwc search.h at 1:8
+tdestroy -wc search.h at
+tee nnnnn fcntl.h l
+telldir no dirent.h l 0:?
+tempnam wrr stdio.h atl
+textdomain wr libintl.h al
+tfind wric search.h t
+tgamma nn tgmath.h
+tgammaf nn math.h
+tgammaf32 nn math.h
+tgammaf32x nn math.h
+tgammaf64 nn math.h
+tgammaf64x nn math.h
+tgammal nn math.h
+tgkill nnnn wait.h sl
+thrd_create nwcw threads.h atsl 0:8
+thrd_current n threads.h
+thrd_detach nn threads.h al
+thrd_equal nnn threads.h
+thrd_exit -n threads.h
+thrd_join nnw threads.h atl 1:4
+thrd_sleep nrw threads.h tl 1:16
+thrd_yield - threads.h l
+time nw time.h - 0:8
+timegm nw time.h t 0:56
+timelocal nw time.h atl 0:56
+timer_create nnww time.h atl 2:8
+timer_delete nw time.h al
+timer_getoverrun nw time.h l
+timer_gettime nww time.h l 1:32
+timer_settime nwnrw time.h l 3:32
+timerfd_create nnn sys/timerfd.h l
+timerfd_gettime nnw sys/timerfd.h l 1:32
+timerfd_settime nnnrw sys/timerfd.h l 3:32
+times nw sys/times.h l 0:32
+timespec_get nwn time.h tl 0:16
+timespec_getres nwn time.h tl 0:16
+tmpfile f stdio.h atl
+tmpfile64 f stdio.h atl
+tmpnam ww stdio.h atl
+tmpnam_r ww stdio.h atl
+toascii nn ctype.h
+tolower nn ctype.h
+tolower_l nno ctype.h - 1:232
+totalorder nrr math.h
+totalorderf nrr math.h
+totalorderf32 nrr math.h
+totalorderf32x nrr math.h
+totalorderf64 nrr math.h
+totalorderf64x nrr math.h
+totalorderl nrr math.h
+totalordermag nrr math.h
+totalordermagf nrr math.h
+totalordermagf32 nrr math.h
+totalordermagf32x nrr math.h
+totalordermagf64 nrr math.h
+totalordermagf64x nrr math.h
+totalordermagl nrr math.h
+toupper nn ctype.h
+toupper_l nno ctype.h - 1:232
+towctrans nnr wctype.h
+towctrans_l nnro wctype.h - 2:232
+towlower nn wctype.h
+towlower_l nno wctype.h - 1:232
+towupper nn wctype.h
+towupper_l nno wctype.h - 1:232
+trunc nn tgmath.h
+truncate nrn unistd.h l
+truncate64 nrn unistd.h l
+truncf nn math.h
+truncf32 nn math.h
+truncf32x nn math.h
+truncf64 nn math.h
+truncf64x nn math.h
+truncl nn math.h
+tsearch wrwc search.h at 1:8
+tss_create nwc threads.h - 0:4
+tss_delete -n threads.h
+tss_get wn threads.h
+tss_set nnw threads.h a
+ttyname wn unistd.h al
+ttyname_r nnwn unistd.h al
+ttyslot n unistd.h atl
+twalk -rc search.h t
+twalk_r -rcw search.h t
+tzset - time.h atl
+ualarm nnn unistd.h l
+ufromfp nnnn tgmath.h
+ufromfpf nnnn math.h
+ufromfpf32 nnnn math.h
+ufromfpf32x nnnn math.h
+ufromfpf64 nnnn math.h
+ufromfpf64x nnnn math.h
+ufromfpl nnnn math.h
+ufromfpx nnnn tgmath.h
+ufromfpxf nnnn math.h
+ufromfpxf32 nnnn math.h
+ufromfpxf32x nnnn math.h
+ufromfpxf64 nnnn math.h
+ufromfpxf64x nnnn math.h
+ufromfpxl nnnn math.h
+ulckpwdf n shadow.h l
+ulimit nn. ulimit.h l
+umask nn sys/stat.h l
+umount nr sys/mount.h l
+umount2 nrn sys/mount.h l
+uname nw sys/utsname.h l 0:390
+ungetc nnf stdio.h atl
+ungetwc nnf wchar.h atl
+unlink nr unistd.h l
+unlinkat nnrn unistd.h l
+unlockpt nn stdlib.h l
+unsetenv nr stdlib.h l
+unshare nn sched.h l
+updwtmp -rr utmp.h l
+updwtmpx -rr utmpx.h l
+uselocale oo locale.h - 0:232
+usleep nn unistd.h tl
+utime nrr utime.h l
+utimensat nnrrn sys/stat.h l
+utimes nrr sys/time.h l
+utmpname nr utmp.h al
+utmpxname nr utmpx.h al
+valloc wn malloc.h tl
+vasprintf nwr. stdio.h atl 0:8
+vdprintf nnr. stdio.h atl
+verr -nr. err.h atl
+verrx -nr. err.h atl
+versionsort nww dirent.h - 0:8,1:8
+versionsort64 nww dirent.h - 0:8,1:8
+vfork n unistd.h tl
+vfprintf nfr. stdio.h atl
+vfscanf nfr. stdio.h atl
+vfwprintf nfr. wchar.h atl
+vfwscanf nfr. wchar.h atl
+vhangup n unistd.h l
+vlimit nnn sys/vlimit.h l
+vmsplice nninn fcntl.h l
+vprintf nr. stdio.h atl
+vscanf nr. stdio.h atl
+vsnprintf nwnr. stdio.h atl
+vsprintf nwr. stdio.h atl
+vsscanf nrr. stdio.h atl
+vswprintf nwnr. wchar.h atl
+vswscanf nrr. wchar.h atl
+vsyslog -nr. sys/syslog.h atl
+vwarn -r. err.h atl
+vwarnx -r. err.h atl
+vwprintf nr. wchar.h atl
+vwscanf nr. wchar.h atl
+wait nw wait.h l 0:4
+wait3 nwnw sys/wait.h l 0:4
+wait4 nnwnw sys/wait.h l 1:4
+waitid nnnwn sys/wait.h l 2:128
+waitpid nnwn sys/wait.h l 1:4
+warn -r. err.h atl
+warnx -r. err.h atl
+wcpcpy wwr wchar.h
+wcpncpy wwrn wchar.h
+wcrtomb nwno wchar.h atl 2:8
+wcscasecmp nrr wchar.h
+wcscasecmp_l nrro wchar.h - 2:232
+wcscat wwr wchar.h
+wcschr wrn wchar.h
+wcschrnul wrn wchar.h
+wcscmp nrr wchar.h
+wcscoll nrr wchar.h
+wcscoll_l nrro wchar.h - 2:232
+wcscpy wwr wchar.h
+wcscspn nrr wchar.h
+wcsdup wr wchar.h a
+wcsftime nwnrr wchar.h atl
+wcsftime_l nwnrro wchar.h atl 4:232
+wcslcat nwrn wchar.h
+wcslcpy nwrn wchar.h
+wcslen nr wchar.h
+wcsncasecmp nrrn wchar.h
+wcsncasecmp_l nrrno wchar.h - 3:232
+wcsncat wwrn wchar.h
+wcsncmp nrrn wchar.h
+wcsncpy wwrn wchar.h
+wcsnlen nrn wchar.h
+wcsnrtombs nwwnno wchar.h atl 1:8,4:8
+wcspbrk wrr wchar.h
+wcsrchr wrn wchar.h
+wcsrtombs nwwno wchar.h atl 1:8,3:8
+wcsspn nrr wchar.h
+wcsstr wrr wchar.h
+wcstod nrw wchar.h - 1:8
+wcstod_l nrwo wchar.h - 1:8,2:232
+wcstof nrw wchar.h - 1:8
+wcstof32 nrw wchar.h - 1:8
+wcstof32_l nrwo wchar.h - 1:8,2:232
+wcstof32x nrw wchar.h - 1:8
+wcstof32x_l nrwo wchar.h - 1:8,2:232
+wcstof64 nrw wchar.h - 1:8
+wcstof64_l nrwo wchar.h - 1:8,2:232
+wcstof64x nrw wchar.h - 1:8
+wcstof64x_l nrwo wchar.h - 1:8,2:232
+wcstof_l nrwo wchar.h - 1:8,2:232
+wcstoimax nrwn inttypes.h - 1:8
+wcstok wwrw wchar.h - 2:8
+wcstol nrwn wchar.h - 1:8
+wcstol_l nrwno wchar.h - 1:8,3:232
+wcstold nrw wchar.h - 1:8
+wcstold_l nrwo wchar.h - 1:8,2:232
+wcstoll nrwn wchar.h - 1:8
+wcstoll_l nrwno wchar.h - 1:8,3:232
+wcstombs nwrn stdlib.h atl
+wcstoq nrwn wchar.h - 1:8
+wcstoul nrwn wchar.h - 1:8
+wcstoul_l nrwno wchar.h - 1:8,3:232
+wcstoull nrwn wchar.h - 1:8
+wcstoull_l nrwno wchar.h - 1:8,3:232
+wcstoumax nrwn inttypes.h - 1:8
+wcstouq nrwn wchar.h - 1:8
+wcswcs wrr wchar.h
+wcswidth nrn wchar.h
+wcsxfrm nwrn wchar.h
+wcsxfrm_l nwrno wchar.h - 3:232
+wctob nn wchar.h atl
+wctomb nwn stdlib.h atl
+wctrans rr wctype.h
+wctrans_l rro wctype.h - 1:232
+wctype nr wctype.h
+wctype_l nro wctype.h - 1:232
+wcwidth nn wchar.h
+wmemchr wrnn wchar.h
+wmemcmp nrrn wchar.h
+wmemcpy wwrn wchar.h
+wmemmove wwrn wchar.h
+wmempcpy wwrn wchar.h
+wmemset wwnn wchar.h
+wordexp nrwn wordexp.h atsl 1:24
+wordfree -w wordexp.h a 0:24
+wprintf nr. wchar.h atl
+write nnrn unistd.h l
+writev nnin sys/uio.h l
+wscanf nr. wchar.h atl
+y0 nn math.h
+y0f nn math.h
+y0f32 nn math.h
+y0f32x nn math.h
+y0f64 nn math.h
+y0f64x nn math.h
+y0l nn math.h
+y1 nn math.h
+y1f nn math.h
+y1f32 nn math.h
+y1f32x nn math.h
+y1f64 nn math.h
+y1f64x nn math.h
+y1l nn math.h
+yn nnn math.h
+ynf nnn math.h
+ynf32 nnn math.h
+ynf32x nnn math.h
+ynf64 nnn math.h
+ynf64x nnn math.h
+ynl nnn math.h

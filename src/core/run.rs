@@ -5,15 +5,15 @@ use super::ask::{Checks, Seen};
 use super::form::*;
 use super::loops::Loops;
 use super::memory::{About, Atom, Base, Choice, Memory, NEVER_SET, Obj, Object, Piece, Rest, Source, Value, Way, junk};
-use super::program::{Fun, Glob, Names, Program, Target, add_names, function};
+use super::program::{Fun, Glob, Target, lets_others_write};
 use super::rules::Test;
 use super::terms::{FloatOp, Op, Range, Term, Terms, mask};
+use super::view::{Body, Eyes, Here, View};
 use super::words::Needs;
 use super::work::{self, TOO_LONG};
 use crate::lang::{Does, Outside};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum Stop {
@@ -63,6 +63,8 @@ pub struct Plan {
     pub loops: FxHashSet<(Fun, BlockId)>,
     /// Functions that aren't looked into: their answer can be anything.
     pub skipped: FxHashSet<Fun>,
+    /// Those that were skipped once, and then nobody knew any more what gets called: a closure that changes what it has with it, in a loop.
+    pub needed: FxHashSet<Fun>,
     /// Functions of which only their own lines are used.
     pub by_lines: FxHashSet<Fun>,
 }
@@ -76,10 +78,8 @@ pub enum Again {
 }
 
 pub struct Machine<'a> {
-    pub program: &'a Program,
-    /// Those of the program, and behind them those that this machine has fetched.
-    units: Arc<Vec<Arc<Unit>>>,
-    fetched: FxHashMap<Text, Target>,
+    /// The program, and what this machine has fetched. There's no other way to it from here, see `view`.
+    pub eyes: Eyes<'a>,
     pub terms: Terms,
     pub sources: Vec<About>,
     pub known_sources: FxHashMap<(Option<Source>, Way), Source>,
@@ -105,6 +105,8 @@ pub struct Machine<'a> {
     /// Those that are the same as another one, only named elsewhere.
     pub same: FxHashMap<Obj, Obj>,
     pub bases: Vec<Base>,
+    /// The variables that stand for the address of a function, for whoever calculates with that.
+    pub code_bases: Vec<(u32, u32)>,
     pub codes: Vec<Code>,
     by_code: FxHashMap<(Text, Option<(Fun, u32)>), u32>,
     /// Who works with a constant right now. None: it lies in a global.
@@ -120,8 +122,6 @@ pub struct Machine<'a> {
     pub missing: Option<Glob>,
     /// An example got into a start, and couldn't go on in there.
     pub lost_in_start: bool,
-    /// If it follows a start: the globals that nobody has written yet when that begins.
-    pub unwritten: Vec<Glob>,
     /// The globals that a path knows until somebody changes them. All others are shared.
     pub staying: Vec<Glob>,
     pub plan: Plan,
@@ -133,13 +133,15 @@ pub struct Machine<'a> {
     pub most_steps: usize,
     /// How many steps were taken in each library function that the project calls.
     spent: FxHashMap<Fun, usize>,
+    /// Somebody called an address that nobody knows.
+    pub has_lost_call: bool,
     /// How often each loop has gone around on the way where it did so most, also in this try.
     pub turned: FxHashMap<(Fun, BlockId), u32>,
     /// What may be undefined: the path, what would have to be true for it, and why.
     pub undefined: Vec<(Memory, Term, Text)>,
     /// Functions in which some try has come to something that may be undefined, and what that was.
     doubtful: FxHashMap<Fun, Text>,
-    pub checks: Checks<'a>,
+    pub checks: Checks,
 }
 
 /// The address of a function, as a value.
@@ -155,7 +157,7 @@ pub struct Code {
 #[derive(Clone)]
 pub struct Frame {
     pub fun: Fun,
-    pub unit: Arc<Unit>,
+    pub body: Body,
     pub registers: Rc<Vec<Value>>,
     pub block: BlockId,
     pub step: usize,
@@ -243,34 +245,11 @@ const MOST_FRAMES: usize = 400;
 /// How many bytes all paths together may take that still wait for their turn. In a big function with a choice in each line, that's a copy of all registers for each.
 const MOST_WAITING: usize = 64 << 20;
 
-impl Names for Machine<'_> {
-    fn unit(&self, at: u32) -> Arc<Unit> {
-        self.unit(at)
-    }
-
-    fn target(&self, unit: u32, symbol: SymId) -> Target {
-        match self.target(unit, symbol) {
-            Target::Outside => self.fetched.get(self.unit(unit).name(symbol)).copied().unwrap_or(Target::Outside),
-            known => known,
-        }
-    }
-
-    fn outside(&self, name: &str) -> Option<&Outside> {
-        self.program.outside(name)
-    }
-
-    fn is_for_all(&self) -> bool {
-        false
-    }
-}
-
 impl<'a> Machine<'a> {
-    pub fn new(program: &'a Program, checks: Checks<'a>) -> Self {
+    pub fn new(view: &'a View<'a>, checks: Checks) -> Self {
         Machine {
-            program,
-            shows_unset: program.units().iter().any(|one| one.shows_unset),
-            units: program.units(),
-            fetched: FxHashMap::default(),
+            eyes: Eyes::new(view),
+            shows_unset: view.shows_unset(),
             terms: Terms::new(),
             sources: vec![],
             known_sources: FxHashMap::default(),
@@ -286,6 +265,7 @@ impl<'a> Machine<'a> {
             by_global: FxHashMap::default(),
             same: FxHashMap::default(),
             bases: vec![],
+            code_bases: vec![],
             codes: vec![],
             by_code: FxHashMap::default(),
             naming: None,
@@ -295,7 +275,6 @@ impl<'a> Machine<'a> {
             firsts: vec![],
             missing: None,
             lost_in_start: false,
-            unwritten: vec![],
             staying: vec![],
             plan: Plan::default(),
             again: None,
@@ -304,6 +283,7 @@ impl<'a> Machine<'a> {
             steps_for_guesses: 0,
             most_steps: MOST_STEPS,
             spent: FxHashMap::default(),
+            has_lost_call: false,
             turned: FxHashMap::default(),
             undefined: vec![],
             doubtful: FxHashMap::default(),
@@ -317,41 +297,7 @@ impl<'a> Machine<'a> {
         self.spent.clear();
         self.turned.clear();
         self.undefined.clear();
-        (self.steps, self.steps_for_guesses) = (0, 0);
-    }
-
-    pub fn unit(&self, at: u32) -> Arc<Unit> {
-        self.units[at as usize].clone()
-    }
-
-    /// For a name without a body: maybe somebody can fetch one. No other proof gets to know that, or its answer would depend on who comes first.
-    pub fn fetched(&mut self, name: &Text) -> Option<Target> {
-        if !self.fetched.contains_key(name) {
-            let new = self.program.fetch(name)?;
-            add_names(&mut self.fetched, self.units.len() as u32, &new);
-            Arc::make_mut(&mut self.units).push(new);
-        }
-        self.fetched.get(name).copied()
-    }
-
-    pub fn is_fetched_as(&self, name: &Text, one: Target) -> bool {
-        self.fetched.get(name) == Some(&one)
-    }
-
-    /// Who knows what the names behind this one mean?
-    pub fn names(&self, one: Target) -> &dyn Names {
-        if self.program.has(one) { self.program } else { self }
-    }
-
-    /// What this name means in this unit, at the moment when this function runs.
-    pub fn target(&self, unit: u32, name: SymId) -> Target {
-        if let Is::Global(at) = self.unit(unit).symbols[name as usize].is && self.unwritten.contains(&Glob(unit, at)) {
-            return Target::Glob(Glob(unit, at));
-        }
-        match self.program.target_in(&self.units[unit as usize], unit, name) {
-            Target::Glob(one) if !self.unwritten.is_empty() => Target::Glob(self.program.before(one).filter(|one| self.unwritten.contains(one)).unwrap_or(one)),
-            other => other,
-        }
+        (self.steps, self.steps_for_guesses, self.has_lost_call) = (0, 0, false);
     }
 
     /// The number of a function that a value can be.
@@ -369,13 +315,12 @@ impl<'a> Machine<'a> {
 
     /// The path at the beginning of a function, with inputs that can be anything.
     pub fn begin(&mut self, fun: Fun, memory: &mut Memory) -> Res<Vec<Value>> {
-        let unit = self.unit(fun.0);
-        let function = function(&unit, fun);
+        let function = self.eyes.function(fun);
         let inputs = function.inputs.as_ref().map_err(|why| Stop::GiveUp(why.clone()))?;
         let mut args: Vec<Option<Value>> = vec![None; function.params.len()];
         for (at, input) in inputs.iter().enumerate() {
             let source = self.source(fun.0, input.ty, None, Way::Input(at as u32));
-            let size = unit.size_of(input.ty);
+            let size = function.here.size_of(input.ty);
             let size_term = self.terms.number(size as u128, 64);
             let mut object = Object::new(size_term, 16, Rest::Unset);
             if size > 0 {
@@ -387,14 +332,14 @@ impl<'a> Machine<'a> {
                 match *part {
                     Part::Address(to) => args[to as usize] = Some(Value::One(Atom::Ptr(obj, zero))),
                     Part::Loaded(to, at) => {
-                        let from = self.further(Atom::Ptr(obj, zero), at);
+                        let from = self.further(memory, Atom::Ptr(obj, zero), at)?;
                         args[to as usize] = Some(self.load(memory, from, &function.params[to as usize].1, false)?);
                     }
                 }
             }
         }
         // What's left is where the answer goes
-        let size = function.answer.map_or(0, |one| unit.size_of(one));
+        let size = function.answer.map_or(0, |one| function.here.size_of(one));
         for (at, arg) in args.iter_mut().enumerate().filter(|one| one.1.is_none()) {
             if function.params[at].1 != Kind::Address || size == 0 {
                 return give_up("gets something that its text doesn't show");
@@ -430,8 +375,7 @@ impl<'a> Machine<'a> {
     }
 
     pub fn enter(&mut self, path: &mut Path, fun: Fun, args: Vec<Value>, to: Option<Reg>, if_crash: Option<Jump>) -> Res<()> {
-        let unit = self.unit(fun.0);
-        let function = function(&unit, fun);
+        let function = self.eyes.function(fun);
         if path.frames.len() >= MOST_FRAMES || args.len() != function.params.len() || function.blocks.is_empty() {
             return give_up("calls something in an odd way");
         }
@@ -440,7 +384,7 @@ impl<'a> Machine<'a> {
             registers[*reg as usize] = arg;
         }
         let place = function.place;
-        path.frames.push(Frame { fun, unit, registers: registers.into(), block: 0, step: 0, place, through: None, to, if_crash, rooms: vec![], rounds: Rc::default() });
+        path.frames.push(Frame { fun, body: function, registers: registers.into(), block: 0, step: 0, place, through: None, to, if_crash, rooms: vec![], rounds: Rc::default() });
         Ok(())
     }
 
@@ -592,15 +536,15 @@ impl<'a> Machine<'a> {
 
     fn next_step(&self, path: &Path) -> Option<What> {
         let frame = path.frames.last()?;
-        function(&frame.unit, frame.fun).blocks[frame.block as usize].steps.get(frame.step).map(|one| one.what.clone())
+        frame.body.blocks[frame.block as usize].steps.get(frame.step).map(|one| one.what.clone())
     }
 
     fn explain(&self, path: &Path, why: &str) {
         eprintln!("  gave up: {why}");
         for frame in path.frames.iter().rev().take(12) {
-            let name = self.program.shown(frame.unit.name(function(&frame.unit, frame.fun).symbol));
-            let step = function(&frame.unit, frame.fun).blocks[frame.block as usize].steps.get(frame.step);
-            eprintln!("    in {name} at {}:{}: {:?}", frame.unit.files[frame.place.file as usize], frame.place.line, step.map(|one| &one.what));
+            let name = self.eyes.view.explained(frame.body.name());
+            let step = frame.body.blocks[frame.block as usize].steps.get(frame.step);
+            eprintln!("    in {name} at {}:{}: {:?}", frame.body.here.file(frame.place), frame.place.line, step.map(|one| &one.what));
         }
     }
 
@@ -613,12 +557,12 @@ impl<'a> Machine<'a> {
 
     /// It's in a fetched body, and `outside` has already said what that needs. What it calls itself only gives values that nobody knows.
     fn is_said(&self, path: &Path) -> bool {
-        path.frames.iter().rev().take_while(|one| !self.program.has(Target::Fun(one.fun))).any(|one| self.program.outside(one.unit.name(function(&one.unit, one.fun).symbol)).is_some())
+        path.frames.iter().rev().take_while(|one| self.eyes.is_fetched(one.fun.into())).any(|one| self.eyes.view.outside(one.body.name()).is_some())
     }
 
     /// This one isn't looked into. What another try has seen in it can happen here too.
     fn is_doubtful(&self, path: &mut Path, fun: Fun) {
-        if let Some(why) = self.doubtful.get(&fun).filter(|_| !self.program.is_safe) {
+        if let Some(why) = self.doubtful.get(&fun).filter(|_| !self.eyes.view.is_safe()) {
             path.memory.doubt(why);
         }
     }
@@ -636,7 +580,7 @@ impl<'a> Machine<'a> {
 
     /// The outermost function on the way here that isn't the project's own.
     fn library_function(&self, path: &Path) -> Option<Fun> {
-        path.frames.iter().skip(1).map(|one| (one, one.fun)).find(|one| !function(&one.0.unit, one.1).is_ours && !self.plan.skipped.contains(&one.1)).map(|one| one.1)
+        path.frames.iter().skip(1).find(|one| !one.body.is_ours && !self.plan.skipped.contains(&one.fun)).map(|one| one.fun)
     }
 
     fn too_much(&mut self, path: &Path) {
@@ -654,7 +598,7 @@ impl<'a> Machine<'a> {
             self.again = Some(Again::Loop(fun, block));
             return;
         }
-        if let Some((&fun, &steps)) = self.spent.iter().max_by_key(|one| (*one.1, *one.0))
+        if let Some((&fun, &steps)) = self.spent.iter().filter(|one| !self.plan.needed.contains(one.0)).max_by_key(|one| (*one.1, *one.0))
             && steps > self.steps / 64
         {
             self.again = Some(Again::Skip(fun));
@@ -668,8 +612,8 @@ impl<'a> Machine<'a> {
 
     fn step(&mut self, path: &mut Path, until: Until) -> Res<Next> {
         let frame = path.frames.last_mut().unwrap();
-        let unit = frame.unit.clone();
-        let block = &function(&unit, frame.fun).blocks[frame.block as usize];
+        let body = frame.body.clone();
+        let block = &body.blocks[frame.block as usize];
         let Some(step) = block.steps.get(frame.step) else { return self.end_of_block(path, &block.end, until) };
         frame.place = step.place;
         if let What::Call { to, kind, who, args, if_crash } = &step.what {
@@ -704,7 +648,7 @@ impl<'a> Machine<'a> {
             other => {
                 let unit = frame.fun.0;
                 if matches!(other, Val::Sym(..) | Val::Many(_)) {
-                    self.naming = self.checks.owned(path).map(|one| (one.fun, one.place.line));
+                    self.naming = self.owned(path).map(|one| (one.fun, one.place.line));
                 }
                 let value = self.constant(unit, other);
                 self.naming = None;
@@ -732,9 +676,15 @@ impl<'a> Machine<'a> {
                 Some(self.terms.plus(base, at))
             }
             Atom::Junk => None,
-            // Where a function lies isn't what anything should depend on
+            // Where a function lies isn't what anything should depend on. But whoever has the number can still turn it back and call that, see `codes_in`
             Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) => {
                 let any = self.anything(memory, 64);
+                match (one, self.terms.node(any).op) {
+                    (Atom::Code(at), Op::Var(var)) => if !self.code_bases.contains(&(var, at)) {
+                        self.code_bases.push((var, at));
+                    },
+                    _ => self.lose_one(memory, one)?,
+                }
                 let zero = self.terms.is(any, 0);
                 let is_real = self.terms.not(zero);
                 self.know(memory, is_real)?;
@@ -786,7 +736,7 @@ impl<'a> Machine<'a> {
             }
             What::FloatMath { to, op, bits, a, b } => {
                 let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
-                let (Atom::Num(a), Atom::Num(b)) = (a, b) else {
+                let (Some(a), Some(b)) = (self.number(&mut path.memory, a)?, self.number(&mut path.memory, b)?) else {
                     self.set(path, *to, Value::One(Atom::Junk));
                     return Ok(());
                 };
@@ -814,7 +764,7 @@ impl<'a> Machine<'a> {
             }
             What::FloatCompare { to, op, a, b, or_nan, .. } => {
                 let (a, b) = (self.atom_of(path, a)?, self.atom_of(path, b)?);
-                let (Atom::Num(a), Atom::Num(b)) = (a, b) else {
+                let (Some(a), Some(b)) = (self.number(&mut path.memory, a)?, self.number(&mut path.memory, b)?) else {
                     self.set(path, *to, Value::One(Atom::Junk));
                     return Ok(());
                 };
@@ -832,7 +782,27 @@ impl<'a> Machine<'a> {
                 }
                 self.set(path, *to, Value::One(Atom::Num(result)));
             }
-            What::Turn { to, how, into, a, .. } => {
+            What::Turn { to, how, from, into, a } => {
+                if *how == Turn::Same && from.size() != into.size() {
+                    return give_up("takes something for a value of another size");
+                }
+                if matches!(how, Turn::GetsOut | Turn::GetsRead) {
+                    let value = self.val(path, a)?;
+                    let mut pieces: Vec<Piece> = pieces_of(std::slice::from_ref(&value));
+                    if *how == Turn::GetsOut {
+                        self.hold(&mut path.memory, &pieces)?;
+                    } else {
+                        // Somebody only reads there, but anywhere. So it's about what stands there, and not about the address
+                        if let &[Piece { val: Atom::Later(source), .. }] = &pieces[..] {
+                            pieces = self.open(&mut path.memory, source)?.to_vec();
+                        }
+                        for obj in pieces.iter().flat_map(|one| self.objects_in(one.val)).collect::<Vec<_>>() {
+                            self.takes_any(&mut path.memory, obj, (0, u64::MAX), false)?;
+                        }
+                    }
+                    self.set(path, *to, value);
+                    return Ok(());
+                }
                 let a = self.atom_of(path, a)?;
                 let result = self.turn(&mut path.memory, *how, into, a)?;
                 self.set(path, *to, Value::One(result));
@@ -882,12 +852,13 @@ impl<'a> Machine<'a> {
                 let at = self.atom_of(path, at)?;
                 self.free(&mut path.memory, at)?;
             }
-            What::Move { to, from, plus, by } => {
+            What::Move { to, from, plus, by, within: _ } => {
                 let from = self.atom_of(path, from)?;
                 let mut far = self.terms.number(*plus as u128, 64);
                 for (number, scale) in by {
                     let atom = self.atom_of(path, number)?;
                     let Some(number) = self.number(&mut path.memory, atom)? else {
+                        self.lose_one(&mut path.memory, from)?;
                         self.set(path, *to, Value::One(Atom::Junk));
                         return Ok(());
                     };
@@ -895,16 +866,16 @@ impl<'a> Machine<'a> {
                     let more = self.terms.make(Op::Mul, 64, &[number, scale]);
                     far = self.terms.plus(more, far);
                 }
-                let at = self.further_by(from, far);
+                let at = self.further_by(&mut path.memory, from, far)?;
                 self.set(path, *to, Value::One(at));
             }
-            What::Load { to, kind, at, null_crashes } => {
+            What::Load { to, kind, at, null_crashes, is_head: _ } => {
                 let at = self.atom_of(path, at)?;
                 self.looks_into(path, at)?;
                 let value = self.load(&mut path.memory, at, kind, *null_crashes)?;
                 self.set(path, *to, value);
             }
-            What::Store { kind, val, at, null_crashes } => {
+            What::Store { kind, val, at, null_crashes, is_head: _ } => {
                 let (at, value) = (self.atom_of(path, at)?, self.val(path, val)?);
                 self.looks_into(path, at)?;
                 self.store(&mut path.memory, at, kind, &value, *null_crashes)?;
@@ -980,11 +951,14 @@ impl<'a> Machine<'a> {
                 if matches!(op, Math::DivU | Math::DivS | Math::RemU | Math::RemS) || big != Big::Wraps {
                     memory.doubt(NEVER_SET);
                 }
+                for one in [a, b] {
+                    self.lose_one(memory, one)?;
+                }
                 return Ok(Atom::Junk);
             }
             (Math::Sub, Atom::Ptr(one, at), Atom::Ptr(other, other_at)) if one == other => {
                 if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
-                    let is_big = self.is_before(memory, one, at, other_at, false)?;
+                    let is_big = self.is_before(memory, one, at, other_at, false, false)?;
                     self.is_too_big(memory, is_big, big == Big::CrashesU, big != Big::CrashesU)?;
                 }
                 return Ok(Atom::Num(self.terms.make(Op::Sub, 64, &[at, other_at])));
@@ -1066,7 +1040,7 @@ impl<'a> Machine<'a> {
     fn steps_too_far(&mut self, memory: &mut Memory, obj: Obj, (from, to): (Term, Term), wrong: (Term, Term), big: Big) -> Res<()> {
         let (crashes, undefined) = (matches!(big, Big::CrashesS | Big::CrashesU), !matches!(big, Big::CrashesS | Big::CrashesU | Big::Wraps));
         if matches!(big, Big::CrashesU | Big::UndefinedU | Big::UndefinedBoth) {
-            let is_big = self.is_before(memory, obj, wrong.0, wrong.1, false)?;
+            let is_big = self.is_before(memory, obj, wrong.0, wrong.1, false, false)?;
             self.is_too_big(memory, is_big, crashes, undefined)?;
         }
         if matches!(big, Big::CrashesS | Big::UndefinedS | Big::UndefinedBoth) {
@@ -1123,7 +1097,7 @@ impl<'a> Machine<'a> {
             b = self.null(memory, b)?.map_or(b, Atom::Num);
             // Something like C's `SIG_IGN`, which is 1 and no function at all
             if let (Atom::Handed(source), Atom::Num(one)) | (Atom::Num(one), Atom::Handed(source)) = (a, b)
-                && self.unit(self.about(source).unit).raw_addresses && self.terms.value(one) != Some(0) {
+                && self.eyes.here(self.about(source).unit).raw_addresses() && self.terms.value(one) != Some(0) {
                 return Ok(Atom::Num(self.anything(memory, 1)));
             }
         }
@@ -1144,8 +1118,8 @@ impl<'a> Machine<'a> {
                         let same = self.terms.equal(at, other_at);
                         if op == Compare::Equal { same } else { self.terms.not(same) }
                     }
-                    Compare::LessU | Compare::LessS => self.is_before(memory, one, at, other_at, false)?,
-                    Compare::AtMostU | Compare::AtMostS => self.is_before(memory, one, at, other_at, true)?,
+                    Compare::LessU | Compare::AtMostU => self.is_before(memory, one, at, other_at, op == Compare::AtMostU, false)?,
+                    Compare::LessS | Compare::AtMostS => self.is_before(memory, one, at, other_at, op == Compare::AtMostS, true)?,
                 };
                 return Ok(Atom::Num(result));
             }
@@ -1209,7 +1183,11 @@ impl<'a> Machine<'a> {
             return Ok(a);
         }
         let Some(a) = self.number(memory, a)? else { return Ok(Atom::Junk) };
-        let (Kind::Num(bits) | Kind::Float(bits)) = *into else { return give_up("turns something into something odd") };
+        let bits = match *into {
+            Kind::Num(bits) | Kind::Float(bits) => bits,
+            Kind::Address => 64,
+            Kind::Nothing | Kind::Many(..) => return give_up("turns something into something odd"),
+        };
         let op = match how {
             Turn::Cut | Turn::WiderU | Turn::WiderS => return Ok(Atom::Num(self.terms.resize(a, bits, how == Turn::WiderS))),
             Turn::ToNumU => FloatOp::ToU,
@@ -1217,7 +1195,7 @@ impl<'a> Machine<'a> {
             Turn::FromNumU => FloatOp::FromU,
             Turn::FromNumS => FloatOp::FromS,
             Turn::ToFloat if self.terms.width(a) != bits => FloatOp::ToFloat,
-            Turn::ToFloat | Turn::Same => return Ok(Atom::Num(a)),
+            Turn::ToFloat | Turn::Same | Turn::GetsOut | Turn::GetsRead => return Ok(Atom::Num(a)),
         };
         Ok(Atom::Num(if op == FloatOp::ToFloat { self.terms.float(op, bits, &[a]) } else { self.terms.make(Op::Float(op), bits, &[a]) }))
     }
@@ -1274,7 +1252,7 @@ impl<'a> Machine<'a> {
                 };
                 return self.give(path, value, until);
             }
-            End::Crash(_) => return Err(Stop::Crash),
+            End::Crash(..) => return Err(Stop::Crash),
             End::Never => return Err(Stop::Undefined("may get to a place that it's never supposed to reach".into())),
         }
         Ok(Next::Goes)
@@ -1286,9 +1264,9 @@ impl<'a> Machine<'a> {
             values.push(self.val(path, one)?);
         }
         let frame = path.frames.last_mut().unwrap();
-        let unit = frame.unit.clone();
+        let body = frame.body.clone();
         (frame.block, frame.step) = (jump.to, 0);
-        for ((reg, _), value) in std::iter::zip(&function(&unit, frame.fun).blocks[jump.to as usize].params, values) {
+        for ((reg, _), value) in std::iter::zip(&body.blocks[jump.to as usize].params, values) {
             self.set(path, *reg, value);
         }
         Ok(())
@@ -1335,7 +1313,7 @@ impl<'a> Machine<'a> {
     fn call(&mut self, path: &mut Path, to: Option<Reg>, kind: &Kind, who: &Who, (args, kinds): (Vec<Value>, &[(Val, Kind)]), if_crash: Option<&Jump>) -> Res<Next> {
         let unit = path.frames.last().unwrap().fun.0;
         let (target, name, code) = match who {
-            Who::Known(name) => (self.target(unit, *name), self.unit(unit).name(*name).clone(), None),
+            Who::Known(name) => (self.eyes.target(unit, *name), self.eyes.here(unit).name(*name).clone(), None),
             Who::Value(val) => match self.atom_of(path, val)? {
                 Atom::Code(at) => (self.codes[at as usize].target, self.codes[at as usize].name.clone(), Some(at)),
                 Atom::Junk => return give_up("calls something that was never set"),
@@ -1344,13 +1322,16 @@ impl<'a> Machine<'a> {
                     self.checks.has_unseen = true;
                     return self.unseen(path, None, to, kind, &args, if_crash);
                 }
-                _ => return give_up("calls an address that nobody knows"),
+                _ => {
+                    self.has_lost_call = true;
+                    return give_up("calls an address that nobody knows");
+                }
             },
         };
         let mut target = target;
         if let Target::Fun(fun) = target {
-            let is_ours = function(&self.unit(fun.0), fun).is_ours;
-            if self.checks.has_rules(fun) {
+            let is_ours = self.eyes.function(fun).is_ours;
+            if self.eyes.rules(fun).is_some() {
                 self.called(path, fun, code, &args)?;
             }
             if is_ours && self.plan.by_lines.contains(&fun) {
@@ -1373,24 +1354,24 @@ impl<'a> Machine<'a> {
             }
         }
         if let Target::Fun(fun) = target
-            && self.program.starts.contains(&fun)
+            && self.eyes.is_start(fun)
         {
             if path.started.contains(&fun) || path.frames.iter().any(|one| one.fun == fun) {
                 // It's over, or it has led here
                 self.pass_by(path, None, Value::One(Atom::Junk));
                 return Ok(Next::Goes);
             }
-            if self.example.is_none() || self.starts_are_over() || self.program.is_done(fun) {
+            if self.example.is_none() || self.starts_are_over() || self.eyes.view.is_done(fun) {
                 return self.begins(path, fun, if_crash);
             }
             // In an example, it's the first time that somebody needs it
             Rc::make_mut(&mut path.started).push(fun);
         }
         // A function of the project may have the name of one in the library, and then it's still itself
-        let is_ours = matches!(target, Target::Fun(fun) if self.program.has(target) && function(&self.unit(fun.0), fun).is_ours);
-        let known = self.program.outside(&name).filter(|_| !is_ours).map(|one| (one.does.clone(), one.needs));
-        if let Some((_, needs)) = known.as_ref().filter(|one| one.0 != Does::Crashes && !self.is_said(path))
-            && self.uses(path, *needs)
+        let is_ours = matches!(target, Target::Fun(fun) if !self.eyes.is_fetched(target) && self.eyes.function(fun).is_ours);
+        let known = self.eyes.view.outside(&name).filter(|_| !is_ours).cloned();
+        if let Some(known) = known.as_ref().filter(|one| one.does != Does::Crashes && !self.is_said(path))
+            && self.uses(path, known.needs)
         {
             return Ok(Next::Ends);
         }
@@ -1399,11 +1380,21 @@ impl<'a> Machine<'a> {
             self.pass_by(path, to, junk(kind));
             return Ok(Next::Goes);
         }
-        match known.map(|one| one.0) {
-            Some(Does::Anything) | None => {}
-            Some(does) => return self.does(path, &does, to, kind, args, if_crash),
+        match known {
+            Some(Outside { does: Does::Anything, .. }) | None => {}
+            Some(known) => {
+                // It may change nothing itself, but it can still call what it's handed
+                if known.calls_handed() || matches!(known.does, Does::Crashes | Does::Ends | Does::Answers | Does::Nothing | Does::Undefined) {
+                    self.handed_away(path, None, &args);
+                }
+                // In an example, the others may as well do nothing. That's a real run, too
+                if lets_others_write(&name, &known) && self.example.is_none() {
+                    self.others_change(&mut path.memory, None)?;
+                }
+                return self.does(path, &known.does, to, kind, args, if_crash);
+            }
         }
-        if target == Target::Outside && let Some(found) = self.fetched(&name) {
+        if target == Target::Outside && self.eyes.view.is_followed(&name) && let Some(found) = self.eyes.fetch(&name) {
             target = found;
         }
         self.checks.has_unseen |= !is_known && target == Target::Outside;
@@ -1414,7 +1405,7 @@ impl<'a> Machine<'a> {
             return self.unseen(path, Some(fun), to, kind, &args, if_crash);
         }
         if self.example.is_none() && path.frames.iter().filter(|one| one.fun == fun).count() > MOST_SAME {
-            let is_ours = function(&self.unit(fun.0), fun).is_ours;
+            let is_ours = self.eyes.function(fun).is_ours;
             self.again = Some(if is_ours { Again::ByLines(fun) } else { Again::Skip(fun) });
             return give_up("calls itself again and again");
         }
@@ -1427,14 +1418,13 @@ impl<'a> Machine<'a> {
 
     /// Whoever takes a function for one of another type looks for its inputs or its answer where they aren't.
     fn fits_call(&mut self, fun: Fun, answer: &Kind, args: &[(Val, Kind)]) -> Res<()> {
-        let unit = self.unit(fun.0);
-        let function = function(&unit, fun);
+        let function = self.eyes.function(fun);
         let gives = self.gives.entry(fun).or_insert_with(|| function.gives());
         let fits = function.params.len() == args.len() && std::iter::zip(&function.params, args).all(|((_, one), (_, other))| one.is_like(other));
         match gives {
             Some(gives) if !fits || !gives.is_like(answer) || *gives == Kind::Nothing && *answer != Kind::Nothing => Err(Stop::Undefined("calls something in another way than it's written".into())),
             // Nearly every machine gets along with that
-            Some(gives) if unit.raw_addresses && *gives != Kind::Nothing && *answer == Kind::Nothing => give_up("calls something as if it gave nothing"),
+            Some(gives) if function.here.raw_addresses() && *gives != Kind::Nothing && *answer == Kind::Nothing => give_up("calls something as if it gave nothing"),
             None if !fits => Err(Stop::Undefined("calls something in another way than it's written".into())),
             _ => Ok(()),
         }
@@ -1451,7 +1441,7 @@ impl<'a> Machine<'a> {
     /// Something needs this start to be over. Maybe it was long ago, and others have changed since then what it has written. Or it runs now. Nobody
     /// looks into it here: only what's so in both cases is known afterwards.
     fn begins(&mut self, path: &mut Path, fun: Fun, if_crash: Option<&Jump>) -> Res<Next> {
-        let start = self.program.start(fun);
+        let start = self.eyes.view.start(fun);
         self.checks.has_unseen |= start.is_open || !start.is_seen && self.checks.forbids(start.needs);
         if !self.starts_are_over() && self.uses(path, start.needs) {
             return Ok(Next::Ends);
@@ -1501,10 +1491,6 @@ impl<'a> Machine<'a> {
             _ => give_up("calls something in an odd way"),
         };
         let null = Value::One(Atom::Num(self.terms.number(0, 64)));
-        if !matches!(does, Does::Anything | Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. } | Does::ComparesBytes) {
-            // It may change nothing, but it can still call what it's handed
-            self.handed_away(path, None, &args);
-        }
         let value = match *does {
             Does::Anything => return self.unseen(path, None, to, kind, &args, if_crash),
             Does::Crashes => {
@@ -1517,7 +1503,13 @@ impl<'a> Machine<'a> {
                 return Ok(Next::Ends);
             }
             Does::Answers if self.may_crash(path, if_crash)? => return self.crash_here(path, if_crash),
-            Does::Answers => self.any_value(&mut path.memory, kind),
+            Does::Answers => {
+                // An address that comes out can lead to what went in
+                if !matches!(kind, Kind::Nothing | Kind::Num(_) | Kind::Float(_)) {
+                    self.hold(&mut path.memory, &pieces_of(&args))?;
+                }
+                self.any_value(&mut path.memory, kind)
+            }
             Does::Nothing => junk(kind),
             Does::Undefined => return Err(Stop::Undefined("calls something that nobody may ever call".into())),
             Does::Room { may_fail: true, .. } | Does::Resizes { may_fail: true, .. } if self.example.is_none() && self.either(&mut path.memory)? => null,
@@ -1584,7 +1576,7 @@ impl<'a> Machine<'a> {
         for at in (0..size).rev() {
             let mut both = [self.terms.no(); 2];
             for (to, from) in std::iter::zip(&mut both, [a, b]) {
-                let from = self.further(from, at);
+                let from = self.further(memory, from, at)?;
                 let Value::One(byte) = self.load(memory, from, &Kind::Num(8), false)? else { return give_up("compares something odd") };
                 let Some(byte) = self.number(memory, byte)? else { return give_up("compares something that was never set") };
                 *to = byte;
@@ -1599,43 +1591,42 @@ impl<'a> Machine<'a> {
     /// Something that nobody looks into. It can give anything that fits its type, and change everything that it's handed.
     fn unseen(&mut self, path: &mut Path, fun: Option<Fun>, to: Option<Reg>, kind: &Kind, args: &[Value], if_crash: Option<&Jump>) -> Res<Next> {
         self.checks.has_unseen |= fun.is_some();
-        let unit = fun.map(|one| self.unit(one.0));
-        let known = std::iter::zip(&unit, fun).map(|(unit, fun)| function(unit, fun)).next();
-        if self.may_crash(path, if_crash)? {
-            self.handed_away(path, fun, args);
-            let pieces = pieces_of(args);
-            self.let_go(&mut path.memory, &pieces)?;
-            self.others_change(&mut path.memory, None)?;
-            return self.crash_here(path, if_crash);
-        }
-        self.handed_away(path, fun, args);
+        let known = fun.map(|one| self.eyes.function(one));
+        let does_crash = self.may_crash(path, if_crash)?;
         // What it can't change stays as it is
         let mut is_kept = vec![false; args.len()];
         let mut answer_at = None;
-        if let (Some(unit), Some(function), Some(Ok(inputs))) = (&unit, known, known.map(|one| &one.inputs)) {
+        if let Some(function) = &known && let Ok(inputs) = &function.inputs {
             let mut is_input = vec![false; args.len()];
             for input in inputs {
-                let is_plain = is_plain(unit, input.ty, false, &mut vec![]);
+                let is_plain = is_plain(&function.here, input.ty, false, &mut vec![]);
                 for part in &input.parts {
                     let (Part::Loaded(at, _) | Part::Address(at)) = *part;
-                    (is_input[at as usize], is_kept[at as usize]) = (true, is_plain);
+                    (is_input[at as usize], is_kept[at as usize]) = (true, is_plain && !self.leads_by_number(&path.memory, &function.here, input.ty, part, &args[at as usize]));
                 }
             }
             if function.answer.is_some() {
                 answer_at = is_input.iter().position(|one| !one);
             }
         }
-        let gone: Vec<Value> = args.iter().enumerate().filter(|one| !is_kept[one.0] && Some(one.0) != answer_at).map(|one| one.1.clone()).collect();
+        let gone = |has_answer: bool| args.iter().enumerate().filter(|one| !is_kept[one.0] && (has_answer || Some(one.0) != answer_at)).map(|one| one.1.clone()).collect::<Vec<Value>>();
+        self.handed_away(path, fun, &gone(true));
+        if does_crash {
+            self.let_go(&mut path.memory, &pieces_of(&gone(true)))?;
+            self.others_change(&mut path.memory, None)?;
+            return self.crash_here(path, if_crash);
+        }
+        let gone = gone(false);
         let held = self.let_go(&mut path.memory, &pieces_of(&gone))?;
         self.others_change(&mut path.memory, None)?;
         if fun.is_none() {
             held.into_iter().for_each(|one| self.counts_as_set(&mut path.memory, one));
         }
         let mut value = None;
-        if let (Some(fun), Some(function), Some(unit)) = (fun, known, &unit) && let Some(ty) = function.answer {
+        if let (Some(fun), Some(function)) = (fun, &known) && let Some(ty) = function.answer {
             // Its type says what it can be
             let source = self.unknown(&mut path.memory, fun.0, ty);
-            let size = unit.size_of(ty);
+            let size = function.here.size_of(ty);
             if let Some(Value::One(Atom::Ptr(obj, at))) = answer_at.map(|at| &args[at]) {
                 self.within(&mut path.memory, *obj, *at, size)?;
                 self.write(&mut path.memory, *obj, *at, size, vec![Piece { at: 0, size, val: Atom::Later(source) }])?;
@@ -1655,6 +1646,73 @@ impl<'a> Machine<'a> {
         Ok(Next::Goes)
     }
 
+    /// Is there an address in there where the type says that there's a number? Then the type says nothing about what it leads to.
+    fn leads_by_number(&self, memory: &Memory, here: &Here, ty: TypeId, part: &Part, arg: &Value) -> bool {
+        self.any_behind(memory, here, ty, part, arg, &mut |one, leaf| {
+            let leads = match one.val {
+                Atom::Later(source) => matches!(self.eyes.here(self.about(source).unit).types()[self.about(source).ty as usize], Type::Address { .. } | Type::List { .. } | Type::Code),
+                other => self.leads_on(other),
+            };
+            leads && match leaf {
+                Leaf::Number { .. } => true,
+                // Calculated, so nobody knows what stands where that leads
+                Leaf::Address => matches!(one.val, Atom::Num(_)),
+                Leaf::Code => false,
+            }
+        })
+    }
+
+    /// Is there something in there that was never set, where the type says that it's one of a few? Whoever takes the type's word for it is wrong then.
+    pub fn has_unset(&self, memory: &Memory, here: &Here, ty: TypeId, part: &Part, arg: &Value) -> bool {
+        self.any_behind(memory, here, ty, part, arg, &mut |one, leaf| self.is_junk(one) && matches!(leaf, Leaf::Number { is_any: false, is_sure: true } | Leaf::Address))
+    }
+
+    /// Goes through all that somebody gets with this input, and looks at each piece with what the type says about that place.
+    fn any_behind(&self, memory: &Memory, here: &Here, ty: TypeId, part: &Part, arg: &Value, is_it: &mut impl FnMut(&Piece, Leaf) -> bool) -> bool {
+        let mut todo: Vec<(TypeId, bool, Vec<Piece>)> = vec![];
+        let mut seen = FxHashSet::default();
+        // What lies there, counted from the beginning of this value, or of each one if there are many
+        let mut lies_at = |todo: &mut Vec<(TypeId, bool, Vec<Piece>)>, one: Atom, ty: TypeId, is_many: bool| {
+            let Atom::Ptr(obj, at) = one else { return };
+            let Ok(object) = self.object(memory, obj) else { return };
+            if !seen.insert((obj, ty)) {
+                return;
+            }
+            let start = self.terms.value(at).unwrap_or(0) as u64;
+            let mut all: Vec<Piece> = memory.may_stand(object, start, u64::MAX).into_iter().map(|one| Piece { at: one.at.max(start) - start, size: one.end() - one.at.max(start), val: one.val }).collect();
+            if object.rest == Rest::Unset {
+                let end = self.terms.value(object.size).map_or(0, |one| one as u64).saturating_sub(start);
+                let mut next = 0;
+                for (at, last) in object.pieces.iter().filter(|one| one.end() > start).map(|one| (one.at.max(start) - start, one.end() - start)).chain([(end, end)]).collect::<Vec<_>>() {
+                    all.extend((next < at).then_some(Piece { at: next, size: at - next, val: Atom::Junk }));
+                    next = next.max(last);
+                }
+            }
+            todo.push((ty, is_many, all));
+        };
+        match *part {
+            Part::Address(_) => pieces_of(std::slice::from_ref(arg)).iter().for_each(|one| lies_at(&mut todo, one.val, ty, false)),
+            Part::Loaded(_, from) => todo.push((ty, false, pieces_of(std::slice::from_ref(arg)).into_iter().map(|one| Piece { at: one.at + from, ..one }).collect())),
+        }
+        while let Some((ty, is_many, pieces)) = todo.pop() {
+            let stride = here.size_of(ty);
+            for one in pieces {
+                let (from, to) = if !is_many || stride == 0 { (one.at, one.end()) } else if one.size >= stride { (0, stride) } else { (one.at % stride, one.at % stride + one.size) };
+                let mut is_found = false;
+                leaves(here, ty, (from, to), true, &mut |leaf, inner| {
+                    is_found |= is_it(&one, leaf);
+                    if let Some((ty, is_many)) = inner {
+                        lies_at(&mut todo, one.val, ty, is_many);
+                    }
+                });
+                if is_found {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Nobody knows whether it crashes. That only matters if somebody notices: this function, or one that has called it with somewhere to go then.
     fn may_crash(&mut self, path: &mut Path, if_crash: Option<&Jump>) -> Res<bool> {
         if self.example.is_some() {
@@ -1671,22 +1729,40 @@ impl<'a> Machine<'a> {
         if self.example.is_some() {
             return;
         }
-        let codes = self.codes_in(memory, pieces);
-        self.checks.gone.extend(codes);
+        for one in self.all_behind(memory, pieces) {
+            match one {
+                Atom::Code(at) => self.checks.gone.push(at),
+                // Whoever has handed that in answers for it
+                Atom::Handed(_) => {}
+                Atom::Num(_) | Atom::Ptr(..) | Atom::Later(_) | Atom::Junk => {}
+            }
+        }
     }
 
-    /// The functions that a value leads to.
-    pub fn codes_in(&self, memory: &Memory, pieces: &[Piece]) -> Vec<u32> {
-        let (mut found, mut seen, mut todo) = (vec![], FxHashSet::default(), pieces.to_vec());
+    /// A step can't go on with this one: what comes out is a number that nobody knows, or nothing at all. So it's as if somebody else had got it, and every
+    /// step that makes something else out of a function or an address has to come by here. Only what becomes a number doesn't, because the number still says
+    /// where that was, see `objects_in` and `codes_in`.
+    pub fn lose_one(&mut self, memory: &mut Memory, one: Atom) -> Res<()> {
+        self.hold(memory, &[Piece { at: 0, size: 8, val: one }]).map(|_| ())
+    }
+
+    /// The functions and objects that somebody can get to who has these values, and what nobody has looked into yet.
+    pub fn all_behind(&self, memory: &Memory, pieces: &[Piece]) -> Vec<Atom> {
+        let (mut found, mut seen, mut todo) = (vec![], FxHashSet::default(), memory.in_these(pieces));
         while let Some(one) = todo.pop() {
+            work::spend(1);
             match one.val {
-                Atom::Code(at) => found.push(at),
-                Atom::Ptr(obj, _) if seen.insert(obj) => {
-                    if let Ok(object) = self.object(memory, obj) {
-                        todo.extend(&object.pieces);
+                Atom::Num(_) | Atom::Ptr(..) => {
+                    found.extend(self.codes_in(one.val).map(Atom::Code));
+                    for obj in self.objects_in(one.val) {
+                        if seen.insert(obj) {
+                            found.push(Atom::Ptr(obj, self.terms.yes()));
+                            todo.extend(self.object(memory, obj).into_iter().flat_map(|one| memory.content(one)));
+                        }
                     }
                 }
-                _ => {}
+                Atom::Code(_) | Atom::Handed(_) | Atom::Later(_) => found.push(one.val),
+                Atom::Junk => {}
             }
         }
         found
@@ -1723,20 +1799,79 @@ pub fn pieces_of(values: &[Value]) -> Vec<Piece> {
     found
 }
 
+/// What a type says about a place.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Leaf {
+    /// `is_any`: all numbers with so many bits are fine. `is_sure`: it's always there, and not only in one of several cases.
+    Number { is_any: bool, is_sure: bool },
+    Address,
+    Code,
+}
+
+/// Everything that the type has between these two places. With an address, also what it leads to, and whether there are many of them.
+pub fn leaves(here: &Here, ty: TypeId, (from, to): (u64, u64), is_sure: bool, see: &mut dyn FnMut(Leaf, Option<(TypeId, bool)>)) {
+    work::spend(1);
+    if from >= to || from >= here.size_of(ty) {
+        return;
+    }
+    let inside = |at: u64| (from.saturating_sub(at), to.saturating_sub(at));
+    match &here.types()[ty as usize] {
+        Type::Num { only, .. } => see(Leaf::Number { is_any: only.is_none(), is_sure }, None),
+        Type::Float { .. } | Type::Unknown { .. } => see(Leaf::Number { is_any: true, is_sure }, None),
+        Type::Address { to, .. } => see(Leaf::Address, Some((*to, false))),
+        Type::List { address_at, item, .. } => {
+            let is_there = from < address_at + 8 && *address_at < to;
+            see(if is_there { Leaf::Address } else { Leaf::Number { is_any: true, is_sure } }, is_there.then_some((*item, true)));
+        }
+        Type::Array { item, .. } => {
+            let stride = here.size_of(*item);
+            if stride > 0 {
+                let (first, last) = (from % stride, from % stride + (to - from));
+                leaves(here, *item, if last > stride { (0, stride) } else { (first, last) }, is_sure, see);
+            }
+        }
+        Type::Struct { fields, .. } => fields.iter().filter(|one| one.at < to).for_each(|one| leaves(here, one.ty, inside(one.at), is_sure, see)),
+        Type::Choice { tag_at, tag_bits, cases, .. } => {
+            if from < tag_at + *tag_bits as u64 / 8 && *tag_at < to && cases.iter().all(|one| one.tag.is_some()) {
+                see(Leaf::Number { is_any: false, is_sure }, None);
+            }
+            cases.iter().flat_map(|one| &one.fields).filter(|one| one.at < to).for_each(|one| leaves(here, one.ty, inside(one.at), false, see));
+        }
+        Type::Code => see(Leaf::Code, None),
+    }
+}
+
+/// Is there an address in there that belongs to whoever has the value, and to nobody else? All others are known to others already, by their type.
+pub fn has_own(here: &Here, ty: TypeId) -> bool {
+    let (mut seen, mut todo) = (FxHashSet::from_iter([ty]), vec![ty]);
+    while let Some(one) = todo.pop() {
+        work::spend(1);
+        let mut more = |one: TypeId| if seen.insert(one) { todo.push(one) };
+        match &here.types()[one as usize] {
+            Type::Address { access, .. } | Type::List { access, .. } if *access == Access::Alone => return true,
+            Type::Num { .. } | Type::Float { .. } | Type::Address { .. } | Type::List { .. } | Type::Code | Type::Unknown { .. } => {}
+            Type::Array { item, .. } => more(*item),
+            Type::Struct { fields, .. } => fields.iter().for_each(|one| more(one.ty)),
+            Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).for_each(|one| more(one.ty)),
+        }
+    }
+    false
+}
+
 /// Nothing in it can be changed by who gets it, or leads to something that can. `is_fixed`: it belongs to something that never changes.
-pub fn is_plain(unit: &Unit, ty: TypeId, is_fixed: bool, seen: &mut Vec<(TypeId, bool)>) -> bool {
+pub fn is_plain(here: &Here, ty: TypeId, is_fixed: bool, seen: &mut Vec<(TypeId, bool)>) -> bool {
     if seen.contains(&(ty, is_fixed)) {
         return true;
     }
     seen.push((ty, is_fixed));
     let is_fixed_there = |access: Access| access == Access::Fixed || is_fixed && access == Access::Alone;
-    match &unit.types[ty as usize] {
+    match &here.types()[ty as usize] {
         Type::Num { .. } | Type::Float { .. } => true,
-        Type::Address { to, access, .. } => is_fixed_there(*access) && is_plain(unit, *to, true, seen),
-        Type::List { item, access, .. } => is_fixed_there(*access) && is_plain(unit, *item, true, seen),
-        Type::Array { item, .. } => is_plain(unit, *item, is_fixed, seen),
-        Type::Struct { fields, .. } => fields.iter().all(|one| is_plain(unit, one.ty, is_fixed, seen)),
-        Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).all(|one| is_plain(unit, one.ty, is_fixed, seen)),
+        Type::Address { to, access, .. } => is_fixed_there(*access) && is_plain(here, *to, true, seen),
+        Type::List { item, access, .. } => is_fixed_there(*access) && is_plain(here, *item, true, seen),
+        Type::Array { item, .. } => is_plain(here, *item, is_fixed, seen),
+        Type::Struct { fields, .. } => fields.iter().all(|one| is_plain(here, one.ty, is_fixed, seen)),
+        Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).all(|one| is_plain(here, one.ty, is_fixed, seen)),
         Type::Code => false,
         Type::Unknown { size, .. } => *size == 0,
     }

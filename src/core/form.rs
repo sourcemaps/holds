@@ -55,8 +55,17 @@ pub struct Unit {
     /// Variables without a body here, such as C's `extern int x`. If no unit has one, nobody knows what's in it, and others can change it at any time.
     /// A name that's neither in here nor has a body counts as a function.
     pub outer: Vec<Outer>,
+    /// Nobody could read what the compiler says about this file. Then nothing else is in here, and whoever asks for the answers hears why.
+    pub unread: Option<Unread>,
     /// The places of the names in `symbols`. Only `symbol` needs it, and it can stay empty.
     pub index: FxHashMap<Text, SymId>,
+}
+
+/// `file`: as in `Listed::file`, or "" if it belongs to somebody else.
+#[derive(Clone, Hash, Debug, Default, PartialEq)]
+pub struct Unread {
+    pub file: Text,
+    pub why: Text,
 }
 
 /// A name that something in this unit has or mentions.
@@ -100,6 +109,9 @@ pub struct Function {
     pub registers: u32,
     /// It begins with block 0.
     pub blocks: Vec<Block>,
+    /// Numbers that only get looked at, and never lead back: a check that the compiler has put in makes one of an address (clang's `!nosanitize`), or Rust's own library does (`addr()`). By the rules of C and Rust, nobody may
+    /// get to something by such a number. Every other number that's made of an address makes that one known to everybody (`Rooms::becomes_number`). Only for the search, and in doubt it isn't in here.
+    pub looks: Vec<Reg>,
 }
 
 /// What a register can hold.
@@ -148,6 +160,8 @@ pub struct Step {
 }
 
 pub const CAUGHT: &str = "is what a crash brings along";
+/// The same for an error that the language makes itself: there's nothing in it that anybody could call.
+pub const OWN_ERROR: &str = "is an error that the language makes itself";
 
 #[derive(Clone, Hash, Debug)]
 pub enum What {
@@ -170,18 +184,21 @@ pub enum What {
     /// Undefined for anything but the beginning of a room that isn't local.
     Free { at: Val },
     /// `to = from + plus + sum of (number * scale)`. It has to stay inside of the same room, or the address is no good for anything.
-    Move { to: Reg, from: Val, plus: i64, by: Vec<(Val, i64)> },
+    /// `within`: all that's in `by` moves it less than so many bytes further, and never back. 0: nobody says so. Whoever proves something may not count on it.
+    Move { to: Reg, from: Val, plus: i64, by: Vec<(Val, i64)>, within: u64 },
     /// `null_crashes`: reading from the address 0 ends in a crash. Otherwise that's undefined, as is any address outside of a room.
     /// A single bit comes as a whole byte from memory. It's a `bool` there, so it's undefined if that byte is neither 0 nor 1.
-    Load { to: Reg, kind: Kind, at: Val, null_crashes: bool },
-    Store { kind: Kind, val: Val, at: Val, null_crashes: bool },
+    /// `is_head`: what lies there says of which class an object of Java or .NET is. It gets written when the object is made, only by a step that says this as well, and by the rules of
+    /// the language nobody ever changes it. So whoever reads it with a step that says so finds what was written there first, whoever else has the object.
+    Load { to: Reg, kind: Kind, at: Val, null_crashes: bool, is_head: bool },
+    Store { kind: Kind, val: Val, at: Val, null_crashes: bool, is_head: bool },
     /// `is_apart`: it's undefined if one lies partly over the other, as with `memcpy`. Otherwise it goes as if everything got read first.
     Copy { to: Val, from: Val, size: Val, is_apart: bool },
     Fill { at: Val, byte: Val, size: Val },
     /// If the called function crashes, it goes on at `if_crash`. Without that, the crash goes on to whoever called this function.
     Call { to: Option<Reg>, kind: Kind, who: Who, args: Vec<(Val, Kind)>, if_crash: Option<Jump> },
     /// Something that this form has no words for. `is_harmless`: it does nothing but give a value. Otherwise it may do anything at all.
-    /// With `CAUGHT` as the reason, it's what a crash brings along for whoever catches it.
+    /// With `CAUGHT` as the reason, it's what a crash brings along for whoever catches it, and with `OWN_ERROR`, it's one that nobody has made.
     Unknown { to: Option<Reg>, kind: Kind, why: Text, is_harmless: bool },
     /// The program relies on this being true. If it isn't, that's undefined. A `Val::Unknown` says that nobody knows whether it's so: from here on nothing
     /// is proven, and that's why. An input for which the program really does the wrong thing is still a mistake.
@@ -295,12 +312,29 @@ pub enum Turn {
     ToFloat,
     /// The same bits, read in another way: also between numbers and addresses.
     Same,
+    /// It stays what it is, and some instruction got it that this form has no words for. So whatever comes out of that can lead there, and nobody follows it.
+    GetsOut,
+    /// The same for what stands behind this address. That instruction only reads there.
+    GetsRead,
 }
 
 #[derive(Clone, Hash, Debug)]
 pub struct Jump {
     pub to: BlockId,
     pub with: Vec<Val>,
+}
+
+/// What goes along with a crash, for whoever catches it.
+#[derive(Clone, Hash, Debug)]
+pub enum Thrown {
+    /// This object.
+    This(Val),
+    /// What came from the call that has crashed.
+    Caught,
+    /// An error that the language makes itself. There's nothing in it that anybody could call.
+    Plain,
+    /// Nothing that isn't known anyway: the program is over, or the call in front of it never comes back, and what that one throws is said there.
+    Nothing,
 }
 
 #[derive(Clone, Hash, Debug)]
@@ -310,7 +344,7 @@ pub enum End {
     Switch { on: Val, bits: u8, cases: Vec<(u128, Jump)>, other: Jump },
     Give(Option<Val>),
     /// The function crashes here, or a crash that came from a call goes on. The place says where.
-    Crash(Place),
+    Crash(Place, Thrown),
     /// The compiler was told that it never gets here. If it does, that's undefined.
     Never,
 }

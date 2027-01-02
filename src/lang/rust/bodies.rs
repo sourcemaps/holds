@@ -155,6 +155,37 @@ impl StdBodies {
         StdBodies { sysroot, index, api: OnceLock::new(), state: Mutex::new(State { modules: FxHashMap::default(), units: FxHashMap::default() }), mark }
     }
 
+    /// FOR MEASURING ONLY
+    pub fn measure(&self, to: &Path, outside: &FxHashMap<Text, crate::lang::Outside>) {
+        use crate::core::form::{What, Who};
+        use std::io::Write;
+        let mut out = std::io::BufWriter::new(File::create(to).unwrap());
+        let mut names: Vec<&Text> = outside.keys().collect();
+        names.sort();
+        let (mut todo, mut seen): (Vec<Text>, FxHashSet<Text>) = (names.iter().map(|one| (*one).clone()).collect(), FxHashSet::default());
+        while let Some(name) = todo.pop() {
+            if !seen.insert(name.clone()) { continue }
+            let claim = outside.get(&name).map_or("none".into(), |one| format!("{:?} {:?} {:?} {:?} {}", one.calls, one.has, one.writes, one.does, one.is_alone));
+            let Some(unit) = self.find(&name) else { writeln!(out, "{name}\t{}\t{claim}\tNOBODY\t\t", super::library::shown(&name)).unwrap(); continue };
+            let (mut indirect, mut direct) = (0, std::collections::BTreeSet::new());
+            for fun in &unit.functions {
+                for step in fun.blocks.iter().flat_map(|one| &one.steps) {
+                    match &step.what {
+                        What::Call { who: Who::Value(_), .. } => indirect += 1,
+                        What::Call { who: Who::Known(one), .. } => _ = direct.insert(unit.name(*one).clone()),
+                        _ => {}
+                    }
+                }
+            }
+            let inner: FxHashSet<&Text> = unit.functions.iter().map(|one| unit.name(one.symbol)).collect();
+            let line = self.index.symbols.get(&name).and_then(|loc| { let state = self.state.lock().ok()?; let api = self.api()?; let m = state.modules.get(loc)?.as_ref()?; extract_ir(api, m, &name) });
+            let head = line.as_deref().and_then(|text| text.lines().rev().find(|one| one.starts_with("define "))).unwrap_or("").to_string();
+            let direct: Vec<&str> = direct.iter().filter(|one| !inner.contains(one)).map(|one| &**one).collect();
+            writeln!(out, "{name}\t{}\t{claim}\t{indirect}\t{}\t{head}", super::library::shown(&name), direct.join("|")).unwrap();
+            todo.extend(direct.iter().filter(|one| self.index.symbols.contains_key(**one)).map(|one| (*one).into()));
+        }
+    }
+
     fn api(&self) -> Option<&LlvmApi> {
         self.api.get_or_init(|| LlvmApi::open(&self.sysroot)).as_ref()
     }

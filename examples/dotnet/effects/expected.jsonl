@@ -1,0 +1,22 @@
+{"file": "src/Core.fs", "function": "pureMath", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "readClock", "needs": ["clock"], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "readClockWrong", "needs": ["clock"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "readEnv", "needs": ["environment"], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "readFileWrong", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "printAndWait", "needs": ["prints", "waits"], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "printWrong", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "onlyCrash", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "applyFunc", "needs": [], "open": true, "promise": "open"}
+{"file": "src/Core.fs", "function": "applyCurried", "needs": [], "open": true, "promise": "open"}
+{"file": "src/Core.fs", "function": "mapPure", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "mapClockWrong", "needs": ["clock"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "makeLazyClock", "needs": ["clock"], "open": false, "promise": "open"}
+{"file": "src/Core.fs", "function": "forceLazy", "needs": [], "open": true, "promise": "open"}
+{"file": "src/Core.fs", "function": "makeSeqClock", "needs": ["clock"], "open": false, "promise": "kept"}
+{"file": "src/Core.fs", "function": "withUseDispose", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "mutualEven", "needs": ["files"], "open": false, "promise": "broken"}
+{"file": "src/Core.fs", "function": "runTaskClock", "needs": ["clock"], "open": false, "promise": "broken"}
+{"file": "src/App.fs", "function": "topValueClock", "needs": ["clock"], "open": false, "promise": "broken"}
+{"file": "src/App.fs", "function": "useRandom", "needs": ["random"], "open": false, "promise": "kept"}
+{"file": "src/App.fs", "function": "useReflection", "needs": [], "open": true, "promise": "open"}
+{"file": "src/App.fs", "function": "runProcess", "needs": ["programs"], "open": false, "promise": "broken"}

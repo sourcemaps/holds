@@ -1,0 +1,7 @@
+[package]
+name = "macro_elsewhere"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+mac = { path = "mac" }
+[workspace]

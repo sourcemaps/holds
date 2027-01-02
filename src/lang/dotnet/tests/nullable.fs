@@ -1,0 +1,31 @@
+module Nullable
+let check (x: int) = x < 3
+type Box = { M: Map<int, int -> int> | null }
+type ``My-Type`` = { A: int }
+type ``My Type!`` = { B: int }
+type Rec<'a> = { V: 'a }
+type Holder = { X: ``My-Type`` | null; Y: ``My Type!`` | null; Z: Rec<int -> int> | null; L: list<Rec<Rec<int>>> | null }
+type Never = { C: int }
+//= gives mistake
+// holds: gives 1..=1
+let f (b: Box) : int = match b.M with null -> 99 | _ -> 1
+//= gives mistake
+// holds: gives 1..=1
+let backtick (h: Holder) : int = match h.X with null -> 99 | _ -> 1
+//= gives mistake
+// holds: gives 1..=1
+let punctuation (h: Holder) : int = match h.Y with null -> 99 | _ -> 1
+//= gives mistake
+// holds: gives 1..=1
+let generic (h: Holder) : int = match h.Z with null -> 99 | _ -> 1
+//= gives mistake
+// holds: gives 1..=1
+let nested (h: Holder) : int = match h.L with null -> 99 | _ -> 1
+//= gives ok
+// holds: gives 1..=1
+let never (h: Never) : int = if isNull (box h) then 99 else 1
+type Many = { P: Rec<int>[] | null; Q: string | (* | *) null; R: Rec<Map<int, list<int>>>
+    | null }
+//= gives mistake
+// holds: gives 1..=1
+let lines (m: Many) : int = match m.R with null -> 99 | _ -> 1

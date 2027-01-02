@@ -2,6 +2,7 @@
 //! It's work that counts and not time, so the same question always gets the same answer, on every machine.
 
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::thread::LocalKey;
 
 /// What the proof of one function may do. That's about 0.2 seconds, and most of them need a thousandth of it.
@@ -65,6 +66,21 @@ pub fn within<R>(most: u64, work: impl FnOnce() -> R) -> (R, bool) {
 pub fn quickly<R>(most: u64, work: impl FnOnce() -> R) -> Option<R> {
     let (result, left) = with(&TRIED, most, work);
     (left > 0).then_some(result)
+}
+
+/// Whatever this takes, it's nobody's.
+pub fn uncounted<R>(work: impl FnOnce() -> R) -> R {
+    with(&LEFT, u64::MAX, || with(&TRIED, u64::MAX, work).0).0
+}
+
+/// None: the program broke down over it. In the tests of the program itself that breaks the test: for them it would only look like one more thing that
+/// nobody knows, and such a fault would stay for years.
+pub fn caught<R>(work: impl FnOnce() -> R) -> Option<R> {
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(found) => Some(found),
+        Err(why) if cfg!(test) => resume_unwind(why),
+        Err(_) => None,
+    }
 }
 
 /// It needs something that isn't quick itself.

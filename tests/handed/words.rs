@@ -24,18 +24,19 @@ pub fn environment() -> bool { std::env::var("A").is_ok() }
 pub fn process__set_var() { unsafe { std::env::set_var("A", "b") } }
 pub fn files() -> Option<Vec<u8>> { std::fs::read("a").ok() }
 pub fn files__write() -> bool { std::fs::write("a", b"b").is_ok() }
-// The library has this code only once, for files, programs and the network
-pub fn open__read(a: &mut std::fs::File, b: &mut [u8]) -> bool { a.read(b).is_ok() }
+// The library has this code only once, for files, programs and the network. The type says which it is
+pub fn files__read(a: &mut std::fs::File, b: &mut [u8]) -> bool { a.read(b).is_ok() }
 pub fn files__several(a: &mut std::fs::File, b: &[std::io::IoSlice]) -> bool { a.write_vectored(b).is_ok() }
 pub fn network__several(a: &mut std::net::TcpStream, b: &[std::io::IoSlice]) -> bool { a.write_vectored(b).is_ok() }
 pub fn network__write(a: &mut std::os::unix::net::UnixStream, b: &[u8]) -> bool { a.write(b).is_ok() }
-pub fn open__clone(a: &std::fs::File) -> bool { a.try_clone().is_ok() }
+pub fn files__clone(a: &std::fs::File) -> bool { a.try_clone().is_ok() }
 pub fn network__clone(a: &std::net::TcpStream) -> bool { a.try_clone().is_ok() }
 pub fn files__dir() -> usize { std::fs::read_dir("a").map_or(0, |a| a.count()) }
 pub fn files__exists(a: &std::path::Path) -> bool { a.exists() }
 pub fn files__open() -> std::io::Result<String> { let mut a = String::new(); std::fs::File::open("a")?.read_to_string(&mut a)?; Ok(a) }
 pub fn programs_waits() -> bool { std::process::Command::new("a").status().is_ok() }
 pub fn programs_waits__output() -> Option<Vec<u8>> { std::process::Command::new("a").arg("b").env("c", "d").output().ok().map(|a| a.stdout) }
+pub fn programs__in(a: &mut std::process::ChildStdin, b: &[u8]) -> bool { a.write(b).is_ok() && a.write_all(b).is_ok() && a.flush().is_ok() }
 pub fn programs__out(a: &mut std::process::ChildStdout, b: &mut [u8]) -> bool { a.read(b).is_ok() }
 pub fn programs__outs(a: &mut std::process::ChildStderr, b: &mut [std::io::IoSliceMut]) -> bool { a.read_vectored(b).is_ok() }
 pub fn programs_waits__child() -> bool { std::process::Command::new("a").stdin(std::process::Stdio::piped()).spawn().is_ok_and(|mut a| a.wait().is_ok()) }
@@ -84,9 +85,17 @@ pub fn programs_waits__all(a: std::process::Child) -> bool { a.wait_with_output(
 pub fn nothing__current() -> std::thread::ThreadId { std::thread::current().id() }
 pub fn nothing__yields() { std::thread::yield_now() }
 pub fn waits__park() { std::thread::park() }
-pub fn clock_waits__at_most(a: &std::sync::Condvar, b: &Mutex<u8>) -> bool { a.wait_timeout(b.lock().unwrap(), Duration::from_millis(3)).is_ok() }
-pub fn clock_waits__park() { std::thread::park_timeout(Duration::from_millis(3)) }
-pub fn clock_waits__channel(a: &mpsc::Receiver<u8>) -> bool { a.recv_timeout(Duration::from_millis(3)).is_ok() }
+pub fn waits__at_most(a: &std::sync::Condvar, b: &Mutex<u8>) -> bool { a.wait_timeout(b.lock().unwrap(), Duration::from_millis(3)).is_ok() }
+pub fn waits__park_time() { std::thread::park_timeout(Duration::from_millis(3)) }
+pub fn waits__channel_time(a: &mpsc::Receiver<u8>) -> bool { a.recv_timeout(Duration::from_millis(3)).is_ok() }
+pub fn waits__at_most_while(a: &std::sync::Condvar, b: &Mutex<u8>) -> bool { a.wait_timeout_while(b.lock().unwrap(), Duration::from_millis(3), |a| *a > 3).is_ok() }
+// How long something may take at most is part of waiting, also if the library looks at a clock for it. What time it is isn't
+pub fn network_waits__at_most(a: &std::net::SocketAddr) -> bool { std::net::TcpStream::connect_timeout(a, Duration::from_millis(3)).is_ok() }
+pub fn network__limits(a: &std::net::TcpStream) -> bool { a.set_read_timeout(Some(Duration::from_millis(3))).is_ok() && a.write_timeout().is_ok() }
+pub fn clock_network_waits__both(a: &std::net::SocketAddr) -> bool { let begun = Instant::now(); std::net::TcpStream::connect_timeout(a, Duration::from_millis(3)).is_ok() && begun.elapsed().as_millis() > 1 }
+pub fn clock__handed(a: Option<Instant>) -> Instant { a.unwrap_or_else(Instant::now) }
+pub fn clock__once(a: &std::sync::OnceLock<Instant>) -> Instant { *a.get_or_init(Instant::now) }
+pub fn files__lock(a: &std::fs::File) -> bool { a.sync_all().is_ok() && a.metadata().is_ok_and(|a| a.modified().is_ok()) }
 
 // The same from C. How the system gets there is part of the word: the local time is only `clock`, although it reads a file about the time zone
 use std::ffi::{c_char, c_void};
@@ -113,7 +122,7 @@ pub unsafe fn programs_waits__c_close(a: *mut c_void) -> i32 { unsafe { pclose(a
 pub unsafe fn programs__c_searched(a: *const c_char, b: *const *const c_char) -> i32 { unsafe { execvp(a, b) } }
 pub unsafe fn files_random__c_name(a: *mut c_char) -> i32 { unsafe { mkstemp(a) } }
 pub unsafe fn environment_files_random__c_name(a: *const c_char) -> *mut c_char { unsafe { tempnam(a, a) } }
-pub fn folder__c() -> *mut c_char { unsafe { get_current_dir_name() } }
+pub fn environment_folder__c() -> *mut c_char { unsafe { get_current_dir_name() } }
 pub unsafe fn clock__c_steps(a: *mut c_void) -> i32 { unsafe { clock_getres(0, a) } }
 pub unsafe fn files__c_space(a: *mut c_void) -> i32 { unsafe { fstatvfs(3, a) } }
 pub unsafe fn files__c_place(a: *mut c_void) -> i64 { unsafe { telldir(a) } }

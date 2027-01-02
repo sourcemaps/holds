@@ -1,0 +1,192 @@
+test	function	right	today	lost	number
+a_function_is_followed_wherever_it_goes	capacities: y_collected	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_copied	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_counted	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_extended	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_first	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_half	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_macro	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_number	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_push	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_push_str	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_slice	kept	open	proof	97	1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_slice_moved	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_small	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_smaller	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_str	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_thread	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	capacities: y_vec	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_b_float	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_c_max	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_cannot	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_collected	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_d_fill	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_e_each	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_f_send	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_g_count	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_guard	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_h_lock	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_j_words	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_kind	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_m_sort	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_memory	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_n_many	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_now	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_parse	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_prints	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_resumed	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_resumed1	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_resumed2	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_resumed3	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_resumed4	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_scope	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_texts	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_thread	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_trim	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_twice	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_wraps	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	caught: y_writes	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	fails_not: y_many	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	fails_not: y_row	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	fails_not: y_tiny	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	fails_not: y_wide	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	globals: k_later	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	in_sight: m_beside_gathered	mistake	unsure	alarm	97	1.100 1.101
+a_function_is_followed_wherever_it_goes	in_sight: r_slept	ok	unsure	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	lazy: k_inner	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	lazy: k_w	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	lazy: k_y	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	lost: r_shown	ok	unsure	proof	97	1.100 1.101
+a_function_is_followed_wherever_it_goes	needs: c_shows	needs clock	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	needs: k_counts_text	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	needs: k_fixed	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	needs: k_folds	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	needs: k_number	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	needs: k_sets	kept	open	proof	97	1.85
+a_function_is_followed_wherever_it_goes	needs: k_sorts	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	numbers: k_boxes	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	numbers: k_map	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	numbers: k_shows	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	numbers: k_vec	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	overflows: y_count	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	overflows: y_enumerate	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	overflows: y_zip	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	own: r_caught	ok	unsure	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	parts: k_sine	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	parts: k_text	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	prints: y_calm	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	prints: y_eprintln	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	prints: y_println	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	prints: y_thread	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	prints_hook: y_calm	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: k_contains	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: k_in_no_list	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: k_names	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: k_writes	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: y_channel	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: y_joins	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: y_pushes	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	shared: y_scoped	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	strangers: y_mutex_shown	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	strangers: y_shown	kept	open	proof	97	1.85 1.86
+a_function_is_followed_wherever_it_goes	tables: y_plain	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	tables_calm: y_box	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	tables_calm: y_error	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	tables_calm: y_thread	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_function_is_followed_wherever_it_goes	ways: m_goes_on	mistake	unsure	alarm	97	1.85 1.86
+a_thread_in_a_test_is_known	y_joined	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+binary_generics_and_cfg_reasons	Disk::twice	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+binary_generics_and_cfg_reasons	load	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	hooks_test_c: y_own	kept	open	proof	97	1.85 1.86
+each_program_says_what_its_names_want	room: y_lit	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	room: y_range	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	room: y_slice	kept	open	proof	97	1.97 1.100 1.101
+each_program_says_what_its_names_want	room: y_strings	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	room: y_u32	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	room: y_vec	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	room_more: y_uninit	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_calm: y_print	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_calm: y_print_num	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_calm: y_spawn	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_calm: y_write_num	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_enum: y_print	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_enum: y_text	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_enum: y_to	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	shown_thread: y_spawn	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	waits: y_timeout	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+each_program_says_what_its_names_want	waits: y_while	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	arguments	needs arguments	open	proof	97	1.85 1.86
+every_way_outside_has_its_word	clock_network_waits__both	needs clock network waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	computer	needs computer	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	environment	needs environment	open	proof	97	1.85 1.86
+every_way_outside_has_its_word	files	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__clone	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__dir	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__exists	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__lock	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__open	needs files	open	proof	97	1.85 1.86 1.100 1.101
+every_way_outside_has_its_word	files__read	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__several	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files__write	needs files	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	files_folder__full	needs files folder	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	folder	needs folder	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	folder__absolute	needs folder	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	folder__change	needs folder	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	keyboard	needs keyboard	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	keyboard__lines	needs keyboard	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network__clone	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network__limits	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network__several	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network__udp	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network__write	needs network	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	network_waits__at_most	needs network waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__catch	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__format	kept	open	proof	97	1.85 1.86 1.101
+every_way_outside_has_its_word	nothing__mutex	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__path	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__rw	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__sort	kept	open	proof	97	1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__tree	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	prints	needs prints	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	prints__dbg	needs prints	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	prints__err	needs prints	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	prints__out	needs prints	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	prints_threads_waits__both	needs prints threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	process__set_var	needs process	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__in	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__kill	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__out	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__outs	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__poll	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs__spawn	needs programs	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs_waits	needs programs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs_waits__all	needs programs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs_waits__child	needs programs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs_waits__output	needs programs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	programs_waits__wait	needs programs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	random	needs random	open	proof	97	1.85
+every_way_outside_has_its_word	random__state	needs random	open	proof	97	1.85
+every_way_outside_has_its_word	threads__builder	needs threads	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	threads__spawn	needs threads	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	threads_waits	needs threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	threads_waits__scope	needs threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	threads_waits__scope_only	needs threads waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__at_most	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__at_most_while	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__barrier	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__channel	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__condvar	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__each	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__once	needs waits	open	proof	97	1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	waits__until	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__text	kept	open	proof	126	1.88 1.89 1.90 1.91 1.92 1.93 1.94
+every_way_outside_has_its_word	exit	needs exit	open	proof	126	1.90 1.91 1.92
+memchr_dispatch_is_steady_only_as_dependency	via_dep	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+serving_forgets_the_macros_of_what_is_gone	shared	kept	open	proof	97	1.85 1.86
+what_a_macro_makes_stands_where_it_is_used	src/lib.rs: k_local	kept	open	proof	97	1.85
+what_doesnt_compile_can_install_something	text	kept	open	proof	97	1.85 1.86
+what_hooks_itself_in_counts	hooks: y_with	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+what_only_a_debug_build_does_counts	caught-aborts: y_calm	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+what_only_a_debug_build_does_counts	caught: y_calm	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
+a_variable_of_the_project_is_never_read	one() -> bool { std::env::var("OWN").is_ok() }	kept	open	proof	97	1.85 1.86

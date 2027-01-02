@@ -13,7 +13,7 @@
 //! It's also the example in ADAPTERS.md: `reader` below writes the inner form, and `look` hands everything over.
 
 use super::*;
-use crate::core::form::{Access, Big, Block, BlockId, Compare, End, Function, Global, Input, Jump, Kind, Math, Part, Place, Reg, Shown, Step, Turn, Type, TypeId, Val, What, Who};
+use crate::core::form::{Access, Big, Block, BlockId, Compare, End, Function, Global, Input, Jump, Kind, Math, Part, Place, Reg, Shown, Step, Thrown, Turn, Type, TypeId, Val, What, Who};
 
 pub struct Toy;
 
@@ -28,6 +28,10 @@ impl Language for Toy {
 
     fn project_of(&self, _: &Path) -> Option<PathBuf> {
         None // each file stands alone
+    }
+
+    fn notation(&self) -> plain::Notation {
+        plain::Notation { comment: ("/*", "*/"), is_nested: false, texts: &[("\"", plain::Inside::OneLine)], has_primes: false, goes_on: false }
     }
 
     fn open(&self, root: &Path, _kept: &Path) -> Box<dyn Project> {
@@ -46,7 +50,7 @@ impl Project for ToyProject {
 
 /// What the language's own library does. Whatever isn't in here is open.
 fn library() -> FxHashMap<Text, Outside> {
-    let one = |name: &str, needs: &str, calls_handed, does| (name.into(), Outside { needs: Needs::word(needs).unwrap_or_default(), calls_handed, does, ..Outside::default() });
+    let one = |name: &str, needs: &str, calls_handed, does| (name.into(), Outside { needs: Needs::word(needs).unwrap_or_default(), calls: if calls_handed { Calls::Now } else { Calls::Nobody }, does, ..Outside::quiet() });
     [one("clock", "clock", false, Does::Answers), one("print", "prints", false, Does::Nothing), one("crash", "", false, Does::Crashes), one("each", "", true, Does::Anything), one("tries", "", true, Does::Answers), one("shows", "", true, Does::Nothing)].into_iter().collect()
 }
 
@@ -125,7 +129,7 @@ impl<'a> Reader<'a> {
         self.body(&format!("the start of {name}"), true, 32, |one| {
             let val = one.expression()?;
             kind = one.kind_of(&val);
-            one.step(What::Store { kind: kind.clone(), val, at: Val::Sym(at, 0), null_crashes: false });
+            one.step(What::Store { kind: kind.clone(), val, at: Val::Sym(at, 0), null_crashes: false, is_head: false });
             Ok(Val::Num(0, 32))
         })?;
         let start = self.unit.symbol(&format!("the start of {name}"));
@@ -145,7 +149,7 @@ impl<'a> Reader<'a> {
     fn kept(&mut self, name: &str) -> Option<Val> {
         let kind = self.kept.iter().find(|one| one.0 == name)?.1.clone();
         let (to, at) = (self.register(), self.unit.symbol(name));
-        self.step(What::Load { to, kind: kind.clone(), at: Val::Sym(at, 0), null_crashes: false });
+        self.step(What::Load { to, kind: kind.clone(), at: Val::Sym(at, 0), null_crashes: false, is_head: false });
         if kind == Kind::Address {
             self.new.push(Val::Reg(to));
         }
@@ -252,7 +256,7 @@ impl<'a> Reader<'a> {
         let answer = self.add_type(Type::Num { bits, signed: false, only: None, shown: Shown::Number });
         let symbol = self.unit.symbol(name);
         let (blocks, registers) = (std::mem::take(&mut self.blocks), self.count);
-        self.unit.add_function(Function { symbol, place: Place { file: 0, line: self.line }, is_ours, params, inputs: Ok(inputs), answer: Some(answer), registers, blocks });
+        self.unit.add_function(Function { symbol, place: Place { file: 0, line: self.line }, is_ours, params, inputs: Ok(inputs), answer: Some(answer), registers, blocks, looks: vec![] });
         Ok(())
     }
 
@@ -323,7 +327,7 @@ impl<'a> Reader<'a> {
                 let at = Val::Sym(self.unit.symbol(name), 0);
                 self.need("=")?;
                 let val = self.expression()?;
-                self.step(What::Store { kind: self.kind_of(&val), val, at, null_crashes: false });
+                self.step(What::Store { kind: self.kind_of(&val), val, at, null_crashes: false, is_head: false });
             } else {
                 self.expression()?;
             }
@@ -422,17 +426,17 @@ impl<'a> Reader<'a> {
             ("new", [(val, _)]) => {
                 let to = self.register();
                 self.step(What::Room { to, size: Val::Num(4, 64), align: 4, is_local: false, is_zero: false });
-                self.step(What::Store { kind: NUMBER, val: val.clone(), at: Val::Reg(to), null_crashes: false });
+                self.step(What::Store { kind: NUMBER, val: val.clone(), at: Val::Reg(to), null_crashes: false, is_head: false });
                 self.new.push(Val::Reg(to));
                 return Ok(Val::Reg(to));
             }
             ("get", [(at, _)]) => {
                 let to = self.register();
-                self.step(What::Load { to, kind: NUMBER, at: at.clone(), null_crashes: false });
+                self.step(What::Load { to, kind: NUMBER, at: at.clone(), null_crashes: false, is_head: false });
                 return Ok(Val::Reg(to));
             }
             ("set", [(at, _), (val, _)]) => {
-                self.step(What::Store { kind: NUMBER, val: val.clone(), at: at.clone(), null_crashes: false });
+                self.step(What::Store { kind: NUMBER, val: val.clone(), at: at.clone(), null_crashes: false, is_head: false });
                 return Ok(val.clone());
             }
             ("same", [(a, _), (b, _)]) => {
@@ -460,10 +464,10 @@ impl<'a> Reader<'a> {
         let (yes, no) = (self.block(vec![]), self.block(vec![]));
         self.end(End::If { when: Val::Reg(is_in), yes: Jump { to: yes, with: vec![] }, no: Jump { to: no, with: vec![] } });
         self.now = no;
-        self.end(End::Crash(Place { file: 0, line: self.line }));
+        self.end(End::Crash(Place { file: 0, line: self.line }, Thrown::Plain));
         self.now = yes;
-        self.step(What::Move { to: at, from: Val::Reg(first), plus: 0, by: vec![(Val::Reg(wide), 1)] });
-        self.step(What::Load { to: byte, kind: Kind::Num(8), at: Val::Reg(at), null_crashes: false });
+        self.step(What::Move { to: at, from: Val::Reg(first), plus: 0, by: vec![(Val::Reg(wide), 1)], within: 0 });
+        self.step(What::Load { to: byte, kind: Kind::Num(8), at: Val::Reg(at), null_crashes: false, is_head: false });
         self.step(What::Turn { to, how: Turn::WiderU, from: Kind::Num(8), into: NUMBER, a: Val::Reg(byte) });
         Ok(Val::Reg(to))
     }
@@ -471,7 +475,7 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Big, Compare, Does, End, Function, Global, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Turn, Type, Unit, Val, What, Who};
+    use super::{Big, Calls, Compare, Does, End, Function, Global, Has, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Thrown, Turn, Type, Unit, Val, What, Who, Writes};
     use crate::core::answer::Answer;
     use crate::core::check::{answers, answers_with};
     use crate::core::form::Is;
@@ -692,8 +696,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 What::Room { to: new, size: Val::Num(4, 64), align: 4, is_local: true, is_zero: true },
                 What::Math { to: new + 1, op: Math::And, bits: 32, a: index, b: Val::Num(3, 32), big: Big::Wraps },
                 What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(new + 1) },
-                What::Move { to: new + 3, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 2), 1)] },
-                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false },
+                What::Move { to: new + 3, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 2), 1)], within: 0 },
+                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false, is_head: false },
                 What::Turn { to: new + 5, how: Turn::WiderU, from: Kind::Num(8), into: Kind::Num(32), a: Val::Reg(new + 4) },
             ];
             (steps, Some(Val::Reg(new + 5)))
@@ -737,7 +741,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let turn = What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) };
             let size = size.map_or(Val::Reg(new + 2), |one| Val::Num(one, 64));
             let room = What::Room { to: new, size: Val::Num(100, 64), align: 4, is_local: true, is_zero: true };
-            (vec![room, What::Move { to: new + 1, from: Val::Reg(new), plus: at, by: vec![] }, turn, What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size, is_apart }], None)
+            (vec![room, What::Move { to: new + 1, from: Val::Reg(new), plus: at, by: vec![], within: 0 }, turn, What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size, is_apart }], None)
         });
         assert_eq!(inside(Some(8), 8, true), "Ok");
         assert!(inside(Some(9), 8, true).starts_with("Mistake"));
@@ -764,7 +768,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         // The steps get the address of a room for 400 bytes, `n` with 64 bits, the address `n` numbers further on, and three new registers
         let verdict = |shows_unset: bool, is_zero: bool, at: i64, make: fn(Val, Val, Val, Reg) -> Vec<What>| {
             let mut look = super::look("main.toy", "fn f(n: number 1..90) -> 0..4294967295 = 0");
-            let grows = Outside { does: Does::Resizes { at: 0, size: 1, may_fail: false }, ..Outside::default() };
+            let grows = Outside { does: Does::Resizes { at: 0, size: 1, may_fail: false }, ..Outside::quiet() };
             Arc::get_mut(&mut look.outside).unwrap().insert("grows".into(), grows);
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             unit.shows_unset = shows_unset;
@@ -773,12 +777,12 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 let mut steps = vec![
                     What::Room { to: new, size: Val::Num(400, 64), align: 4, is_local: false, is_zero },
                     What::Turn { to: new + 1, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
-                    What::Move { to: new + 2, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 1), 4)] },
+                    What::Move { to: new + 2, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 1), 4)], within: 0 },
                 ];
                 steps.extend(make(Val::Reg(new), Val::Reg(new + 1), Val::Reg(new + 2), new + 3));
                 let room = if let Some(What::Call { to: Some(to), .. }) = steps.last() { *to } else { new };
-                steps.push(What::Move { to: new + 6, from: Val::Reg(room), plus: at, by: vec![] });
-                steps.push(What::Load { to: new + 7, kind: Kind::Num(32), at: Val::Reg(new + 6), null_crashes: false });
+                steps.push(What::Move { to: new + 6, from: Val::Reg(room), plus: at, by: vec![], within: 0 });
+                steps.push(What::Load { to: new + 7, kind: Kind::Num(32), at: Val::Reg(new + 6), null_crashes: false, is_head: false });
                 (steps, Some(Val::Reg(new + 7)))
             })
         };
@@ -790,8 +794,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             (true, 40, "Ok", |room, n, _, _| vec![What::Fill { at: room, byte: Val::Num(7, 8), size: n }]),
             (true, 40, NEVER_SET, |room, n, _, _| vec![What::Fill { at: room, byte: Val::Undefined(Kind::Num(8)), size: n }]),
             // Somebody writes something somewhere
-            (true, 40, "Ok", |_, _, far, _| vec![What::Store { kind: Kind::Num(32), val: Val::Num(7, 32), at: far, null_crashes: false }]),
-            (true, 40, NEVER_SET, |_, _, far, _| vec![What::Store { kind: Kind::Num(32), val: Val::Undefined(Kind::Num(32)), at: far, null_crashes: false }]),
+            (true, 40, "Ok", |_, _, far, _| vec![What::Store { kind: Kind::Num(32), val: Val::Num(7, 32), at: far, null_crashes: false, is_head: false }]),
+            (true, 40, NEVER_SET, |_, _, far, _| vec![What::Store { kind: Kind::Num(32), val: Val::Undefined(Kind::Num(32)), at: far, null_crashes: false, is_head: false }]),
             // So much of another room that nobody has set
             (true, 40, NEVER_SET, |room, n, _, new| vec![What::Room { to: new, size: Val::Num(100, 64), align: 4, is_local: true, is_zero: false }, What::Copy { to: room, from: Val::Reg(new), size: n, is_apart: true }]),
             // It gets more room, which is unset as well
@@ -915,7 +919,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             said.types.first().map(|one| format!("{:?}", one.verdict)).or(said.promise().map(String::from)).unwrap()
         };
         let calls = |new| What::Call { to: Some(new + 1), kind: Kind::Num(32), who: Who::Value(Val::Reg(new)), args: vec![], if_crash: None };
-        let writes = |new| What::Store { kind: Kind::Num(32), val: Val::Num(7, 32), at: Val::Reg(new), null_crashes: false };
+        let writes = |new| What::Store { kind: Kind::Num(32), val: Val::Num(7, 32), at: Val::Reg(new), null_crashes: false, is_head: false };
         assert_eq!(said("fn caught(by: code, x: number) uses nothing = may(x)", |_, function| Val::Reg(function.params[0].0), calls), "open");
         assert_eq!(said("fn quiet() = 3\nfn caught(x: number) uses nothing = may(x)", |unit, _| Val::Sym(unit.symbol("quiet"), 0), calls), "kept");
         assert_eq!(said("fn loud() = print(3)\nfn caught(x: number) uses nothing = may(x)", |unit, _| Val::Sym(unit.symbol("loud"), 0), calls), "broken");
@@ -950,7 +954,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             }
             let args = if does == "days" { vec![(Val::Num(13, 32), Kind::Num(32))] } else { vec![] };
             let call = What::Call { to: Some(new), kind: Kind::Num(32), who: Who::Known(what), args, if_crash: None };
-            function.blocks.push(Block { params: vec![], steps: vec![Step { place, what: call }], end: End::Crash(place) });
+            function.blocks.push(Block { params: vec![], steps: vec![Step { place, what: call }], end: End::Crash(place, Thrown::Caught) });
             assert_eq!(crate::core::faults::faults(unit), [""; 0]);
             let said = answers(&look).pop().unwrap();
             said.types.first().map(|one| format!("{:?}", one.verdict)).or(said.promise().map(String::from)).unwrap()
@@ -1043,8 +1047,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 room(new + 1, true),
                 What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
                 What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size: Val::Reg(new + 2), is_apart: true },
-                What::Move { to: new + 3, from: Val::Reg(new + 1), plus: at, by: vec![] },
-                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false },
+                What::Move { to: new + 3, from: Val::Reg(new + 1), plus: at, by: vec![], within: 0 },
+                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false, is_head: false },
                 What::Turn { to: new + 5, how: Turn::WiderU, from: Kind::Num(8), into: Kind::Num(32), a: Val::Reg(new + 4) },
             ];
             (steps, Some(Val::Reg(new + 5)))
@@ -1056,12 +1060,12 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let room = |to, size| What::Room { to, size: Val::Num(size, 64), align: 8, is_local: false, is_zero: false };
             let steps = vec![
                 room(new, 8),
-                What::Store { kind: Kind::Num(64), val: Val::Num(0x0808_0808_0808_0808, 64), at: Val::Reg(new), null_crashes: false },
+                What::Store { kind: Kind::Num(64), val: Val::Num(0x0808_0808_0808_0808, 64), at: Val::Reg(new), null_crashes: false, is_head: false },
                 room(new + 1, length),
                 What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
                 What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size: Val::Reg(new + 2), is_apart: true },
-                What::Move { to: new + 3, from: Val::Reg(new + 1), plus: at, by: vec![] },
-                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false },
+                What::Move { to: new + 3, from: Val::Reg(new + 1), plus: at, by: vec![], within: 0 },
+                What::Load { to: new + 4, kind: Kind::Num(8), at: Val::Reg(new + 3), null_crashes: false, is_head: false },
                 What::Turn { to: new + 5, how: Turn::WiderU, from: Kind::Num(8), into: Kind::Num(32), a: Val::Reg(new + 4) },
             ];
             (steps, Some(Val::Reg(new + 5)))
@@ -1078,7 +1082,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 What::Room { to: new + 1, size: Val::Num(16, 64), align: 8, is_local: false, is_zero: false },
                 What::Turn { to: new + 2, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
                 What::Copy { to: Val::Reg(new + 1), from: Val::Reg(new), size: Val::Reg(new + 2), is_apart: true },
-                What::Load { to: new + 3, kind: NUMBER, at: Val::Reg(new + 1), null_crashes: false },
+                What::Load { to: new + 3, kind: NUMBER, at: Val::Reg(new + 1), null_crashes: false, is_head: false },
             ];
             (steps, Some(Val::Reg(new + 3)))
         });
@@ -1120,7 +1124,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let function = Arc::get_mut(&mut look.units[0]).unwrap().functions.iter_mut().find(|one| one.is_ours).unwrap();
             let (first, place) = (function.registers, function.place);
             function.registers += 2;
-            let steps = [What::Unknown { to: Some(first), kind: Kind::Address, why: "".into(), is_harmless: true }, What::Load { to: first + 1, kind: Kind::Num(32), at: Val::Reg(first), null_crashes }];
+            let steps = [What::Unknown { to: Some(first), kind: Kind::Address, why: "".into(), is_harmless: true }, What::Load { to: first + 1, kind: Kind::Num(32), at: Val::Reg(first), null_crashes, is_head: false }];
             function.blocks[0].steps.splice(0..0, steps.map(|what| Step { place, what }));
             let said = format!("{:?}", answers(&look)[0].types[0].verdict);
             assert!(said.starts_with(verdict), "{null_crashes}: {said}");
@@ -1290,8 +1294,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 let steps = vec![
                     What::Room { to: new, size: Val::Num(5, 64), align: 1, is_local: false, is_zero },
                     What::Turn { to: new + 1, how: Turn::WiderU, from: Kind::Num(32), into: Kind::Num(64), a: Val::Reg(function.params[0].0) },
-                    What::Move { to: new + 2, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 1), 1)] },
-                    What::Store { kind: Kind::Num(8), val: Val::Num(0, 8), at: Val::Reg(new + 2), null_crashes: false },
+                    What::Move { to: new + 2, from: Val::Reg(new), plus: 0, by: vec![(Val::Reg(new + 1), 1)], within: 0 },
+                    What::Store { kind: Kind::Num(8), val: Val::Num(0, 8), at: Val::Reg(new + 2), null_crashes: false, is_head: false },
                 ];
                 (steps, None)
             })
@@ -1345,8 +1349,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             };
             with_steps("fn other(a: box) = 1\nfn f(a: box) -> 0..4294967295 = other(a)", change, |function, new| {
                 let mut steps = vec![
-                    What::Move { to: new + 1, from: Val::Reg(function.params[0].0), plus: far, by: vec![] },
-                    What::Load { to: new + 2, kind: Kind::Num(32), at: Val::Reg(new + 1), null_crashes: false },
+                    What::Move { to: new + 1, from: Val::Reg(function.params[0].0), plus: far, by: vec![], within: 0 },
+                    What::Load { to: new + 2, kind: Kind::Num(32), at: Val::Reg(new + 1), null_crashes: false, is_head: false },
                 ];
                 if who == "itself" {
                     steps.insert(0, asks(function, new));
@@ -1416,6 +1420,95 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         assert_eq!(one("fn f(by: code) = each(by)"), "f: nothing / calls something that it's handed / - / ");
     }
 
+    /// The library of a project, with code of its own. Whoever puts 3 into something there calls it with that.
+    const LIBRARY: &str = "fn plus(n: number) = n + 1\nfn asks() = clock()\nfn hidden() = strange(3)\nfn calls(by: code, n: number) = if n < 6 then n else by(n)\nfn twice(by: code) = calls(by, 7) + calls(by, 2)\nfn circle(by: code, n: number) = if n == 0 then by(n) else circle(by, n - 1)\n";
+
+    fn with_library(source: &str, words: &[(&str, Outside)]) -> Look {
+        let mut library = super::look("own.toy", LIBRARY);
+        Arc::get_mut(&mut library.units[0]).unwrap().functions.iter_mut().for_each(|one| one.is_ours = false);
+        let mut look = super::look("main.toy", &format!("fn now(n: number) = clock()\nfn same(n: number) = n * 2\n{source}"));
+        look.troubles.iter().chain(&library.troubles).for_each(|one| panic!("{}: {}", one.line, one.what));
+        look.own = Some(Arc::new(crate::lang::Own { units: library.units, outside: rustc_hash::FxHashMap::default() }));
+        Arc::make_mut(&mut look.outside).extend(words.iter().map(|one| (one.0.into(), one.1.clone())));
+        look
+    }
+
+    /// The table of a language says something about a function of its library, and its code is there as well. Both are true, so only what neither of them knows is open.
+    #[test]
+    fn a_library_with_code_of_its_own() {
+        let needs = |source: &str, words: &[(&str, Outside)]| {
+            let last = answers(&with_library(source, words)).pop().unwrap();
+            format!("{} / {}", last.needs.words().collect::<Vec<_>>().join(" "), last.open.as_deref().unwrap_or("-"))
+        };
+        assert_eq!(needs("fn f() = plus(3)", &[]), " / -");
+        assert_eq!(needs("fn f() = asks()", &[]), "clock / -");
+        assert_eq!(needs("fn f() = calls(same, 7)", &[]), " / -");
+        assert_eq!(needs("fn f() = calls(now, 7)", &[]), "clock / -");
+        assert_eq!(needs("fn f() = twice(now)", &[]), "clock / -");
+        assert_eq!(needs("fn f() = circle(now, 9)", &[]), "clock / -");
+        assert_eq!(needs("fn f(by: code) = calls(by, 7)", &[]), " / calls something that it's handed");
+        assert!(needs("fn f() = hidden()", &[]).contains("`strange`"));
+        // Nobody has looked at it yet, or it says too much: the code knows better
+        let open = || Outside { open: Some("nobody has looked".into()), ..Outside::quiet() };
+        assert_eq!(needs("fn f() = plus(3)", &[("plus", open())]), " / -");
+        assert_eq!(needs("fn f() = calls(now, 7)", &[("calls", open())]), "clock / -");
+        // And the other way round. What the table says it needs, it needs in any case
+        assert_eq!(needs("fn f() = hidden()", &[("hidden", Outside::quiet())]), " / -");
+        assert_eq!(needs("fn f() = plus(3)", &[("plus", Outside { needs: crate::lang::Needs::word("clock").unwrap(), ..Outside::quiet() })]), "clock / -");
+    }
+
+    /// With too many functions that are open by words, nobody looks at their code any more: that takes as much memory again, and a project that large would get no answer at all. What the words know stays.
+    #[test]
+    fn too_many_for_a_second_way() {
+        let (most, open) = (crate::core::needs::MOST_OPEN, Outside { open: Some("nobody has looked".into()), ..Outside::quiet() });
+        let known = |many: usize| {
+            let source: String = (0..many).map(|at| format!("fn f{at}() = plus({at})\n")).collect();
+            let all = answers(&with_library(&source, &[("plus", open.clone())]));
+            (all.len(), all.iter().filter(|one| one.open.is_none()).count())
+        };
+        // `now` and `same` are known in any case
+        assert_eq!(known(most), (most + 2, most + 2));
+        assert_eq!(known(most + 1), (most + 3, 2));
+    }
+
+    /// For the search, a function of the library can go into whoever calls it. It has to stay the same program, and here the prover says whether it is.
+    #[test]
+    fn a_copy_inside_of_its_caller_does_the_same() {
+        let many = std::cell::RefCell::new(vec![]);
+        let verdicts = |source: &str, most: usize, most_in_all: usize| {
+            let look = with_library(source, &[]);
+            let mut all = crate::core::program::Program::new(&look).with_own().unwrap();
+            let last = crate::core::program::Fun(0, look.units[0].functions.len() as u32 - 1);
+            let old = all.unit(0).functions[last.1 as usize].blocks.len();
+            crate::core::within::put_in(&mut all, &[last], &[most, 0], most_in_all);
+            many.borrow_mut().push(all.unit(0).functions[last.1 as usize].blocks.len() - old);
+            // Such a step says that it has come out of the library. Apart from that, it's like any other
+            let units: Vec<Arc<Unit>> = all.units().iter().map(|one| {
+                let mut one = Unit::clone(one);
+                let steps = one.functions.iter_mut().flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps);
+                steps.filter(|one| crate::core::within::is_inside(one)).for_each(|one| one.place.file = 0);
+                Arc::new(one)
+            }).collect();
+            units.iter().for_each(|one| assert_eq!(crate::core::faults::faults(one), [""; 0]));
+            let look = Look { units, own: None, ..look };
+            format!("{:?}", answers(&look).iter().rfind(|one| one.function.contains('f')).unwrap().types.iter().map(|one| &one.verdict).collect::<Vec<_>>())
+        };
+        for (source, want) in [
+            ("fn f(n: number 0..9) -> 0..18 = calls(same, n)", "[Ok]"),
+            ("fn f(n: number 0..9) -> 0..17 = calls(same, n)", "[Mistake(\"n = 9\")]"),
+            ("fn f(n: number 0..9) -> 16..34 = calls(same, n) + twice(same)", "[Ok]"),
+            ("fn f(n: number 0..9) -> 16..33 = calls(same, n) + twice(same)", "[Mistake(\"n = 9\")]"),
+        ] {
+            // As much as there's room for, and that may be only a part of it
+            let found: Vec<String> = (0..80).map(|most| verdicts(source, most, usize::MAX)).collect();
+            assert!(found.iter().all(|one| one == want), "{source}: {found:?}");
+            let sizes = many.take();
+            assert!(sizes[0] == 0 && sizes.is_sorted() && sizes.iter().collect::<std::collections::BTreeSet<_>>().len() > 1, "{source}: {sizes:?}");
+            // If all of them together would be too large, nobody gets anything
+            assert_eq!((verdicts(source, 6000, 3).as_str(), many.take()), (want, vec![0]), "{source}");
+        }
+    }
+
     #[test]
     fn what_nobody_knows_is_never_fine() {
         assert_eq!(one("fn f() -> 0..9 = clock()"), "f: clock / - / - / gives 0..9 = Unsure(\"it may not fit, but no input shows that\")");
@@ -1426,6 +1519,173 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             assert_eq!(last_verdict(&format!("{DAYS}fn f() = {library}(days)")), "Unsure", "{library}");
         }
         assert_eq!(last_verdict(&format!("{DAYS}fn f(by: code) = by(days)")), "Unsure");
+    }
+
+    /// Whoever may call code that nobody knows can change everything, whatever else is said about them. Only a language that says so itself knows better.
+    #[test]
+    fn unknown_code_can_change_everything() {
+        // `n` stays as it is if nobody changes it
+        let verdict = |does: Does, open: bool, calls_handed: bool, does_no_more: bool| {
+            let mut look = super::look("main.toy", "keep n = 3\nfn sets() = do keep n = 4 then 0\nfn f(a: number, b: number) -> 1..1 = do keep n = 1 then do clock(a) then n");
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            unit.globals_stay = true;
+            unit.globals[0].may_get_code = false;
+            let open = open.then(|| "may call what somebody has put there".into());
+            *Arc::make_mut(&mut look.outside).get_mut("clock").unwrap() = Outside { does, open, calls: if calls_handed { Calls::Now } else { Calls::Nobody }, does_no_more, ..Outside::quiet() };
+            answers(&look).last().unwrap().types[0].verdict == crate::core::ask::Verdict::Ok
+        };
+        for does in [Does::Answers, Does::Nothing, Does::Room { size: 0, is_zero: false, may_fail: true }] {
+            assert!(verdict(does.clone(), false, false, false), "{does:?}");
+            for (open, calls_handed) in [(true, false), (false, true), (true, true)] {
+                assert!(!verdict(does.clone(), open, calls_handed, false), "{does:?} {open} {calls_handed}");
+                assert!(verdict(does.clone(), open, calls_handed, true), "{does:?} {open} {calls_handed}");
+            }
+        }
+        assert!(!verdict(Does::Anything, false, false, true));
+    }
+
+    /// A language part fills in each field of `Outside` by itself. If two of them contradict each other, the more careful one counts.
+    #[test]
+    fn an_outside_that_contradicts_itself() {
+        use crate::core::form::{Block, Jump};
+        use crate::core::words::Needs;
+        // All that it says about `f`, if this is what's known about `clock`. `is_caught`: `f` catches all crashes and gives 0
+        let said = |source: &str, clock: Outside, is_caught: bool, gives: Kind| {
+            let mut look = super::look("main.toy", source);
+            assert!(look.troubles.is_empty(), "{source}: {}", look.troubles[0].what);
+            (look.numbers_stay_numbers, look.others_write_any_time) = (true, true);
+            *Arc::make_mut(&mut look.outside).get_mut("clock").unwrap() = clock;
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            unit.globals_stay = true;
+            unit.globals.iter_mut().for_each(|one| one.may_get_code = false);
+            let clock = unit.symbol("clock");
+            for function in &mut unit.functions {
+                let to = function.blocks.len() as u32;
+                for step in function.blocks.iter_mut().flat_map(|one| &mut one.steps) {
+                    if let What::Call { who: Who::Known(name), if_crash, kind, .. } = &mut step.what && *name == clock {
+                        (*if_crash, *kind) = (is_caught.then(|| Jump { to, with: vec![] }), gives.clone());
+                    }
+                }
+                function.blocks.push(Block { params: vec![], steps: vec![], end: End::Give(Some(Val::Num(0, 32))) });
+            }
+            assert_eq!(crate::core::faults::faults(unit), [""; 0]);
+            let said = answers(&look).pop().unwrap();
+            let words: Vec<&str> = said.needs.words().collect();
+            let types: Vec<String> = said.types.iter().map(|one| format!("{:?}", one.verdict).split('(').next().unwrap().to_string()).collect();
+            format!("{} / {} / {}", words.join(" "), said.promise().unwrap_or("-"), types.join(" "))
+        };
+        let of = |does: &Does| Outside { does: does.clone(), ..Outside::quiet() };
+        let calls = |does: &Does| Outside { calls: Calls::Now, ..of(does) };
+        let word = |word: &str| Needs::word(word).unwrap();
+        let (answers, nothing, frees, compares) = (Does::Answers, Does::Nothing, Does::Frees(1), Does::ComparesBytes);
+        let room = Does::Room { size: 1, is_zero: false, may_fail: false };
+        let (number, address) = (Kind::Num(32), Kind::Address);
+
+        // Whoever may run something that nobody here knows can have changed what he's handed
+        let source = "fn g(b: box) = do clock(b, 4, 4) then get(b)\nfn f() -> 1..1 = g(new(1))";
+        for does in [&answers, &nothing, &room] {
+            assert_eq!(said(source, of(does), false, number.clone()), " / - / Ok", "{does:?}");
+            assert_eq!(said(source, calls(does), false, number.clone()), " / - / Unsure", "{does:?}");
+            assert_eq!(said(source, Outside { open: Some("calls something".into()), ..of(does) }, false, number.clone()), " / - / Unsure", "{does:?}");
+        }
+        let source = "fn g(b: box) = do clock(b, new(4), 4) then get(b)\nfn f() -> 1..1 = g(new(1))";
+        assert_eq!(said(source, calls(&compares), false, number.clone()), " / - / Unsure");
+        // It may also call it, with whatever it likes, and that also counts for `does_no_more`
+        for does in [&answers, &nothing, &room, &frees, &compares, &Does::Ends] {
+            for does_no_more in [false, true] {
+                let source = "fn days(m: number 1..12) = m\nfn f() = do clock(new(1), new(2), 4, days) then 0";
+                assert_eq!(said(source, Outside { does_no_more, ..calls(does) }, false, number.clone()), " / - / Unsure", "{does:?} {does_no_more}");
+            }
+        }
+        // While it waits, others have a turn. But nobody has given them the box
+        let source = "keep n = 0\nfn f() -> 1..1 = do keep n = 1 then do clock(1, 4, 4) then n";
+        let own = "fn g(b: box) = do clock(b, 4, 4) then get(b)\nfn f() -> 1..1 = g(new(1))";
+        for does in [&answers, &nothing, &room] {
+            assert_eq!(said(source, of(does), false, number.clone()), " / - / Ok", "{does:?}");
+            assert_eq!(said(source, Outside { waits: true, ..of(does) }, false, number.clone()), " / - / Unsure", "{does:?}");
+            assert_eq!(said(source, Outside { needs: word("waits"), ..of(does) }, false, number.clone()), "waits / - / Unsure", "{does:?}");
+            assert_eq!(said(own, Outside { waits: true, ..of(does) }, false, number.clone()), " / - / Ok", "{does:?}");
+        }
+        // It puts something into its first input. Whoever says `Nothing` says that other steps do that: C's `holds.numbers`
+        let source = "fn g(b: box) = do clock(b, 4, 4) then get(b)\nfn f() -> 1..1 = g(new(1))";
+        for does in [&answers, &room] {
+            assert_eq!(said(source, of(does), false, number.clone()), " / - / Ok", "{does:?}");
+            assert_eq!(said(source, Outside { writes: Writes::Numbers, ..of(does) }, false, number.clone()), " / - / Unsure", "{does:?}");
+        }
+        // What a crash does on the way counts as well: somebody may catch it
+        let source = "fn f() uses nothing = clock()";
+        assert_eq!(said(source, of(&Does::Crashes), true, number.clone()), " / kept / ");
+        assert_eq!(said(source, Outside { needs: word("prints"), ..of(&Does::Crashes) }, true, number.clone()), "prints / broken / ");
+        assert_eq!(said(source, Outside { open: Some("calls something".into()), ..of(&Does::Crashes) }, true, number.clone()), " / open / ");
+        assert_eq!(said("fn f(by: code) uses nothing = clock(by)", calls(&Does::Crashes), true, number.clone()), " / open / ");
+        // It gives what somebody has handed it before, and that's no new room
+        let source = "fn g(b: box) = do each(b) then same(b, clock(1, 4, 4))\nfn f() -> 0..0 = g(new(1))";
+        assert_eq!(said(source, of(&room), false, address.clone()), " / - / Ok");
+        assert_eq!(said(source, Outside { has: Has::Anything, ..of(&room) }, false, address), " / - / Unsure");
+    }
+
+    /// Nobody has said yet what a function of the library does. That's the same as if nobody had heard of it: whoever calls it is open, and nobody knows what it has changed.
+    #[test]
+    fn what_nobody_has_asked_about() {
+        use crate::core::form::Outer;
+        let with = |source: &str, one: Option<Outside>| {
+            let mut look = super::look("main.toy", source);
+            let table = Arc::make_mut(&mut look.outside);
+            table.remove("clock");
+            table.extend(one.map(|one| ("clock".into(), one)));
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            unit.globals_stay = true;
+            unit.globals.iter_mut().for_each(|one| one.may_get_code = false);
+            look
+        };
+        let quiet = || Some(Outside { does: Does::Answers, ..Outside::quiet() });
+        // A call
+        let calls = |one| { let said = answers(&with("fn f() uses nothing = clock()", one)).pop().unwrap(); (said.promise().unwrap_or("-").to_string(), said.open.map_or(String::new(), |one| one.to_string())) };
+        assert_eq!(calls(quiet()).0, "kept");
+        assert_eq!(calls(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::lang::UNASKED)));
+        assert_eq!(calls(None).0, "open");
+        // A proof. What's in `n` may have changed
+        let proves = |one| format!("{:?}", answers(&with("keep n = 3\nfn sets() = do keep n = 4 then 0\nfn f() -> 1..1 = do keep n = 1 then do clock() then n", one)).last().unwrap().types[0].verdict);
+        assert_eq!(proves(quiet()), "Ok");
+        assert_eq!(proves(Some(Outside::unasked())), proves(None));
+        assert!(proves(None).starts_with("Unsure"), "{}", proves(None));
+        // A variable that somebody else has
+        let reads = |one| {
+            let mut look = with("keep n = 3\nfn f() uses nothing = n", one);
+            let unit = Arc::get_mut(&mut look.units[0]).unwrap();
+            let (symbol, n) = (unit.symbol("clock"), unit.symbol("n"));
+            unit.outer.push(Outer { symbol, size: 4, align: 4 });
+            for step in unit.functions.iter_mut().flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps) {
+                if let What::Load { at: Val::Sym(one, _), .. } = &mut step.what && *one == n {
+                    *one = symbol;
+                }
+            }
+            let said = answers(&look).pop().unwrap();
+            (said.promise().unwrap_or("-").to_string(), said.open.map_or(String::new(), |one| one.to_string()))
+        };
+        assert_eq!(reads(quiet()).0, "kept");
+        assert_eq!(reads(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::lang::UNASKED)));
+    }
+
+    /// Whoever says `Answers` doesn't want anybody to look into the body, and hasn't prepared anything for that. So it stays unseen if it may do more, too.
+    #[test]
+    fn who_may_run_others_isnt_followed() {
+        struct Library;
+        impl crate::lang::Bodies for Library {
+            fn find(&self, name: &str) -> Option<Arc<Unit>> {
+                (name == "clock").then(|| super::look("library.toy", "fn clock() = 7").units.remove(0))
+            }
+        }
+        let verdict = |does: Does, calls_handed: bool| {
+            let mut look = super::look("main.toy", "fn f() -> 7..7 = clock()");
+            *Arc::make_mut(&mut look.outside).get_mut("clock").unwrap() = Outside { does, calls: if calls_handed { Calls::Now } else { Calls::Nobody }, ..Outside::quiet() };
+            look.bodies = Some(Arc::new(Library));
+            format!("{:?}", answers(&look)[0].types[0].verdict)
+        };
+        assert_eq!([false, true].map(|one| verdict(Does::Anything, one)), ["Ok"; 2]);
+        for calls_handed in [false, true] {
+            assert!(verdict(Does::Answers, calls_handed).starts_with("Unsure"), "{calls_handed}");
+        }
     }
 
     #[test]
@@ -1722,7 +1982,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         // register 0 is n, and register 1 gets n / 2
         let step = What::Math { to: 1, op: Math::DivU, bits: 32, a: Val::Reg(0), b: Val::Num(2, 32), big: Big::Wraps };
         unit.add_function(Function {
-            symbol, place, is_ours: true,
+            symbol, place, is_ours: true, looks: vec![],
             params: vec![(0, Kind::Num(32))],
             inputs: Ok(vec![Input { name: "n".into(), ty: number, parts: vec![Part::Loaded(0, 0)] }]),
             answer: Some(number),
