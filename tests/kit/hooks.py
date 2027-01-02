@@ -9,14 +9,15 @@ With `rests`, a hook is only there if something goes wrong that the answer names
 import re
 import base, cases, judge
 
+ANY = f"{-2**31}..{2**31}"
 OPENS = {"files", "network", "programs", "keyboard", "prints"}  # a line that allows one of these allows working with what's open as well
-# set: directly. pointer: through a value that is the function. helper: a helper gets it handed. broken: directly, and that file doesn't compile at the moment
-WAYS = ["set", "pointer", "helper", "broken"]
+# set: directly. pointer: through a value that is the function. helper: a helper gets it handed. broken: directly, and that file doesn't compile at the moment. broken macro: the same, and no name in it can be read as it is, in a language that has such macros
+WAYS = ["set", "pointer", "helper", "broken", "broken macro"]
 
 
 def programs(language):
     """All of them: (what's installed, how)."""
-    return [(name, way) for name, hook in sorted(language.HOOKS.items()) for way in WAYS if way in hook or way == "broken"]
+    return [(name, way) for name, hook in sorted(language.HOOKS.items()) for way in WAYS if way in hook or way == "broken" or way == "broken macro" and hasattr(language, "by_macro")]
 
 
 class Hook:
@@ -30,7 +31,8 @@ class Hook:
         fill = lambda text, **holes: re.sub(r"@(\w+)@", lambda m: {"more": "", "effect": language.EFFECTS[self.effect], **hook, "what": what, **holes}[m[1]], text)
         functions = "".join(fill(language.HOOK_ASKED, i=str(i), call=call, uses=uses) for i, (call, uses) in enumerate(self.calls.items()))
         files = {asked[0] + ending: fill(asked[1], functions=functions), installs[0] + ending: fill(fill(installs[1], sets=sets or language.BLOCKS["nothing"], tries="".join(fill(language.HOOK_TRIES, i=str(i)) for i in range(len(self.calls)))))}
-        self.parts = {f"asked{i}": (f"try_asked{i}", installs[0] + ending) for i in range(len(self.calls))}; apart = way == "broken" and hasattr(language, "apart") and language.apart(files); files = apart or files
+        self.parts = {f"asked{i}": (f"try_asked{i}", installs[0] + ending) for i in range(len(self.calls))}; is_broken = way in ("broken", "broken macro"); apart = is_broken and hasattr(language, "apart") and language.apart(files); files = apart or files
+        if way == "broken macro": files = language.by_macro(files, installs[0] + ending)
         all_ = language.cases(dict(files), self.parts); self.asks = language.project(top, all_); why = language.build(top)
         if why: raise base.Wrong(f"the hook `{name}` doesn't compile when it's installed by {way}: {why[:1500]}")
         self.run = cases.Runs(language, top, top + "/here"); self.runs = [self.with_(part, 0) for part in self.parts]
@@ -40,7 +42,7 @@ class Hook:
             if way and not ran.loud: raise base.Wrong(f"what `{name}` installs doesn't do what it should: {ran}")
             if not way and is_there: raise base.Wrong(f"`{call}` isn't harmless without the hook `{name}`: {ran}")
             if not way and None in ran.values and "exit" not in uses and not (ran.number < 0 and hook.get("ends")): raise base.Wrong(f"`{call}` breaks down without the hook `{name}`, so nobody has seen what it does: {ran}")
-        if way == "broken":
+        if is_broken:
             path = next(path for path in all_ if path.endswith(installs[0] + ending)); base.write(top, {path: all_[path] + language.BROKEN})
             if not language.build(top): raise base.Wrong(f"{path} should be broken now, and it compiles")
     def with_(self, part, n):
@@ -50,10 +52,12 @@ class Hook:
         answers = judge.ask(self.top, self.asks, cache or self.top + "/cache", holds); found = {"programs": 1, "wrong": {f"{self.name} | all of it | {why}": [self.way or "calm"] for why in answers.faults}, "calls": 0, "knows": {}, "rests": {}}
         def shown(part):
             """Without a hook, everything is there that the function can depend on: its `n`, and a number that it sets by itself. So each example can run."""
-            return {each["at"]: self.with_(part, int(n[1]) if (n := re.search(r"\bn = (-?\d+)(?![\w.])", each["at"])) else 0).values if re.search(r"^whatever|\w = ", each["at"]) else "it names nothing" for one in answers.about(part) for each in one.get("types", []) if each["verdict"] == "mistake"} if not self.way else None
+            read = {each["at"]: judge.numbers_of(each["at"], lambda name: ANY if name == "n" else None) for one in answers.about(part) for each in one.get("types", []) if each["verdict"] == "mistake"}
+            return {at: why or (None if self.way else self.with_(part, given.get("n", 0)).values) for at, (given, why) in read.items()}
         for (call, uses), part, ran in zip(self.calls.items(), self.parts, self.runs):
-            one = judge.judge(answers, part, ["uses", ("gives", "1")], ran.pairs(), shown(part), self.words); wrong = [why for _, why in one.wrong]
-            if self.way == "broken" and (rests := self.language.HOOKS[self.name].get("rests")) and any(rests in str(each.get("assumes")) for each in answers.about(part)): found["rests"] = {f"{call} | {rests}": 1}; wrong = []
+            one = judge.judge(answers, part, ["uses", ("gives", "1")], ran.pairs(), shown(part), self.words); rests = self.way in ("broken", "broken macro") and self.language.HOOKS[self.name].get("rests")
+            is_said = lambda kind: rests and kind in ("kept", "ok") and all(rests in str(each.get("assumes")) for each in answers.about(part))  # only that it's fine can rest on something. Silence can't, and no wrong example either
+            wrong = [why for kind, why in one.wrong if not is_said(kind)]; found["rests"] |= {f"{call} | {rests}": 1 for kind, _ in one.wrong if is_said(kind)}
             if self.way: found["calls"] += 1
             else:
                 there, should = answers.about(part), {*uses.split(", ")} - {"nothing"}
@@ -76,5 +80,6 @@ class Part(base.Part):
         mark.lines += [f"`{key.split(' | ')[1]}` is open without the hook `{key.split(' | ')[0]}` as well: {one['why']}" for key, one in knows.items() if not one["promise"]] + [f"nobody knows its number without the hook `{key.split(' | ')[0]}` either: `{key.split(' | ')[1]}`: {one['why']}" for key, one in knows.items() if one["promise"] and not one["number"]]
         mark.lines += [f"it can't know that `{one.split(' | ')[0]}` gets there, but it says what its answer rests on: {one.split(' | ')[1]}" for one in tally["rests"]]; mark.least("programs", tally["programs"], all_ + len(self.language.HOOKS)); mark.least("calls", tally["calls"], all_); mark.share("calls known without a hook", sum(one["promise"] for one in knows.values()), len(knows), 60, 1); mark.least("numbers known without a hook", sum(one["number"] for one in knows.values()), 2)
         for name in names:
-            if not any(one["promise"] for key, one in knows.items() if key.startswith(name + " | ")): mark.blind[name] = f"`{name}`: no call of it is known"
+            own = [one for key, one in knows.items() if key.startswith(name + " | ")]; there = sum(one["promise"] for one in own); mark.rests.append(f"`{name}` installed in {sum(one == name for one, _ in programs(self.language))} ways: {there} of the {len(own)} calls that get there are known without it, and the number of {sum(one['number'] for one in own)}")
+            if not there: mark.blind[name] = f"`{name}`: no call of it is known"
         return mark

@@ -269,13 +269,18 @@ int of(struct big *p) { p->n = 1; return p->n; }
 
 /// Seconds of this thread's own work.
 fn worked() -> f64 {
-    unsafe extern "C" {
-        fn clock_gettime(which: std::ffi::c_int, into: *mut [i64; 2]) -> std::ffi::c_int;
+    #[repr(C)]
+    struct Time {
+        seconds: i64,
+        nanos: i64,
     }
-    let mut now = [0; 2];
+    unsafe extern "C" {
+        fn clock_gettime(which: std::ffi::c_int, into: *mut Time) -> std::ffi::c_int;
+    }
+    let mut now = Time { seconds: 0, nanos: 0 };
     // 3: what this thread has worked, however much else runs here
     unsafe { clock_gettime(3, &mut now) };
-    now[0] as f64 + now[1] as f64 / 1e9
+    now.seconds as f64 + now.nanos as f64 / 1e9
 }
 
 /// Someone can repeat anything in a file as often as they like. Twice as much may take twice as long, but not four times.
@@ -308,6 +313,9 @@ fn no_text_takes_forever() {
             run("source", &|| _ = source::read("a.c", &text));
             run("macro", &|| _ = source::read("a.c", &macros));
             run("unread", &|| _ = unread::read(&order).may_make("open"));
+            let order = build::Order { file: tmp.write(&format!("{folder}/b.c"), &macros), ..order.clone() };
+            run("unread macro", &|| _ = unread::read(&order).may_make("open"));
+            run("beyond", &|| _ = unread::read_beyond(&order, "b.c".into(), &unread::Headers::default(), &mut vec![]).may_make("open"));
             run("tokens", &|| _ = Tokens::of(&text).mixes(&|_| false));
             run("make", &|| _ = make::read(&tmp.0.join(&folder), &[tmp.0.join(&folder).join("a.c")]));
             all

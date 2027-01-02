@@ -151,7 +151,7 @@ pub fn complete(unit: &mut Unit, ir: &str, declared: &[Text]) {
     for (at, function) in functions.iter_mut().enumerate() {
         (walk.at, walk.registers) = (at, function.registers);
         let called = function.blocks.iter().flat_map(|one| &one.steps).filter_map(|one| if let What::Call { who: Who::Known(name), .. } = one.what { Some(name) } else { None });
-        let is_needed = called.map(|one| one as usize).any(|one| walk.has_rooms.get(one) == Some(&true) || walk.brought.get(one).is_some_and(|one| !one.is_empty()) || walk.roles.get(one).is_some_and(|one| *one != Role::None));
+        let is_needed = called.map(|one| one.at()).any(|one| walk.has_rooms.get(one) == Some(&true) || walk.brought.get(one).is_some_and(|one| !one.is_empty()) || walk.roles.get(one).is_some_and(|one| *one != Role::None));
         walk.leads = if is_needed { Leads::new(function) } else { Leads::default() };
         let is_quiet = |one: SymId| matches!(&**walk.unit.name(one), THERE | MORE_INPUTS);
         walk.sums = if is_needed { Sums::new(function, &is_quiet) } else { Sums::default() };
@@ -190,7 +190,7 @@ pub fn text(unit: &Unit, val: &Val) -> Option<Vec<u8>> {
 /// What stands there at the beginning, up to its end, and whether that never changes.
 pub fn first_text(unit: &Unit, val: &Val) -> Option<(Vec<u8>, bool)> {
     let Val::Sym(name, from @ 0..) = val else { return None };
-    let Is::Global(at) = unit.symbols[*name as usize].is else { return None };
+    let Is::Global(at) = unit.symbols[name.at()].is else { return None };
     let global = &unit.globals[at as usize];
     // `char all[1L << 40] = "x"` has only one sign. Whatever size somebody writes there, only what's said takes room
     let mut said: FxHashMap<u64, u8> = FxHashMap::default();
@@ -215,13 +215,13 @@ fn through(unit: &mut Unit, declared: &[Text]) {
     let mut handled: Vec<SymId> = super::later::handled(unit).into_iter().collect();
     handled.sort_unstable();
     for old in handled {
-        let one = unit.symbols[old as usize].clone();
+        let one = unit.symbols[old.at()].clone();
         let is_variable = unit.outer.iter().any(|one| one.symbol == old);
         if one.is != Is::Elsewhere || is_variable || declared.contains(&one.name) || !brings(&one.name) {
             continue;
         }
-        let new = unit.symbols.len() as SymId;
-        unit.symbols[old as usize].name = format!("{THROUGH}{}", one.name).into();
+        let new = SymId::new(unit.symbols.len());
+        unit.symbols[old.at()].name = format!("{THROUGH}{}", one.name).into();
         unit.symbols.push(one);
         for step in unit.functions.iter_mut().flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps) {
             if let What::Call { who: Who::Known(name), .. } = &mut step.what
@@ -417,7 +417,7 @@ fn calls_all(unit: &mut Unit, ir: &str, [list, sections @ ..]: [&str; 4], name: 
     let steps = names.into_iter().map(|name| call(unit.symbol(name), None)).collect();
     let symbol = unit.symbol(name);
     let blocks = vec![Block { params: vec![], steps, end: End::Give(None) }];
-    unit.add_function(Function { symbol, place: Place::default(), is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks, looks: vec![] });
+    unit.add_function(Function { symbol, place: Place::default(), is_ours: false, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: blocks.into(), looks: vec![] });
     Some(symbol)
 }
 
@@ -450,7 +450,7 @@ pub fn settle(units: &[std::sync::Arc<Unit>], outside: &mut FxHashMap<Text, Outs
 impl Walk<'_> {
     fn register(&mut self) -> Reg {
         self.registers += 1;
-        self.registers - 1
+        Reg::after(self.registers - 1)
     }
 
     fn call(&mut self, place: Place, name: &str, to: Option<Reg>, args: Vec<(Val, Kind)>) -> Step {
@@ -461,7 +461,7 @@ impl Walk<'_> {
     fn elsewhere(&mut self) -> Val {
         let known = self.elsewhere.unwrap_or_else(|| {
             let symbol = self.unit.symbol("holds.elsewhere");
-            self.unit.symbols[symbol as usize].is_private = true;
+            self.unit.symbols[symbol.at()].is_private = true;
             self.unit.add_global(Global { symbol, size: 8, align: 8, parts: vec![], is_constant: false, may_get_code: true, place: Place::default() });
             symbol
         });
@@ -548,16 +548,16 @@ impl Walk<'_> {
             steps.push(step);
             return brought.iter().enumerate().for_each(|one| self.may_bring(place, (Text::default(), first + one.0), one.1, (false, None), &[], steps));
         };
-        let (role, who) = (self.roles.get(*name as usize).copied().unwrap_or(Role::None), self.unit.name(*name).clone());
+        let (role, who) = (self.roles.get(name.at()).copied().unwrap_or(Role::None), self.unit.name(*name).clone());
         let (mut missing, mut printed_as_address): (Vec<(Val, Kind)>, Vec<(Val, Kind)>) = (vec![], vec![]);
         let mut shown = if role == Role::Puts { args.clone() } else { vec![] };
         let mut brought_more = vec![];
-        let mut brought = self.brought.get(*name as usize).copied().unwrap_or(&[]);
+        let mut brought = self.brought.get(name.at()).copied().unwrap_or(&[]);
         if !brought.is_empty() && self.copies_constants(*name, args, more.unwrap_or_default()) {
             brought = &[];
         }
         // `vsnprintf(.., how, list)`: whoever has made this list may have put addresses in there, and nobody sees here where they lead
-        let is_list = more.is_none() && self.is_theirs.get(*name as usize) == Some(&true) && letters(&who).is_some_and(|one| one.ends_with('.') && one.len() == args.len() + 1);
+        let is_list = more.is_none() && self.is_theirs.get(name.at()) == Some(&true) && letters(&who).is_some_and(|one| one.ends_with('.') && one.len() == args.len() + 1);
         if let Some(more) = more {
             let how = args.last().and_then(|one| self.text(&one.0));
             if role == Role::Scans && let Some(how) = how.as_ref().and_then(|one| scanned(one)).filter(|one| one.len() == more.len()) {
@@ -581,12 +581,12 @@ impl Walk<'_> {
             }
             // Whoever prints only looks at it, as long as there's no `%n`
             let only_looks = matches!(role, Role::Prints | Role::Says) && args.last().is_some_and(|one| self.only_looks(&one.0));
-            if self.is_theirs.get(*name as usize) == Some(&true) && !only_looks {
+            if self.is_theirs.get(name.at()) == Some(&true) && !only_looks {
                 brought_more = more.to_vec();
             }
             let is_known = role != Role::Scans && (only_looks || !matches!(role, Role::Prints | Role::Says));
             let more: Vec<_> = more.iter().filter(|one| one.1 == Kind::Address).cloned().collect();
-            if is_known && !more.is_empty() && self.unit.symbols[*name as usize].is == Is::Elsewhere {
+            if is_known && !more.is_empty() && self.unit.symbols[name.at()].is == Is::Elsewhere {
                 let new = format!("{MORE_INPUTS}:{}", self.unit.name(*name));
                 let new = self.unit.symbol(&new);
                 if let Some(Step { what: What::Call { who, .. }, .. }) = steps.last_mut() {
@@ -596,13 +596,13 @@ impl Walk<'_> {
         }
         let writes_there = is_list && !(matches!(role, Role::Prints | Role::Says) && args.iter().nth_back(1).is_some_and(|one| self.only_looks(&one.0)));
         let fills = args.clone();
-        for one in self.not_null.get(*name as usize).into_iter().flat_map(|all| all.iter()).filter_map(|at| args.get(*at)) {
+        for one in self.not_null.get(name.at()).into_iter().flat_map(|all| all.iter()).filter_map(|at| args.get(*at)) {
             let is_asked = matches!(&one.0, Val::Reg(reg) if self.asked.contains(reg)) || matches!(one.0, Val::Sym(..));
             if one.1 == Kind::Address && !is_asked && !missing.contains(one) {
                 missing.push(one.clone());
             }
         }
-        let rooms = if self.has_rooms.get(*name as usize) == Some(&true) { self.rooms(*name, args) } else { vec![] };
+        let rooms = if self.has_rooms.get(name.at()) == Some(&true) { self.rooms(*name, args) } else { vec![] };
         // What it gives comes from elsewhere, and its answer goes on under another name
         let given = to.filter(|_| brought.iter().any(|one| one.0 == GIVES) && *kind == Kind::Address).map(|old| (old, self.register()));
         *to = given.map(|one| one.1).or(*to);
@@ -643,7 +643,7 @@ impl Walk<'_> {
         }
         steps.extend(missing.into_iter().map(|one| self.call(place, THERE, None, vec![one])).collect::<Vec<_>>());
         // Null crashes there. Where nobody can see what it is, asking for that would only make everything unsure
-        let is_here = |one: SymId| self.unit.symbols[one as usize].is != Is::Elsewhere;
+        let is_here = |one: SymId| self.unit.symbols[one.at()].is != Is::Elsewhere;
         let shown: Vec<_> = shown.into_iter().filter(|one| one.1 == Kind::Address && self.leads.is_shown(&one.0, &is_here)).collect();
         steps.extend(shown.into_iter().map(|one| self.call(place, THERE, None, vec![one])).collect::<Vec<_>>());
         for (name, mut args) in rooms {
@@ -704,7 +704,7 @@ impl Walk<'_> {
     /// What this hands over behind `...`.
     fn more<'a>(&self, what: &'a What) -> Option<&'a [(Val, Kind)]> {
         match what {
-            What::Call { who: Who::Known(name), args, .. } if self.roles.get(*name as usize) == Some(&Role::HasMore) => Some(args),
+            What::Call { who: Who::Known(name), args, .. } if self.roles.get(name.at()) == Some(&Role::HasMore) => Some(args),
             _ => None,
         }
     }
@@ -747,7 +747,7 @@ impl Walk<'_> {
         for (block, one) in function.blocks.iter().enumerate() {
             for (at, step) in one.steps.iter().enumerate() {
                 let What::Call { who: Who::Known(name), args, .. } = &step.what else { continue };
-                let is_prints = self.roles.get(*name as usize) == Some(&Role::Prints);
+                let is_prints = self.roles.get(name.at()) == Some(&Role::Prints);
                 let (Some(to), true) = (args.first(), is_prints && matches!(&**self.unit.name(*name), "sprintf" | "snprintf")) else { continue };
                 let size = args.get(1).and_then(|one| if let Val::Num(size, _) = one.0 { Some(size as u64) } else { None });
                 let more = at.checked_sub(1).and_then(|at| self.more(&one.steps[at].what)).unwrap_or_default();
@@ -764,7 +764,7 @@ impl Walk<'_> {
     fn gone(&self, function: &Function) -> FxHashMap<(usize, usize), Vec<Reg>> {
         let mut found: FxHashMap<(usize, usize), Vec<Reg>> = FxHashMap::default();
         let steps = || function.blocks.iter().enumerate().flat_map(|(block, one)| one.steps.iter().enumerate().map(move |(at, one)| ((block, at), &one.what)));
-        let is_role = |who: &Who, role| matches!(who, Who::Known(name) if self.roles[*name as usize] == role);
+        let is_role = |who: &Who, role| matches!(who, Who::Known(name) if self.roles[name.at()] == role);
         let ends: Vec<_> = steps().filter_map(|(at, one)| match one {
             What::Call { who, args, .. } if is_role(who, Role::Restores) => Some((at, args.first()?.0.clone())),
             _ => None,

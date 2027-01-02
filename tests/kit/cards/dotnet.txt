@@ -1,0 +1,19 @@
+dotnet, the kit `db436e7`: NOT DONE YET, step 4, 249 left of 283, so the long run notices at least this much
+  what it's chosen from, because the language's own tests get there: 2360 of 2888 checks in the language's part, 2274 of 4493 in the core, and 826 lines of the tables. 1039 of these checks came with a repair after a review
+  1. faults that `holds` has had: 11 of 27 (40 %), and 11 (40 %) in a short run
+  2. checks taken out by chance: 17 of 38 (44 %), and 17 (44 %) in a short run
+  both together, with those that are in both counted once: 28 of 61 (45 %), and 28 (45 %) in a short run
+     (100 more only give no answer any more, and 369 make no difference that anybody has a program for)
+     in the part of the language: 10 of 21 (47 %), and 10 (47 %) in a short run, out of 120 tried
+     in the core: 6 of 10 (60 %), and 6 (60 %) in a short run, out of 120 tried
+     in the tables about the library: 1 of 7 (14 %), and 1 (14 %) in a short run, out of 50 tried
+  Lines of the tables about the library that the language's own tests get to: 826. The kit has got to 287 of them so far
+  What it misses, by file:
+    7 src/core/needs.rs, 0 of them never reached
+    6 src/lang/dotnet/lower.rs, 1 of them never reached
+    6 the tables about the library, 5 of them never reached
+    4 src/lang/dotnet/lower/steps.rs, 1 of them never reached
+    4 src/lang/dotnet/shape.rs, 2 of them never reached
+    3 src/lang/dotnet/made.rs, 3 of them never reached
+    2 src/lang/dotnet/library.rs, 1 of them never reached
+    1 src/lang/dotnet/source.rs, 1 of them never reached

@@ -1,166 +1,16 @@
-//! The solver Z3, for whatever can't be decided by counting. It's only loaded when it's needed.
+//! The solver Z3, for whatever can't be decided by counting. It's only loaded when it's needed. What's here says what a question means. Only `door.rs` calls Z3 itself.
+
+// An error of the solver that nobody looks at has led to wrong proofs before. `door.rs` is made so that nobody can go on after one, and whoever only leaves it there gets told
+#![deny(unused_must_use, clippy::let_underscore_must_use, clippy::unused_result_ok)]
+
+mod door;
 
 use super::terms::{FloatOp, Node, Op, Term, Terms, mask};
 use super::work;
+use door::{Answer, Bits, Done, Door, Failed, Question, Truth};
+pub use door::{is_missing, places};
 use rustc_hash::FxHashMap;
-use std::cell::Cell;
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-type Ptr = *mut c_void;
-
-unsafe extern "C" {
-    fn dlopen(name: *const c_char, how: c_int) -> Ptr;
-    fn dlsym(library: Ptr, name: *const c_char) -> Ptr;
-    fn dlerror() -> *const c_char;
-}
-
-/// Where somebody says, or beside this program, or where packages and `holds get-prover` put it. Without the solver, less gets decided, and nothing wrong.
-pub fn places() -> Vec<std::path::PathBuf> {
-    if let Some(named) = std::env::var_os("HOLDS_Z3") {
-        return vec![named.into()];
-    }
-    let beside = std::env::current_exe().ok().and_then(|one| Some(one.parent()?.join("libz3.so")));
-    // Only for the tests: nobody else has the folder where this was built
-    #[cfg(debug_assertions)]
-    let beside = beside.into_iter().chain([concat!(env!("CARGO_MANIFEST_DIR"), "/toolchain/libz3.so").into()]);
-    let packed = std::env::current_exe().ok().and_then(|one| Some(one.parent()?.parent()?.join("lib/holds/libz3.so")));
-    beside.into_iter().chain(packed).chain(crate::prover::place()).collect()
-}
-
-static IS_MISSING: AtomicBool = AtomicBool::new(false);
-
-/// Somebody needed the solver, and it couldn't be loaded.
-pub fn is_missing() -> bool {
-    IS_MISSING.load(Ordering::Relaxed)
-}
-
-fn load() -> Option<Library> {
-    let mut why = String::new();
-    for one in places() {
-        match load_from(&one) {
-            Ok(library) => return Some(library),
-            Err(said) if why.is_empty() || one.is_file() => why = said,
-            Err(_) => {}
-        }
-    }
-    IS_MISSING.store(true, Ordering::Relaxed);
-    eprintln!("holds: `libz3.so` can't be loaded ({why}), so less gets decided. `holds get-prover` fetches it");
-    None
-}
-
-fn last_error() -> String {
-    let said = unsafe { dlerror() };
-    if said.is_null() { "nobody says why".into() } else { unsafe { CStr::from_ptr(said) }.to_string_lossy().into() }
-}
-
-macro_rules! functions { ($($name:ident($($arg:ty),*) $(-> $out:ty)?;)*) => {
-    #[allow(non_snake_case)]
-    struct Library { $($name: unsafe extern "C" fn($($arg),*) $(-> $out)?,)* }
-
-    fn load_from(path: &std::path::Path) -> Result<Library, String> {
-        let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|one| one.to_string())?;
-        // Every name is in z3_api.h or z3_fpa.h of the same version, with these types
-        unsafe {
-            // Now, and with its own symbols first: another library in this process may bring its own C++ along
-            let library = dlopen(path.as_ptr(), 2 | 8);
-            if library.is_null() {
-                return Err(last_error());
-            }
-            Ok(Library { $($name: {
-                let found = dlsym(library, CString::new(stringify!($name)).unwrap().as_ptr());
-                if found.is_null() {
-                    return Err(last_error());
-                }
-                std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $out)?>(found)
-            },)* })
-        }
-    }
-}; }
-
-functions! {
-    Z3_mk_config() -> Ptr;
-    Z3_mk_context(Ptr) -> Ptr;
-    Z3_del_config(Ptr);
-    Z3_del_context(Ptr);
-    Z3_set_error_handler(Ptr, Option<unsafe extern "C" fn(Ptr, c_uint)>);
-    Z3_mk_string_symbol(Ptr, *const c_char) -> Ptr;
-    Z3_mk_int_symbol(Ptr, c_int) -> Ptr;
-    Z3_mk_tactic(Ptr, *const c_char) -> Ptr;
-    Z3_tactic_inc_ref(Ptr, Ptr);
-    Z3_tactic_and_then(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_solver_from_tactic(Ptr, Ptr) -> Ptr;
-    Z3_solver_inc_ref(Ptr, Ptr);
-    Z3_solver_dec_ref(Ptr, Ptr);
-    Z3_mk_params(Ptr) -> Ptr;
-    Z3_params_inc_ref(Ptr, Ptr);
-    Z3_params_dec_ref(Ptr, Ptr);
-    Z3_params_set_uint(Ptr, Ptr, Ptr, c_uint);
-    Z3_solver_set_params(Ptr, Ptr, Ptr);
-    Z3_solver_assert(Ptr, Ptr, Ptr);
-    Z3_solver_check(Ptr, Ptr) -> c_int;
-    Z3_solver_get_statistics(Ptr, Ptr) -> Ptr;
-    Z3_stats_inc_ref(Ptr, Ptr);
-    Z3_stats_dec_ref(Ptr, Ptr);
-    Z3_stats_size(Ptr, Ptr) -> c_uint;
-    Z3_stats_get_key(Ptr, Ptr, c_uint) -> *const c_char;
-    Z3_stats_is_uint(Ptr, Ptr, c_uint) -> bool;
-    Z3_stats_get_uint_value(Ptr, Ptr, c_uint) -> c_uint;
-    Z3_solver_get_model(Ptr, Ptr) -> Ptr;
-    Z3_model_inc_ref(Ptr, Ptr);
-    Z3_model_dec_ref(Ptr, Ptr);
-    Z3_model_eval(Ptr, Ptr, Ptr, bool, *mut Ptr) -> bool;
-    Z3_get_numeral_string(Ptr, Ptr) -> *const c_char;
-    Z3_mk_bv_sort(Ptr, c_uint) -> Ptr;
-    Z3_mk_const(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_numeral(Ptr, *const c_char, Ptr) -> Ptr;
-    Z3_mk_eq(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_ite(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_not(Ptr, Ptr) -> Ptr;
-    Z3_mk_bvnot(Ptr, Ptr) -> Ptr;
-    Z3_mk_bvadd(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvsub(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvmul(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvudiv(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvsdiv(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvurem(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvsrem(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvand(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvor(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvxor(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvshl(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvlshr(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvashr(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvult(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_bvslt(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_zero_ext(Ptr, c_uint, Ptr) -> Ptr;
-    Z3_mk_sign_ext(Ptr, c_uint, Ptr) -> Ptr;
-    Z3_mk_extract(Ptr, c_uint, c_uint, Ptr) -> Ptr;
-    Z3_mk_concat(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_sort(Ptr, c_uint, c_uint) -> Ptr;
-    Z3_mk_fpa_to_fp_bv(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_to_ieee_bv(Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_round_nearest_ties_to_even(Ptr) -> Ptr;
-    Z3_mk_fpa_round_nearest_ties_to_away(Ptr) -> Ptr;
-    Z3_mk_fpa_round_toward_zero(Ptr) -> Ptr;
-    Z3_mk_fpa_round_toward_positive(Ptr) -> Ptr;
-    Z3_mk_fpa_round_toward_negative(Ptr) -> Ptr;
-    Z3_mk_fpa_add(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_sub(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_mul(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_div(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_sqrt(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_round_to_integral(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_eq(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_lt(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_leq(Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_to_fp_unsigned(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_to_fp_signed(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_to_fp_float(Ptr, Ptr, Ptr, Ptr) -> Ptr;
-    Z3_mk_fpa_to_ubv(Ptr, Ptr, Ptr, c_uint) -> Ptr;
-    Z3_mk_fpa_to_sbv(Ptr, Ptr, Ptr, c_uint) -> Ptr;
-}
+use std::ffi::{CStr, c_uint};
 
 /// How much of its own work the solver gets for one question. It counts that itself, and always in the same way.
 pub const MOST: c_uint = 700_000;
@@ -172,22 +22,6 @@ const STEPS: [&CStr; 11] =
 const QUESTION: usize = 6000;
 const TERM: usize = 70;
 
-fn library() -> Option<&'static Library> {
-    static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
-    LIBRARY.get_or_init(load).as_ref()
-}
-
-thread_local! {
-    /// Something went wrong since this was last set to `false`. Z3 forgets each error at the next call, so asking for it at the end isn't enough: a part
-    /// of the question would be missing, or be another one.
-    static HAS_FAILED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Z3 calls this at once, on the same thread.
-unsafe extern "C" fn fails(_: Ptr, _: c_uint) {
-    HAS_FAILED.set(true);
-}
-
 #[derive(Clone)]
 pub enum Said {
     No,
@@ -198,20 +32,11 @@ pub enum Said {
 /// The solver, for the questions of one proof. To begin with it takes longer than most questions do.
 #[derive(Default)]
 pub struct Solver {
-    /// Its library, the context, and all `STEPS` in one.
-    context: Option<(&'static Library, Ptr, Ptr)>,
+    door: Option<Door>,
     /// What it was asked before, how much it could do then, and what it has said. Going through a function in another way brings many of them back.
     asked: FxHashMap<Vec<Term>, (c_uint, Said)>,
     /// Has the last question come as far as the solver itself?
     has_come: bool,
-}
-
-impl Drop for Solver {
-    fn drop(&mut self) {
-        if let Some((z3, context, _)) = self.context.take() {
-            unsafe { (z3.Z3_del_context)(context) };
-        }
-    }
 }
 
 impl Solver {
@@ -238,59 +63,40 @@ impl Solver {
 
     fn ask(&mut self, terms: &Terms, all: &[Term], most: c_uint) -> Said {
         self.has_come = false;
-        if self.context.is_none() {
-            let Some(z3) = library() else { return Said::Unknown };
-            unsafe {
-                let config = (z3.Z3_mk_config)();
-                let context = (z3.Z3_mk_context)(config);
-                (z3.Z3_del_config)(config);
-                (z3.Z3_set_error_handler)(context, Some(fails)); // without this, an error would end the program
-                let made = |one: Ptr| (!one.is_null()).then(|| {
-                    (z3.Z3_tactic_inc_ref)(context, one);
-                    one
-                });
-                let mut steps = STEPS.iter().rev().map(|name| made((z3.Z3_mk_tactic)(context, name.as_ptr())));
-                let last = steps.next().unwrap();
-                let Some(steps) = steps.fold(last, |after, step| made((z3.Z3_tactic_and_then)(context, step?, after?))) else {
-                    (z3.Z3_del_context)(context); // another version, which doesn't know one of them
-                    return Said::Unknown;
-                };
-                self.context = Some((z3, context, steps));
-            }
+        if self.door.is_none() {
+            self.door = Door::open(&STEPS);
         }
-        let (z3, context, steps) = self.context.unwrap();
-        let mut asker = Asker { z3, context, steps, terms, made: FxHashMap::default(), can: Cell::new(true), is_rough: true, is_exact: true, has_come: false };
+        let Some(door) = &self.door else { return Said::Unknown };
         // First with any number at all in place of what's hard to calculate. If it can't be even then, it can't be
-        let mut said = unsafe { asker.ask(all, most) };
-        if !asker.is_exact && !matches!(said, Said::No) {
-            (asker.made, asker.is_rough, asker.has_come) = (FxHashMap::default(), false, false);
-            said = unsafe { asker.ask(all, most) };
+        let (mut said, is_exact) = self::ask(door, terms, all, most, true, &mut self.has_come);
+        if !is_exact && !matches!(said, Said::No) {
+            self.has_come = false;
+            (said, _) = self::ask(door, terms, all, most, false, &mut self.has_come);
         }
-        self.has_come = asker.has_come;
         said
     }
 }
 
-/// Something of the solver that's given back when nobody needs it any more.
-struct Held(Ptr, Ptr, unsafe extern "C" fn(Ptr, Ptr));
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        unsafe { (self.2)(self.0, self.1) }
-    }
+/// Asks once, and says whether that was the question itself or a rough one.
+fn ask(door: &Door, terms: &Terms, all: &[Term], most: c_uint, is_rough: bool, has_come: &mut bool) -> (Said, bool) {
+    let mut is_exact = true;
+    let said = door.question(|z3| {
+        let mut asker = Asker { z3, terms, made: FxHashMap::default(), is_rough, is_exact: true };
+        let said = asker.ask(all, most, has_come);
+        is_exact = asker.is_exact;
+        said
+    });
+    // Whatever has gone wrong on the way there, nobody knows the answer then
+    (said.unwrap_or(Said::Unknown), is_exact)
 }
 
 struct Asker<'a> {
-    z3: &'a Library,
-    context: Ptr,
-    steps: Ptr,
+    z3: Question<'a>,
     terms: &'a Terms,
-    made: FxHashMap<Term, Ptr>,
-    can: Cell<bool>,
+    made: FxHashMap<Term, Bits>,
     /// What's hard to calculate can be any number.
     is_rough: bool,
     is_exact: bool,
-    has_come: bool,
 }
 
 /// Solvers go through all bits of these.
@@ -300,99 +106,55 @@ fn is_hard(terms: &Terms, node: &Node) -> bool {
         // That's how hashes get mixed, and what comes out hardly ever matters
         Op::Xor if node.width > 8 => terms.value(node.args[1]).is_none(),
         Op::Float(op) => matches!(op, FloatOp::Mul | FloatOp::Div | FloatOp::Sqrt | FloatOp::Rem),
+        // any other: then it's asked as it is
         _ => false,
     }
 }
 
 impl Asker<'_> {
-    unsafe fn ask(&mut self, all: &[Term], most: c_uint) -> Said {
-        let (z3, context) = (self.z3, self.context);
-        HAS_FAILED.set(false);
-        unsafe {
-            let one = self.number(1, 1);
-            let facts: Vec<Ptr> = all.iter().map(|&fact| (z3.Z3_mk_eq)(context, self.make(fact), one)).collect();
-            if !self.can.get() || work::is_out() {
-                return Said::Unknown;
-            }
-            // Only a part of it, if that isn't the whole question
-            let most = if self.is_rough && !self.is_exact { most.div_ceil(8) } else { most };
-            let solver = (z3.Z3_mk_solver_from_tactic)(context, self.steps);
-            (z3.Z3_solver_inc_ref)(context, solver);
-            let params = (z3.Z3_mk_params)(context);
-            (z3.Z3_params_inc_ref)(context, params);
-            (z3.Z3_params_set_uint)(context, params, (z3.Z3_mk_string_symbol)(context, c"rlimit".as_ptr()), most);
-            (z3.Z3_solver_set_params)(context, solver, params);
-            (z3.Z3_params_dec_ref)(context, params);
-            // It takes far more memory than the question does, so it only stays as long as this
-            let _solver = Held(context, solver, z3.Z3_solver_dec_ref);
-            facts.iter().for_each(|&fact| (z3.Z3_solver_assert)(context, solver, fact));
-            // The terms take the range of a variable for granted, so the solver has to know it
-            let vars: Vec<(Ptr, u32, u8)> = self.made.iter().filter_map(|(&one, &made)| match self.terms.node(one).op {
-                Op::Var(var) => Some((made, var, self.terms.width(one))),
-                _ => None,
-            }).collect();
-            for &(made, var, width) in &vars {
-                let range = self.terms.var_range(var);
-                let less = [(z3.Z3_mk_bvult)(context, made, self.number(range.low, width)), (z3.Z3_mk_bvult)(context, self.number(range.high, width), made)];
-                less.iter().for_each(|&one| (z3.Z3_solver_assert)(context, solver, (z3.Z3_mk_not)(context, one)));
-            }
-            if HAS_FAILED.get() {
-                return Said::Unknown;
-            }
-            let size = all.iter().map(|one| self.terms.size(*one) as usize).sum::<usize>();
-            work::spend(QUESTION + TERM * size);
-            let before = self.worked(solver);
-            self.has_come = true;
-            let answer = (z3.Z3_solver_check)(context, solver);
-            work::spend(self.worked(solver).wrapping_sub(before) as usize * 2);
-            match answer {
-                -1 if !HAS_FAILED.get() => return Said::No,
-                1 => {}
-                _ => return Said::Unknown,
-            }
-            let model = (z3.Z3_solver_get_model)(context, solver);
-            (z3.Z3_model_inc_ref)(context, model);
-            let _model = Held(context, model, z3.Z3_model_dec_ref);
-            let mut found = vec![];
-            for (made, var, _) in vars {
-                let mut value = std::ptr::null_mut();
-                if !(z3.Z3_model_eval)(context, model, made, true, &mut value) {
-                    return Said::Unknown;
-                }
-                let text = CStr::from_ptr((z3.Z3_get_numeral_string)(context, value));
-                let Some(value) = text.to_str().ok().and_then(|one| one.parse().ok()) else { return Said::Unknown };
-                found.push((var, value));
-            }
-            Said::Yes(found)
+    fn ask(&mut self, all: &[Term], most: c_uint, has_come: &mut bool) -> Done<Said> {
+        let one = self.z3.number(1, 1)?;
+        let facts: Vec<Truth> = all.iter().map(|&fact| self.make(fact).and_then(|fact| self.z3.is(fact, one))).collect::<Done<_>>()?;
+        if work::is_out() {
+            return Ok(Said::Unknown);
+        }
+        // Only a part of it, if that isn't the whole question
+        let most = if self.is_rough && !self.is_exact { most.div_ceil(8) } else { most };
+        let mut solver = self.z3.solver(most)?;
+        solver = facts.iter().try_fold(solver, |solver, &fact| solver.holds(fact))?;
+        // The terms take the range of a variable for granted, so the solver has to know it
+        let vars: Vec<(Bits, u32, u8)> = self.made.iter().filter_map(|(&one, &made)| match self.terms.node(one).op {
+            Op::Var(var) => Some((made, var, self.terms.width(one))),
+            // any other: only variables have a range
+            _ => None,
+        }).collect();
+        for &(made, var, width) in &vars {
+            let range = self.terms.var_range(var);
+            let less = [self.z3.less_u(made, self.z3.number(range.low, width)?)?, self.z3.less_u(self.z3.number(range.high, width)?, made)?];
+            solver = less.iter().try_fold(solver, |solver, &one| solver.holds(self.z3.isnt(one)?))?;
+        }
+        let size = all.iter().map(|one| self.terms.size(*one) as usize).sum::<usize>();
+        work::spend(QUESTION + TERM * size);
+        let (worked, answer) = solver.can_be()?;
+        *has_come = true;
+        work::spend(worked as usize * 2);
+        match answer? {
+            Answer::No => Ok(Said::No),
+            Answer::Yes(example) => Ok(Said::Yes(vars.iter().map(|&(made, var, _)| Ok((var, example.value(made)?))).collect::<Done<_>>()?)),
+            Answer::Unknown => Ok(Said::Unknown),
         }
     }
 
-    /// How much it has worked in all, since it began.
-    unsafe fn worked(&self, solver: Ptr) -> c_uint {
-        let (z3, context) = (self.z3, self.context);
-        unsafe {
-            let stats = (z3.Z3_solver_get_statistics)(context, solver);
-            (z3.Z3_stats_inc_ref)(context, stats);
-            let _stats = Held(context, stats, z3.Z3_stats_dec_ref);
-            let is_it = |at: &c_uint| CStr::from_ptr((z3.Z3_stats_get_key)(context, stats, *at)) == c"rlimit count" && (z3.Z3_stats_is_uint)(context, stats, *at);
-            (0..(z3.Z3_stats_size)(context, stats)).find(is_it).map_or(0, |at| (z3.Z3_stats_get_uint_value)(context, stats, at))
-        }
-    }
-
-    unsafe fn number(&self, value: u128, width: u8) -> Ptr {
-        let text = CString::new(value.to_string()).unwrap();
-        unsafe { (self.z3.Z3_mk_numeral)(self.context, text.as_ptr(), (self.z3.Z3_mk_bv_sort)(self.context, width as c_uint)) }
-    }
-
-    unsafe fn make(&mut self, one: Term) -> Ptr {
+    fn make(&mut self, one: Term) -> Done<Bits> {
         if let Some(&made) = self.made.get(&one) {
-            return made;
+            return Ok(made);
         }
         let node = *self.terms.node(one);
         // It doesn't count how long it takes to take them apart into bits
         let price = match node.op {
             _ if is_hard(self.terms, &node) => if self.is_rough { 0 } else { 100 },
             Op::Mul | Op::DivU | Op::DivS | Op::RemU | Op::RemS | Op::Float(_) => 9,
+            // any other: only costs more time, and never an answer
             _ => 0,
         };
         work::spend(node.width as usize * node.width as usize * price);
@@ -402,124 +164,118 @@ impl Asker<'_> {
             let stages = if far.low == far.high { 0 } else { (128 - far.high.min(node.width as u128).leading_zeros()) as usize };
             work::spend(node.width as usize * stages * 50);
         }
-        let (z3, context) = (self.z3, self.context);
         if self.is_rough && is_hard(self.terms, &node) {
             self.is_exact = false;
-            let made = unsafe {
-                // Z3 only takes numbers from 0 up to 2^30 as names, and any other one makes no name at all. Variables have the lower half of them
-                (z3.Z3_mk_const)(context, (z3.Z3_mk_int_symbol)(context, (1 << 29) + self.made.len() as c_int), (z3.Z3_mk_bv_sort)(context, node.width as c_uint))
-            };
-            return self.keep(one, made);
+            let made = self.z3.anything(self.made.len(), node.width)?;
+            return Ok(self.keep(one, made));
         }
-        let mut args = [std::ptr::null_mut(); 3];
+        let mut args = [None; 3];
         for at in 0..node.op.count() {
-            args[at] = unsafe { self.make(node.args[at]) };
+            args[at] = Some(self.make(node.args[at])?);
         }
-        let [a, b, c] = args;
-        let from = self.terms.width(node.args[0]);
-        let width = node.width;
-        let made = unsafe {
-            let bit = |one: Ptr| (z3.Z3_mk_ite)(context, one, self.number(1, 1), self.number(0, 1));
-            let zero = |width: u8| self.number(0, width);
-            match node.op {
-                Op::Const(value) => self.number(value, width),
-                Op::Var(var) => (z3.Z3_mk_const)(context, (z3.Z3_mk_int_symbol)(context, var as c_int), (z3.Z3_mk_bv_sort)(context, width as c_uint)),
-                Op::Not => (z3.Z3_mk_bvnot)(context, a),
-                Op::Add => (z3.Z3_mk_bvadd)(context, a, b),
-                Op::Sub => (z3.Z3_mk_bvsub)(context, a, b),
-                Op::Mul => (z3.Z3_mk_bvmul)(context, a, b),
-                Op::DivU => (z3.Z3_mk_bvudiv)(context, a, b),
-                Op::DivS => (z3.Z3_mk_bvsdiv)(context, a, b),
-                Op::RemU => (z3.Z3_mk_bvurem)(context, a, b),
-                Op::RemS => (z3.Z3_mk_bvsrem)(context, a, b),
-                Op::And => (z3.Z3_mk_bvand)(context, a, b),
-                Op::Or => (z3.Z3_mk_bvor)(context, a, b),
-                Op::Xor => (z3.Z3_mk_bvxor)(context, a, b),
-                Op::Shl => (z3.Z3_mk_bvshl)(context, a, b),
-                Op::ShrU => (z3.Z3_mk_bvlshr)(context, a, b),
-                Op::ShrS => (z3.Z3_mk_bvashr)(context, a, b),
-                Op::Eq => bit((z3.Z3_mk_eq)(context, a, b)),
-                Op::LessU => bit((z3.Z3_mk_bvult)(context, a, b)),
-                Op::LessS => bit((z3.Z3_mk_bvslt)(context, a, b)),
-                Op::If => (z3.Z3_mk_ite)(context, (z3.Z3_mk_eq)(context, a, self.number(1, 1)), b, c),
-                Op::WiderU => (z3.Z3_mk_zero_ext)(context, (width - from) as c_uint, a),
-                Op::WiderS => (z3.Z3_mk_sign_ext)(context, (width - from) as c_uint, a),
-                Op::Cut(at) => (z3.Z3_mk_extract)(context, (at + width - 1) as c_uint, at as c_uint, a),
-                Op::Join => (z3.Z3_mk_concat)(context, a, b),
-                Op::Ones => {
-                    let bits = (0..from as c_uint).map(|at| {
-                        let bit = (z3.Z3_mk_extract)(context, at, at, a);
-                        if width == 1 { bit } else { (z3.Z3_mk_zero_ext)(context, width as c_uint - 1, bit) }
-                    });
-                    bits.reduce(|all, one| (z3.Z3_mk_bvadd)(context, all, one)).unwrap()
-                }
-                // The lowest bit is asked first, so the highest one that's set has the last word
-                Op::Leading => (0..from).fold(self.number(from as u128, width), |all, at| {
-                    let bit = (z3.Z3_mk_extract)(context, at as c_uint, at as c_uint, a);
-                    let is_set = (z3.Z3_mk_eq)(context, bit, self.number(1, 1));
-                    (z3.Z3_mk_ite)(context, is_set, self.number((from - 1 - at) as u128, width), all)
-                }),
-                Op::Reversed => {
-                    let bits = (0..from as c_uint).map(|at| (z3.Z3_mk_extract)(context, at, at, a));
-                    bits.reduce(|all, one| (z3.Z3_mk_concat)(context, all, one)).unwrap()
-                }
-                Op::AnyNan => {
-                    let a = (z3.Z3_mk_fpa_to_fp_bv)(context, a, if width == 32 { (z3.Z3_mk_fpa_sort)(context, 8, 24) } else { (z3.Z3_mk_fpa_sort)(context, 11, 53) });
-                    (z3.Z3_mk_ite)(context, (z3.Z3_mk_fpa_eq)(context, a, a), args[0], b)
-                }
-                Op::Float(op) => {
-                    let sort = |width: u8| if width == 32 { (z3.Z3_mk_fpa_sort)(context, 8, 24) } else { (z3.Z3_mk_fpa_sort)(context, 11, 53) };
-                    let float = |bits: Ptr| (z3.Z3_mk_fpa_to_fp_bv)(context, bits, sort(from));
-                    let nearest = (z3.Z3_mk_fpa_round_nearest_ties_to_even)(context);
-                    let round = |how: Ptr| (z3.Z3_mk_fpa_round_to_integral)(context, how, float(a));
-                    let float = match op {
-                        FloatOp::Eq => return self.keep(one, bit((z3.Z3_mk_fpa_eq)(context, float(a), float(b)))),
-                        FloatOp::Less => return self.keep(one, bit((z3.Z3_mk_fpa_lt)(context, float(a), float(b)))),
-                        FloatOp::LessOrEq => return self.keep(one, bit((z3.Z3_mk_fpa_leq)(context, float(a), float(b)))),
-                        // What doesn't fit ends at the nearest number that does, and what's no number is 0
-                        FloatOp::ToU | FloatOp::ToS => {
-                            let is_signed = op == FloatOp::ToS;
-                            let bits = width - is_signed as u8;
-                            let (most, least) = (mask(bits), if is_signed { mask(bits) + 1 } else { 0 });
-                            // 2 to the power of `bits` is always one of these decimals, or more than all of them
-                            let end = 2f64.powi(bits as i32);
-                            let [high, low] = [end, if is_signed { -end } else { 0.0 }].map(|end| float(self.number(if from == 32 { (end as f32).to_bits() as u128 } else { end.to_bits() as u128 }, from)));
-                            let cut = (z3.Z3_mk_fpa_round_toward_zero)(context);
-                            let to = if is_signed { z3.Z3_mk_fpa_to_sbv } else { z3.Z3_mk_fpa_to_ubv };
-                            let whole = to(context, cut, float(a), width as c_uint);
-                            let (is_low, is_below) = ((z3.Z3_mk_fpa_leq)(context, float(a), low), (z3.Z3_mk_fpa_lt)(context, float(a), high));
-                            let below = (z3.Z3_mk_ite)(context, is_low, self.number(least, width), whole);
-                            let is_nan = (z3.Z3_mk_not)(context, (z3.Z3_mk_fpa_eq)(context, float(a), float(a)));
-                            let above = (z3.Z3_mk_ite)(context, is_nan, zero(width), self.number(most, width));
-                            return self.keep(one, (z3.Z3_mk_ite)(context, is_below, below, above));
-                        }
-                        // Z3 means another remainder
-                        FloatOp::Rem => {
-                            self.can.set(false);
-                            return zero(width);
-                        }
-                        FloatOp::Add => (z3.Z3_mk_fpa_add)(context, nearest, float(a), float(b)),
-                        FloatOp::Sub => (z3.Z3_mk_fpa_sub)(context, nearest, float(a), float(b)),
-                        FloatOp::Mul => (z3.Z3_mk_fpa_mul)(context, nearest, float(a), float(b)),
-                        FloatOp::Div => (z3.Z3_mk_fpa_div)(context, nearest, float(a), float(b)),
-                        FloatOp::Sqrt => (z3.Z3_mk_fpa_sqrt)(context, nearest, float(a)),
-                        FloatOp::Floor => round((z3.Z3_mk_fpa_round_toward_negative)(context)),
-                        FloatOp::Ceil => round((z3.Z3_mk_fpa_round_toward_positive)(context)),
-                        FloatOp::Trunc => round((z3.Z3_mk_fpa_round_toward_zero)(context)),
-                        FloatOp::Round => round((z3.Z3_mk_fpa_round_nearest_ties_to_away)(context)),
-                        FloatOp::RoundEven => round(nearest),
-                        FloatOp::FromU => (z3.Z3_mk_fpa_to_fp_unsigned)(context, nearest, a, sort(width)),
-                        FloatOp::FromS => (z3.Z3_mk_fpa_to_fp_signed)(context, nearest, a, sort(width)),
-                        FloatOp::ToFloat => (z3.Z3_mk_fpa_to_fp_float)(context, nearest, float(a), sort(width)),
-                    };
-                    (z3.Z3_mk_fpa_to_ieee_bv)(context, float)
-                }
-            }
-        };
-        self.keep(one, made)
+        let made = self.what_it_is(&node, args)?;
+        Ok(self.keep(one, made))
     }
 
-    fn keep(&mut self, one: Term, made: Ptr) -> Ptr {
+    /// `args`: as many as `node.op.count()`. Whoever wants one more than that has made a mistake here.
+    fn what_it_is(&self, node: &Node, args: [Option<Bits>; 3]) -> Done<Bits> {
+        let (z3, width, from) = (&self.z3, node.width, self.terms.width(node.args[0]));
+        let [a, b, c] = args.map(|one| move || one.ok_or(Failed));
+        let bit = |one: Truth| z3.choose(one, z3.number(1, 1)?, z3.number(0, 1)?);
+        match node.op {
+            Op::Const(value) => z3.number(value, width),
+            Op::Var(var) => z3.variable(var, width),
+            Op::Not => z3.not(a()?),
+            Op::Add => z3.add(a()?, b()?),
+            Op::Sub => z3.sub(a()?, b()?),
+            Op::Mul => z3.mul(a()?, b()?),
+            Op::DivU => z3.div_u(a()?, b()?),
+            Op::DivS => z3.div_s(a()?, b()?),
+            Op::RemU => z3.rem_u(a()?, b()?),
+            Op::RemS => z3.rem_s(a()?, b()?),
+            Op::And => z3.and(a()?, b()?),
+            Op::Or => z3.or(a()?, b()?),
+            Op::Xor => z3.xor(a()?, b()?),
+            Op::Shl => z3.shl(a()?, b()?),
+            Op::ShrU => z3.shr_u(a()?, b()?),
+            Op::ShrS => z3.shr_s(a()?, b()?),
+            Op::Eq => bit(z3.is(a()?, b()?)?),
+            Op::LessU => bit(z3.less_u(a()?, b()?)?),
+            Op::LessS => bit(z3.less_s(a()?, b()?)?),
+            Op::If => z3.choose(z3.is(a()?, z3.number(1, 1)?)?, b()?, c()?),
+            Op::WiderU => z3.wider_u((width - from) as c_uint, a()?),
+            Op::WiderS => z3.wider_s((width - from) as c_uint, a()?),
+            Op::Cut(at) => z3.cut((at + width - 1) as c_uint, at as c_uint, a()?),
+            Op::Join => z3.join(a()?, b()?),
+            Op::Ones => {
+                let a = a()?;
+                let bits = (0..from as c_uint).map(|at| {
+                    let bit = z3.cut(at, at, a)?;
+                    if width == 1 { Ok(bit) } else { z3.wider_u(width as c_uint - 1, bit) }
+                });
+                bits.reduce(|all, one| z3.add(all?, one?)).ok_or(Failed)?
+            }
+            // The lowest bit is asked first, so the highest one that's set has the last word
+            Op::Leading => (0..from).try_fold(z3.number(from as u128, width)?, |all, at| {
+                let bit = z3.cut(at as c_uint, at as c_uint, a()?)?;
+                let is_set = z3.is(bit, z3.number(1, 1)?)?;
+                z3.choose(is_set, z3.number((from - 1 - at) as u128, width)?, all)
+            }),
+            Op::Reversed => {
+                let a = a()?;
+                (0..from as c_uint).map(|at| z3.cut(at, at, a)).reduce(|all, one| z3.join(all?, one?)).ok_or(Failed)?
+            }
+            Op::AnyNan => {
+                let a_float = z3.float(a()?, if width == 32 { z3.size(8, 24)? } else { z3.size(11, 53)? })?;
+                z3.choose(z3.float_is(a_float, a_float)?, a()?, b()?)
+            }
+            Op::Float(op) => {
+                let size = |width: u8| if width == 32 { z3.size(8, 24) } else { z3.size(11, 53) };
+                let float = |bits: Bits| z3.float(bits, size(from)?);
+                let nearest = z3.to_even()?;
+                let round = |how: Done<door::Rounding>| z3.float_whole(how?, float(a()?)?);
+                z3.bits(match op {
+                    FloatOp::Eq => return bit(z3.float_is(float(a()?)?, float(b()?)?)?),
+                    FloatOp::Less => return bit(z3.float_less(float(a()?)?, float(b()?)?)?),
+                    FloatOp::LessOrEq => return bit(z3.float_less_or_is(float(a()?)?, float(b()?)?)?),
+                    // What doesn't fit ends at the nearest number that does, and what's no number is 0
+                    FloatOp::ToU | FloatOp::ToS => {
+                        let (a, is_signed) = (a()?, op == FloatOp::ToS);
+                        let bits = width - is_signed as u8;
+                        let (most, least) = (mask(bits), if is_signed { mask(bits) + 1 } else { 0 });
+                        // 2 to the power of `bits` is always one of these decimals, or more than all of them
+                        let end = 2f64.powi(bits as i32);
+                        let limit = |end: f64| float(z3.number(if from == 32 { (end as f32).to_bits() as u128 } else { end.to_bits() as u128 }, from)?);
+                        let (high, low) = (limit(end)?, limit(if is_signed { -end } else { 0.0 })?);
+                        let cut = z3.to_zero()?;
+                        let whole = if is_signed { z3.float_to_s(cut, float(a)?, width as c_uint) } else { z3.float_to_u(cut, float(a)?, width as c_uint) }?;
+                        let (is_low, is_below) = (z3.float_less_or_is(float(a)?, low)?, z3.float_less(float(a)?, high)?);
+                        let below = z3.choose(is_low, z3.number(least, width)?, whole)?;
+                        let is_nan = z3.isnt(z3.float_is(float(a)?, float(a)?)?)?;
+                        let above = z3.choose(is_nan, z3.number(0, width)?, z3.number(most, width)?)?;
+                        return z3.choose(is_below, below, above);
+                    }
+                    // Z3 means another remainder
+                    FloatOp::Rem => return Err(Failed),
+                    FloatOp::Add => z3.float_add(nearest, float(a()?)?, float(b()?)?),
+                    FloatOp::Sub => z3.float_sub(nearest, float(a()?)?, float(b()?)?),
+                    FloatOp::Mul => z3.float_mul(nearest, float(a()?)?, float(b()?)?),
+                    FloatOp::Div => z3.float_div(nearest, float(a()?)?, float(b()?)?),
+                    FloatOp::Sqrt => z3.float_sqrt(nearest, float(a()?)?),
+                    FloatOp::Floor => round(z3.to_below()),
+                    FloatOp::Ceil => round(z3.to_above()),
+                    FloatOp::Trunc => round(z3.to_zero()),
+                    FloatOp::Round => round(z3.to_away()),
+                    FloatOp::RoundEven => round(Ok(nearest)),
+                    FloatOp::FromU => z3.float_from_u(nearest, a()?, size(width)?),
+                    FloatOp::FromS => z3.float_from_s(nearest, a()?, size(width)?),
+                    FloatOp::ToFloat => z3.float_from_float(nearest, float(a()?)?, size(width)?),
+                }?)
+            }
+        }
+    }
+
+    fn keep(&mut self, one: Term, made: Bits) -> Bits {
         self.made.insert(one, made);
         made
     }
@@ -541,6 +297,17 @@ mod tests {
         assert!(matches!(Solver::default().can_be(&terms, &facts, 4_000_000), Said::Yes(_)));
     }
 
+    /// The rough question itself has to come through. If Z3 doesn't take a part of it, the exact one answers, and nobody would notice that all the rough ones are for nothing.
+    #[test]
+    fn hard_ones_have_names_that_z3_takes() {
+        let mut terms = Terms::new();
+        let (a, b, door) = (terms.var(32, Range::all(32)), terms.var(32, Range::all(32)), Door::open(&STEPS).unwrap());
+        let product = terms.make(Op::Mul, 32, &[a, b]);
+        let facts = [terms.is(product, 9)];
+        let (said, is_exact) = self::ask(&door, &terms, &facts, 4_000_000, true, &mut false);
+        assert!(matches!(said, Said::Yes(_)) && !is_exact);
+    }
+
     /// A question that nobody has come to is still open.
     #[test]
     fn what_was_never_asked_is_not_known() {
@@ -550,23 +317,6 @@ mod tests {
         let facts = [terms.is(product, 15), terms.is(a, 3)];
         assert!(matches!(work::apart(100_000, || solver.can_be(&terms, &facts, 4_000)).0, Said::Unknown));
         assert!(matches!(work::apart(50_000_000, || solver.can_be(&terms, &facts, 4_000_000)).0, Said::Yes(_)));
-    }
-
-    /// Some errors make nothing but a missing name, and everything behind them goes well again. They mustn't be forgotten.
-    #[test]
-    fn errors_are_not_forgotten() {
-        let mut terms = Terms::new();
-        let (one, mut solver) = (terms.var(8, Range::all(8)), Solver::default());
-        let fact = [terms.is(one, 3)];
-        assert!(matches!(solver.can_be(&terms, &fact, 4_000_000), Said::Yes(_)));
-        assert!(!HAS_FAILED.get());
-        let (z3, context, _) = solver.context.unwrap();
-        unsafe {
-            (z3.Z3_mk_int_symbol)(context, -1);
-            (z3.Z3_mk_bv_sort)(context, 8);
-        }
-        assert!(HAS_FAILED.get());
-        assert!(matches!(solver.can_be(&terms, &fact, 5_000_000), Said::Yes(_)));
     }
 
     /// The solver has to mean the same as `calculate` with every operation, or a proof would be about something else.
@@ -609,6 +359,7 @@ mod tests {
                 Op::Eq | Op::LessU | Op::LessS | Op::Float(Eq | Less | LessOrEq) => 1,
                 Op::WiderU | Op::WiderS | Op::Join | Op::Float(ToFloat) => 64,
                 Op::Cut(_) => 20,
+                // any other: only the numbers that this test takes
                 _ => 32,
             };
             let made = terms.make(op, width, &[a, b][..op.count()]);

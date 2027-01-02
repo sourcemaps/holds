@@ -9,14 +9,17 @@ mod copy;
 mod fails;
 mod library;
 mod list;
+mod listed;
 mod memory;
 mod origin;
 mod plan;
 mod read;
 mod room;
 mod share;
+mod shows;
 mod rounds;
 mod settings;
+mod symbols;
 mod system;
 mod told;
 mod types;
@@ -25,13 +28,16 @@ mod watch;
 
 use super::*;
 use crate::core::check::{Clock, in_parallel};
-use crate::core::form::Is;
+use crate::core::form::{Block, Function, Is, SymId};
+use crate::core::program::names_in;
+use crate::core::rules::names_of;
 use crate::core::lines::{may_be_in, words_in};
 use bodies::StdBodies;
 use plan::{Kept, Plan};
 use rustc_hash::FxHashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::sync::Mutex;
 use rounds::{Compiled, Rounds};
 
 pub struct Rust;
@@ -115,12 +121,21 @@ struct Library {
     outside: FxHashMap<Text, Outside>,
     ways: library::Ways,
     bodies: Arc<dyn Bodies>,
+    /// None: there's no list for exactly this one.
+    listed: Option<listed::Listed>,
 }
 
 impl Project for Rusty {
     fn look(&mut self, named: &[PathBuf], changed: &[PathBuf]) -> Look {
         let (mut look, is_extra) = self.look_at(named, changed);
-        if is_extra { &self.extra } else { &self.usual }.with_own_code(&mut look);
+        let mut clock = Clock::new();
+        let part = if is_extra { &self.extra } else { &self.usual };
+        part.with_own_code(&mut look);
+        clock.say("  the library's own code");
+        open_all(&mut look.units);
+        clock.say("  all code opened");
+        // It looks through the project's own code, so that has to be open
+        part.with_list(&mut look);
         // The compiler has read these, and we haven't. What they call is known, but not what their lines say. Whoever asks about another file of this project has
         // to hear that, too: it may call something in there that has limits
         let sources: FxHashSet<&Text> = look.sources.iter().map(|one| &one.file).collect();
@@ -134,9 +149,11 @@ impl Project for Rusty {
 impl Rusty {
     /// `true`: it's all from `extra`, and nothing from `usual`.
     fn look_at(&mut self, named: &[PathBuf], changed: &[PathBuf]) -> (Look, bool) {
+        let mut clock = Clock::new();
         let lock = plan::lock(&self.usual.kept);
         self.extra.missed.extend_from_slice(changed);
         self.usual.prepare(&lock, changed);
+        clock.say("  what cargo has planned");
         let Rusty { usual, extra, had_extra } = self;
         // The examples and tests get compiled on top of what's there
         let plan = usual.plan.as_ref().ok().cloned();
@@ -356,6 +373,7 @@ impl Part {
                 all
             };
             look.outside = library.outside_of(&mut look.units, &plan.foreign, sizes);
+            look.units.extend(shows::unit(&look.outside, &look.units).map(Arc::new));
             memory::tell(&mut look);
         }
         look
@@ -364,7 +382,7 @@ impl Part {
     /// Finds out what cargo wants to have compiled.
     fn prepare(&mut self, lock: &Option<File>, changed: &[PathBuf]) {
         self.missed.extend_from_slice(changed);
-        let kept = Kept { folder: self.kept.clone(), lock };
+        let kept = Kept { folder: self.kept.clone(), lock, used: Mutex::default() };
         if !self.plan.as_ref().is_ok_and(|one| one.is_right(&self.missed)) {
             self.plan = Plan::of(&self.root, &kept, self.has_extra, &self.missed);
         }
@@ -373,7 +391,7 @@ impl Part {
     /// `prepare` comes first. `plan`: another one than its own.
     fn look(&mut self, lock: &Option<File>, named: &[PathBuf], plan: Option<Plan>) -> Look {
         let changed = &std::mem::take(&mut self.missed)[..];
-        let kept = Kept { folder: self.kept.clone(), lock };
+        let kept = Kept { folder: self.kept.clone(), lock, used: Mutex::default() };
         let mut look = Look { shown: Some(library::shown), tables_are_open: true, crashes_plainly: Some(library::crashes_plainly), ..Look::default() };
         let about: Text = if self.root.is_file() { self.root.file_name().unwrap_or_default().to_string_lossy().into() } else { "Cargo.toml".into() };
         let trouble = |what: String| Trouble { file: about.clone(), line: 0, what, is_note: false };
@@ -396,6 +414,10 @@ impl Part {
         let mut rounds = Rounds::new(&plan, &kept, changed, &self.known, &mut self.reads);
         let Compiled { mut crates, others, debug, left_out } = rounds.run();
         clock.say("  the compiler");
+        // If one doesn't compile, nobody has asked for those that need it
+        if plan.trouble.is_none() && crates.iter().all(rounds::Crate::is_built) {
+            kept.tidy();
+        }
         self.names = rounds.names_with_lines(&crates);
         list::list(&mut look, &rounds, &mut crates, &debug, &left_out);
         list::list_unbuilt(&mut look, &rounds, &left_out);
@@ -404,15 +426,23 @@ impl Part {
         self.known.forget();
         let debug = std::iter::zip(debug.0, debug.2).filter(|one| !one.1).map(|one| one.0);
         look.units = crates.into_iter().filter(|one| !plan.known.contains(&one.call.stem)).flat_map(|one| one.units).chain(others).chain(debug).collect();
+        clock.say("  what the last look had goes");
         if let Some((outside, ways, index)) = begun.and_then(|one| one.join().ok()).filter(|one| !one.0.is_empty()) {
             let bodies = StdBodies::new(plan.sysroot.clone(), index);
             if let Some(to) = std::env::var_os("HOLDS_STD_CALLS") { bodies.measure(Path::new(&to), &outside); }
-            self.library = Some(Library { of: of.clone(), outside, ways, bodies: Arc::new(bodies) });
+            let listed = listed::Listed::of(&plan.libdir, ways.made_by.as_deref(), outside.keys());
+            // Where do the two differ? `tests/lists/rust_walk.py` shows that
+            if let (Some(to), Some(list)) = (std::env::var_os("HOLDS_STD_NEEDS"), &listed) { list.beside(Path::new(&to), &outside); }
+            self.library = Some(Library { of: of.clone(), outside, ways, bodies: Arc::new(bodies), listed });
         }
         match self.library.as_ref().filter(|one| one.of == of) {
             Some(library) => {
+                clock.say("  Rust's own library is read");
                 memory::hand_on(&mut look.units, &library.ways, &plan.foreign, &broken, if self.has_extra { "x" } else { "" });
+                clock.say("  what the allocator does");
                 look.outside = library.outside_of(&mut look.units, &plan.foreign, || self.known.sizes());
+                clock.say("  what has no body here");
+                look.units.extend(shows::unit(&look.outside, &look.units).map(Arc::new));
                 memory::tell(&mut look);
                 look.bodies = Some(library.bodies.clone());
             }
@@ -455,7 +485,12 @@ impl Part {
             }
             todo = elsewhere(&own.units[from..]);
         }
-        if own.units.is_empty() {
+        // `assert_failed_inner` is only called in there
+        shows::add(Arc::make_mut(&mut look.outside), &own.units);
+        own.units.extend(shows::unit(&look.outside, &look.units).map(Arc::new));
+        own.told = shows::with_body(&look.units);
+        own.goes_in = look.units.iter().chain(&own.units).flat_map(|unit| shows::answering(unit)).collect();
+        if own.units.is_empty() && own.told.is_empty() {
             return;
         }
         for name in own.units.iter().flat_map(|unit| unit.functions.iter().map(|one| unit.name(one.symbol))) {
@@ -472,6 +507,97 @@ impl Part {
     }
 }
 
+impl Part {
+    /// What the list for this library says, if there is one.
+    fn with_list(&self, look: &mut Look) {
+        let Some(list) = self.library.as_ref().and_then(|one| one.listed.as_ref()) else { return };
+        let mut clock = Clock::new();
+        list.ask_apart(&mut look.units, Arc::make_mut(&mut look.outside));
+        let own: &[Arc<Unit>] = look.own.as_ref().map_or(&[], |one| &one.units);
+        look.listed = Arc::new(list.needs(look.units.iter().chain(own)));
+        let defined: FxHashSet<&Text> = look.units.iter().chain(own).flat_map(|unit| &unit.symbols).filter(|one| one.is != Is::Elsewhere && !one.is_private).map(|one| &one.name).collect();
+        let without = |units: &[Arc<Unit>]| elsewhere(units).into_iter().filter(|one| !defined.contains(one)).collect::<Vec<Text>>();
+        let (usual, others) = (without(&look.units), without(own));
+        list.leave_open(&usual, Arc::make_mut(&mut look.outside));
+        list.leave_open(&others, Arc::make_mut(&mut look.outside));
+        // It has only just been made, so nobody else has it yet
+        if let Some(own) = look.own.as_mut().and_then(Arc::get_mut) {
+            list.leave_open(&others, &mut own.outside);
+        }
+        clock.say_from(0, "  what the list says");
+    }
+}
+
+#[cfg(test)]
+impl Rust {
+    /// The list for the Rust that's on this machine.
+    fn list_here(&self) -> Option<listed::Listed> {
+        let folder = plan::libdir_here()?;
+        let (outside, ways, _) = library::read(&folder);
+        listed::Listed::of(&folder, ways.made_by.as_deref(), outside.keys())
+    }
+}
+
+/// Opens the code of every function that's still packed. The core may look at any of them, also at one that no code calls: it finds the one that checks a limit by its name (`helper` in `rules.rs`).
+fn open_all(units: &mut [Arc<Unit>]) {
+    let opened = in_parallel(units, |unit| {
+        unit.functions.iter().any(|one| one.blocks.is_packed()).then(|| {
+            let mut unit = Unit::clone(unit);
+            unit.functions.iter_mut().for_each(|one| _ = one.blocks.open());
+            Arc::new(unit)
+        })
+    });
+    for (unit, opened) in units.iter_mut().zip(opened) {
+        *unit = opened.unwrap_or_else(|| unit.clone());
+    }
+}
+
+/// Opens the code of these functions, and of all that they lead to, one step after the other.
+fn open_what(units: &mut [Arc<Unit>], is_first: impl Fn(&Unit, &Function) -> bool + Sync) {
+    let mut seen: FxHashSet<(u32, Is)> = FxHashSet::default();
+    let mut opened: Vec<(u32, u32, Vec<Block>)> = vec![];
+    {
+        let all: Vec<&Arc<Unit>> = units.iter().collect();
+        let mut named: FxHashMap<&Text, Vec<(u32, Is)>> = FxHashMap::default();
+        for (unit, at) in all.iter().zip(0..) {
+            unit.symbols.iter().filter(|one| one.is != Is::Elsewhere).for_each(|one| named.entry(&one.name).or_default().push((at, one.is)));
+        }
+        let firsts = in_parallel(units, |unit| (0..).zip(&unit.functions).filter(|one| is_first(unit, one.1)).map(|one| one.0).collect::<Vec<u32>>());
+        let mut todo: Vec<(u32, Is)> = firsts.into_iter().zip(0..).flat_map(|(all, at)| all.into_iter().map(move |one| (at, Is::Function(one)))).collect();
+        while let Some((at, one)) = todo.pop() {
+            if !seen.insert((at, one)) {
+                continue;
+            }
+            let unit = all[at as usize];
+            let mut see = |name: SymId| {
+                let symbol = &unit.symbols[name.at()];
+                if symbol.is != Is::Elsewhere {
+                    todo.push((at, symbol.is));
+                }
+                // Several pieces may have the same one, and it's not for here to say which of them counts
+                if !symbol.is_private {
+                    todo.extend(named.get(&symbol.name).into_iter().flatten());
+                }
+            };
+            match one {
+                Is::Function(number) => {
+                    let function = &unit.functions[number as usize];
+                    let open = function.opened();
+                    names_of(&open, &mut see);
+                    if function.blocks.is_packed() {
+                        opened.push((at, number, open.into_owned().blocks.into_iter().collect()));
+                    }
+                }
+                Is::Global(one) => unit.globals[one as usize].parts.iter().for_each(|one| names_in(&one.1, &mut see)),
+                Is::Elsewhere => {}
+            }
+        }
+    }
+    for (at, one, blocks) in opened {
+        Arc::make_mut(&mut units[at as usize]).functions[one as usize].blocks = blocks.into();
+    }
+}
+
 /// What these mention and don't have.
 fn elsewhere(units: &[Arc<Unit>]) -> Vec<Text> {
     let all: BTreeSet<&Text> = units.iter().flat_map(|unit| &unit.symbols).filter(|one| one.is == Is::Elsewhere).map(|one| &one.name).collect();
@@ -484,16 +610,27 @@ impl Library {
         let foreign = library::foreign_defined(foreign);
         let mut table = self.outside.clone();
         table.retain(|name, _| foreign.is_empty() || !foreign.contains(name));
-        for unit in &*units {
-            for one in unit.symbols.iter().filter(|one| one.is == crate::core::form::Is::Elsewhere || one.name.contains("unchecked")) {
-                library::add_strange(&mut table, &one.name, &foreign);
-            }
-            for one in unit.functions.iter().filter(|one| !one.is_ours) {
-                library::add_std_override(&mut table, unit.name(one.symbol), &unit.files[one.place.file as usize]);
-            }
+        let mut clock = Clock::new();
+        // Thousands of pieces have the same names, and each one only counts once
+        let strange = units.iter().flat_map(|unit| &unit.symbols).filter(|one| one.is == Is::Elsewhere || one.name.contains("unchecked")).map(|one| &one.name);
+        for one in strange.collect::<FxHashSet<_>>() {
+            library::add_strange(&mut table, one, &foreign);
         }
+        let others = units.iter().flat_map(|unit| unit.functions.iter().filter(|one| !one.is_ours).map(|one| (unit.name(one.symbol), &unit.files[one.place.file as usize])));
+        let others: Vec<(&Text, &Text)> = others.collect::<FxHashSet<_>>().into_iter().collect();
+        let found = in_parallel(&others.chunks(1024).collect::<Vec<_>>(), |part| {
+            let mut found = FxHashMap::default();
+            part.iter().for_each(|one| library::add_std_override(&mut found, one.0, one.1));
+            found
+        });
+        table.extend(found.into_iter().flatten());
+        clock.say_from(100, "      names that mean something special");
         library::add_handlers(&mut table, units);
+        clock.say_from(100, "      who keeps functions for later");
+        shows::add(&mut table, units);
+        clock.say_from(100, "      who shows something");
         let printing: FxHashSet<Text> = library::add_caught(&mut table, units, &self.ways, sizes).into_iter().collect();
+        clock.say("    who panics where somebody catches it");
         for unit in units.iter_mut().filter(|_| !printing.is_empty()) {
             let catching: Vec<_> = unit.functions.iter().map(|one| one.symbol).filter(|one| printing.contains(unit.name(*one)) && !unit.assumed.iter().any(|old| old.0 == *one)).collect();
             if !catching.is_empty() {

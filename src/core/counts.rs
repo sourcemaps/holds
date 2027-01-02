@@ -4,10 +4,10 @@
 use super::check::in_parallel;
 use super::effects::Effects;
 use super::follow::Verdict;
-use super::form::{Case, End, Field, Function, Global, Input, Jump, Kind, Part, Reg, Block, Step, SymId, Symbol, Text, Type, Unit, Val, What, Who};
+use super::form::{Block, Case, End, Field, Function, Global, Input, Jump, Kind, Part, Reg, Step, SymId, Symbol, Text, Type, Unit, Val, What, Who};
 use super::program::{Fun, Program, Target, function, global, names_in};
 use super::rules::names_of;
-use crate::lang::{Calls, Does};
+use super::look::{Calls, Does};
 use rustc_hash::{FxHashMap, FxHasher};
 use std::fmt::Write as _;
 use std::hash::Hasher;
@@ -71,8 +71,7 @@ pub fn answers(program: &Program, units: &[Arc<Unit>], whole: &FxHashMap<Fun, su
 pub fn memory(what: &str) {
     write_memory(what);
     if std::env::var_os("HOLDS_COUNTS_TRIM").is_some() {
-        unsafe extern "C" { fn malloc_trim(rest: usize) -> i32; }
-        unsafe { malloc_trim(0) };
+        crate::alone::give_back();
         write_memory(&format!("{what}, after the allocator has given back what's free"));
     }
 }
@@ -106,7 +105,7 @@ fn content(text: &str, at: &FxHashMap<SymId, usize>) -> String {
         out.push_str(&rest[..here]);
         rest = &rest[here..];
         let many = rest.bytes().take_while(u8::is_ascii_digit).count();
-        match rest[..many].parse::<SymId>().ok().and_then(|one| at.get(&one)) {
+        match rest[..many].parse().ok().and_then(|one| at.get(&SymId::new(one))) {
             Some(number) => _ = write!(out, "#{number}"),
             None => out.push_str(&rest[..many]),
         }
@@ -226,7 +225,7 @@ pub fn graph(program: &Program, units: &[Arc<Unit>], order: &[Target], next: imp
             let there = program.target(unit, name);
             if there == Target::Outside { _ = write!(line, " o{:x}", hash(units[unit as usize].name(name))) } else { _ = write!(line, " {}", target(there)) }
         }
-        let symbol = match *one { Target::Fun(fun) => function(&units[fun.0 as usize], fun).symbol, Target::Glob(glob) => global(&units[glob.0 as usize], glob).symbol, Target::Outside => 0 };
+        let symbol = match *one { Target::Fun(fun) => function(&units[fun.0 as usize], fun).symbol, Target::Glob(glob) => global(&units[glob.0 as usize], glob).symbol, Target::Outside => SymId::new(0) };
         _ = write!(line, "\t{}", name_of(program, units, unit, symbol).replace(['\t', '\n'], " "));
         line
     });
@@ -336,6 +335,10 @@ impl Weight {
         self.add("functions", unit.functions.capacity() * size_of::<Function>(), unit.functions.len());
         for (at, one) in unit.functions.iter().enumerate() {
             self.add("functions: inputs", one.params.capacity() * size_of::<(Reg, Kind)>(), 1);
+            // Its code is still packed, so it weighs next to nothing
+            if one.blocks.is_packed() {
+                continue;
+            }
             if let Ok(inputs) = &one.inputs {
                 self.add("functions: inputs", inputs.capacity() * size_of::<Input>() + inputs.iter().map(|one| one.parts.capacity() * size_of::<Part>()).sum::<usize>(), 0);
                 inputs.iter().for_each(|one| self.text("functions: inputs", &one.name));

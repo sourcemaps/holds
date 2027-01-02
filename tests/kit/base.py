@@ -44,6 +44,11 @@ def write(top, files):
         else: open(path, "w").write(text)
 
 
+def built_with(top):
+    """`built_with.txt` in a case says what the compiler gets besides, such as `-DNDEBUG`: then the run shows what only that build has. `holds` doesn't read such a file, so it has to think of that build by itself."""
+    return next((open(one).read().split() for one in (top + "/built_with.txt", top + "/src/built_with.txt") if os.path.exists(one)), [])
+
+
 def call(command, seconds=120, **more):
     """Runs a program. If it takes too long, it goes with everything that it has started, its number is None, and what it has said so far still counts."""
     given = more.pop("input", None); more["env"] = {**os.environ, **more.get("env", {})}
@@ -57,11 +62,12 @@ def call(command, seconds=120, **more):
     return None if is_late else ran.returncode, out.decode(errors="replace"), err.decode(errors="replace")
 
 
+LEFT = {"__pycache__", "target", "bin", "obj", "build", ".zig-cache", "node_modules"}  # what somebody has built there says nothing about it
 def mark_of(paths):
     """What these files and folders say, as one short text. Whoever puts results together has to know that they're about the same thing."""
     found = hashlib.sha256()
     for path in paths:
-        for one in [path] if os.path.isfile(path) else sorted(f"{at}/{name}" for at, _, all_ in os.walk(path) for name in all_ if "__pycache__" not in at): found.update(f"{os.path.relpath(one, ROOT)}\0".encode() + hashlib.sha256(open(one, "rb").read()).digest())
+        for one in [path] if os.path.isfile(path) else sorted(f"{at}/{name}" for at, _, all_ in os.walk(path) for name in all_ if not LEFT & {*os.path.relpath(at, path).split("/")}): found.update(f"{os.path.relpath(one, ROOT)}\0".encode() + hashlib.sha256(open(one, "rb").read()).digest())
     return found.hexdigest()[:16]
 
 
@@ -89,7 +95,7 @@ class Part:
 # What a language's file has to have. `README.md` says more about each
 HAS = {"ENDING": "the ending of its files", "MAIN": "the file with the program", "project": "writes a project", "build": "compiles it", "compiles": "compiles some files without a program around them", "command": "how it's run", "cases": "makes a program of the cases", "BLOCKS": "the pieces of a program", "KINDS": "what lies in a room", "ROOMS": "what a room is",
     "HOLDERS": "what has a room in it", "WAITS": "how one waits", "ALLOWED": "the words that waiting needs", "NUMBERS": "how sums are written", "HOOKS": "what can be installed for the whole program", "HOOK_FILES": "the two files around that", "HOOK_ASKED": "a function that calls a library function",
-    "HOOK_TRIES": "a function that installs and then calls that one", "EFFECTS": "what's installed does one of these", "BROKEN": "text that doesn't compile", "PROJECT": "a small project", "EDITS": "its edits", "EVERYDAY": "folders with everyday code", "CANT": "what can't happen, and why"}
+    "library_handed": "a library call in a function that gets something handed, and its caller", "HOOK_TRIES": "a function that installs and then calls that one", "EFFECTS": "what's installed does one of these", "BROKEN": "text that doesn't compile", "PROJECT": "a small project", "EDITS": "its edits", "EVERYDAY": "folders with everyday code", "MISSING": "a line that needs something that isn't there", "LIBRARY": "calls of the library", "LIBRARY_FILE": "the file around them", "LIBRARY_ASKED": "a function with one of them", "CANT": "what can't happen, and why"}
 BLOCKS = "comment nothing types param between function asked calls name do first kept still table either hold in keep hand act library room value give if loop between_all entry program holder new put get copy into use meet wait put_in"
 NUMBERS = "let back comment function takes asks entry lines program call add sub mul"
 def is_whole(language):

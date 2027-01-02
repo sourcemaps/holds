@@ -3,7 +3,7 @@
 
 use super::build::{may_say, sources_in, stamp, text_of};
 use super::settings::{self, Settings};
-use super::watch::{Watched, tool};
+use super::watch::{Watched, size_of, tool};
 use crate::lang::walk;
 use rustc_hash::FxHashSet;
 use serde_json::{Value, json};
@@ -155,7 +155,13 @@ pub fn hash(bytes: &[u8]) -> u64 {
 /// Which project a folder is for.
 pub const OF: &str = "of";
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const MONTH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// In the folder of a project: which program has made it, as `mark` and a path. Another one has a folder of its own.
+const BY: &str = "by";
+/// Cargo's folder may become so many times as big as it was at the beginning, and a bit. Cargo itself never throws anything away in there.
+const MOST_GROWN: u64 = 2;
+const A_BIT: u64 = 200 << 20;
 
 /// How long ago that was written.
 fn age(one: &Path) -> Option<Duration> {
@@ -170,13 +176,31 @@ pub fn begin_in(kept: &Path, root: &Path) {
     for one in all.filter(|one| one != kept && !one.is_symlink() && one.file_name().and_then(OsStr::to_str).is_some_and(is_ours)) {
         let is_gone = walk::read(&one.join(OF)).is_ok_and(|root| !root.is_empty() && !Path::new(OsStr::from_bytes(&root)).try_exists().unwrap_or(true));
         // Without a name in it, somebody may have begun it just now
-        if is_gone || [&one, &one.join(OF), &one.join("ir")].into_iter().filter_map(|one| age(one)).all(|one| one > MONTH) {
+        // That program isn't there any more, so nobody ever comes back to what it has left. But one that still runs holds on to its folder
+        let by = text_of(&one.join(BY)).and_then(|by| by.split_once(' ').map(|(old, path)| old.parse() != Ok(mark(path)))).unwrap_or(false);
+        let is_held = || File::open(one.join(OF)).is_ok_and(|one| one.try_lock().is_err());
+        if is_gone || by && !is_held() || [&one, &one.join(OF), &one.join("ir")].into_iter().filter_map(|one| age(one)).all(|one| one > MONTH) {
             throw_away(&one);
         }
     }
     // What the compiler gets called with has all variables in it, and some of them may be secret
     let for_us = || std::fs::set_permissions(kept, std::fs::Permissions::from_mode(0o700));
     let _ = std::fs::create_dir_all(kept).and_then(|_| for_us()).and_then(|_| std::fs::write(kept.join(OF), root.as_os_str().as_bytes()));
+    if let Ok(program) = std::env::current_exe() {
+        let program = program.display().to_string();
+        let _ = std::fs::write(kept.join(BY), format!("{} {program}", mark(&program)));
+    }
+}
+
+/// Cargo is about to run. If its folder has become much bigger than it was after the first time, there's mostly old versions in there, and it begins anew.
+fn clear_target(kept: &Path) {
+    let (target, file) = (kept.join("target"), kept.join("target-size"));
+    let (now, first) = (size_of(&[&target]), text_of(&file).and_then(|one| one.parse::<u64>().ok()));
+    if first.is_some_and(|first| now > first.saturating_mul(MOST_GROWN) + A_BIT) {
+        // Without these, cargo takes what it has made for old as well, and then nobody writes down the calls
+        [target, kept.join("calls")].iter().for_each(|one| _ = std::fs::remove_dir_all(one));
+        let _ = std::fs::remove_file(&file);
+    }
 }
 
 /// Waits until nobody else works in this folder. Two at the same time would take away from each other what they've just written.
@@ -195,6 +219,8 @@ pub fn lock(kept: &Path) -> Option<File> {
 pub struct Kept<'l> {
     pub folder: PathBuf,
     pub lock: &'l Option<File>,
+    /// The builds of crates that this look needed, as they're called in `ir`. See `tidy`.
+    pub used: Mutex<FxHashSet<String>>,
 }
 
 impl Deref for Kept<'_> {
@@ -205,6 +231,28 @@ impl Deref for Kept<'_> {
 }
 
 impl Kept<'_> {
+    /// Throws away what this look has no use for any more: crates that had another version or other features a while ago, and the copy of one that had lines. But not what's from today, since somebody may go back and forth between
+    /// two branches.
+    pub fn tidy(&self) {
+        let used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        let stems: FxHashSet<&str> = used.iter().map(|one| one.split('+').next().unwrap_or(one)).collect();
+        for folder in ["ir", "inc", "copy", "made", "made+debug"] {
+            for one in std::fs::read_dir(self.join(folder)).into_iter().flatten().flatten().map(|one| one.path()) {
+                // `serde-0123456789abcdef+debug.key`, and `libserde-0123456789abcdef.rmeta` for others
+                let name = one.file_name().unwrap_or_default().to_string_lossy();
+                let name = name.split('.').next().unwrap_or("");
+                let is_used = match folder {
+                    "ir" | "inc" => used.contains(name) || name.split_once('+').is_none() && stems.contains(name) && one.extension().is_some_and(|one| one == "about" || one == "cfg" || one == "origins"),
+                    "copy" => used.contains(&format!("{name}+lines")),
+                    _ => stems.contains(name.strip_prefix("lib").unwrap_or(name)),
+                };
+                if !is_used && age(&one) > Some(DAY) {
+                    let _ = if one.is_dir() && !one.is_symlink() { std::fs::remove_dir_all(&one) } else { std::fs::remove_file(&one) };
+                }
+            }
+        }
+    }
+
     /// For whoever writes there. If somebody stops this program, that one still goes on for a while, and nobody else may begin before it's done.
     pub fn held(&self) -> Stdio {
         self.lock.as_ref().and_then(|one| one.try_clone().ok()).map_or_else(Stdio::null, Stdio::from)
@@ -246,6 +294,12 @@ fn name_of_toolchain(sysroot: &Path) -> String {
 /// `what`: a program that doesn't start.
 fn missing(what: &str, why: std::io::Error) -> String {
     if why.kind() == std::io::ErrorKind::NotFound { format!("there's no `{what}` in the PATH: `holds` needs Rust 1.85 or later, see https://rustup.rs") } else { format!("{what}: {why}") }
+}
+
+/// Where the library lies that a project without any settings gets.
+#[cfg(test)]
+pub fn libdir_here() -> Option<PathBuf> {
+    toolchain(&std::env::temp_dir(), Path::new("rustc"), None).ok().map(|one| one.2)
 }
 
 /// The compiler, where it lies, and where its library is. `rustc` in the PATH may be the one of rustup, which takes its time to find the real one.
@@ -299,7 +353,11 @@ impl Plan {
             begin_in(kept, root);
         }
         let _ = std::fs::remove_file(&own);
+        clear_target(kept);
         let new = of_project(root, kept, has_extra)?;
+        if new.trouble.is_none() && !kept.join("target-size").is_file() {
+            let _ = std::fs::write(kept.join("target-size"), size_of(&[&kept.join("target")]).to_string());
+        }
         if new.trouble.is_none() {
             let all = json!({
                 "rustc": new.rustc, "sysroot": new.sysroot, "libdir": new.libdir, "marks": new.marks, "always": new.always, "has_extra": has_extra,
@@ -399,7 +457,9 @@ fn run_cargo(manifest: &Path, root: &Path, kept: &Kept, how: &How, settings: Opt
         if version >= (1, 95) { command.args(["-Zlockfile-path", "--config", &place]) } else { command.args(["-Zunstable-options", "--lockfile-path"]).arg(&lock) };
     }
     command.args((!allowed.is_empty()).then(|| format!("-Zallow-features={}", allowed.join(","))));
-    command.envs([("RUSTC_WRAPPER", &script), ("CARGO_BUILD_BUILD_DIR", &target)]).env("RUSTC_WORKSPACE_WRAPPER", "");
+    // No variable: a build script that starts a cargo of its own would hand it on, and that one would wait for the folder that this one has locked
+    command.args(["--config", &format!("build.build-dir={}", json!(target))]);
+    command.env("RUSTC_WRAPPER", &script).env("RUSTC_WORKSPACE_WRAPPER", "");
     let out = Watched::of_cargo().output(command.env("CARGO_TERM_COLOR", "never").env_remove("RUST_MIN_STACK").stdin(kept.held())).map_err(|why| missing("cargo", why))?;
     let mut ran = Ran { is_done: out.status.success(), error: String::new(), files: String::new(), sources: vec![], said: vec![] };
     for one in String::from_utf8_lossy(&out.stdout).lines().filter_map(|one| serde_json::from_str::<Value>(one).ok()) {
@@ -505,6 +565,9 @@ fn of_project(root: &Path, kept: &Kept, has_extra: bool) -> Result<Plan, String>
     let rustc = all.iter().find(|one| !one.is_linked).or(all.first()).map_or("rustc".into(), |one| one.rustc.clone());
     let args = all.iter().filter(|one| !one.is_linked).flat_map(|one| std::iter::zip(&one.args, one.args.iter().skip(1)));
     let target = args.clone().find(|one| one.0 == "--target").map(|one| one.1.as_str());
+    if let Some(one) = args.clone().filter(|one| one.0 == "--target").find(|one| settings.is_some_and(|all| all.0.no_targets.contains(one.1))) {
+        return Err(format!("`.cargo/config.toml` sets `target.{}`, and this gets built for a target of that name. `holds` doesn't let a project do that, and without it the code could mean something else", one.1));
+    }
     let (rustc, sysroot, libdir) = match usual.join().unwrap_or(Err("rustc doesn't work".into())) {
         Ok(usual) if target.is_none() && (rustc.as_os_str() == "rustc" || rustc == usual.0) => usual,
         _ => toolchain(root, &rustc, target)?,
@@ -1106,5 +1169,27 @@ impl Method {
         ] {
             assert!(clap.contains(old) && asks(&clap.replace(old, new)), "{new}");
         }
+    }
+}
+
+/// What a look has used stays, and what's from today. Everything else goes, and nothing that isn't there for a crate.
+#[test]
+fn what_no_build_uses_goes_after_a_day() {
+    let top = crate::lang::Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let all = [
+        ("ir/a-1/pieces", true), ("ir/a-1.key", true), ("ir/a-1.about", true), ("ir/a-1+debug.key", false), ("ir/b-2+lines.key", true), ("ir/b-2.cfg", true), ("ir/b-2.key", false), ("ir/b-2/args", false), ("ir/old-3/pieces", false), ("ir/old-3.about", false),
+        ("made/liba-1.rmeta", true), ("made/libold-3.rmeta", false), ("made+debug/libb-2.rmeta", true), ("inc/b-2+lines/x", true), ("inc/b-2/x", false), ("copy/b-2/src/lib.rs", true), ("copy/a-1/src/lib.rs", false), ("target/old-3", true), ("ir/new-4.key", true),
+    ];
+    for (file, _) in all {
+        let file = top.0.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+    }
+    for file in ["ir", "inc", "copy", "made", "made+debug"].iter().flat_map(|one| std::fs::read_dir(top.0.join(one)).unwrap()).map(|one| one.unwrap().path()).filter(|one| !one.ends_with("new-4.key")) {
+        File::open(file).unwrap().set_modified(SystemTime::now() - DAY - Duration::from_secs(60)).unwrap();
+    }
+    Kept { folder: top.0.clone(), lock: &None, used: Mutex::new(["a-1", "b-2+lines"].map(String::from).into_iter().collect()) }.tidy();
+    for (file, stays) in all {
+        assert_eq!(top.0.join(file).exists(), stays, "{file}");
     }
 }

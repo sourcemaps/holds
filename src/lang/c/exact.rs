@@ -14,21 +14,23 @@ use std::sync::{Arc, OnceLock};
 pub const NEEDS: &str = "@needs:";
 /// The system fills what it gets, but it calls nothing of it. Without an address among them, nobody has said whose they are.
 const MORE_OF: [&str; 4] = [MORE_INPUTS, "holds.more_inputs:syscall", "holds.more_inputs:fcntl", "holds.more_inputs:fcntl64"];
-const MORE_QUIET: &str = "holds.more_inputs:the system";
+pub const MORE_QUIET: &str = "holds.more_inputs:the system";
 /// They close the stream at this input. If it's one of `popen`, they wait until its program has ended.
 const CLOSES: [(&str, usize); 3] = [("fclose", 0), ("freopen", 2), ("freopen64", 2)];
 /// The stream is `stdin`, `stdout` or `stderr`. It's no word, so it's no need.
 const STANDARD: &str = ",standard";
-const CLOSES_ANY: &str = "waits for a program if it closes a stream that `popen` has made";
+pub const CLOSES_ANY: &str = "waits for a program if it closes a stream that `popen` has made";
 const WNOHANG: u128 = 1;
 /// `getopt` only says what's wrong as long as `opterr` isn't 0.
 const GETOPT: [&str; 3] = ["getopt", "getopt_long", "getopt_long_only"];
+/// Why `getopt` is open then. Whether it needs `prints` has been looked at, and nobody knows.
+const OPTERR: &str = "whether it prints what's wrong depends on `opterr`";
 /// Whoever comes to this call has set `opterr` to 0 in the same function.
 const HUSHED: &str = ",hushed";
 /// `glob` only calls what it's handed for errors.
 const ONLY_ERRORS: &str = ",only_errors";
 /// `fcntl` asks for no signal.
-const NO_SIGNAL: &str = ",no_signal";
+pub const NO_SIGNAL: &str = ",no_signal";
 /// These only look at a file, or say something about it: `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_GETLK`, `F_SETLK`, `F_SETLKW`, `F_GETOWN`, `F_GETSIG`, the three for `F_OFD_..`, `F_GETLEASE`,
 /// `F_DUPFD_CLOEXEC`, and those for the size of a pipe and for seals.
 const FCNTL_QUIET: &[u128] = &[0, 1, 2, 3, 5, 6, 7, 9, 11, 36, 37, 38, 1025, 1030, 1031, 1032, 1033, 1034];
@@ -93,7 +95,7 @@ fn formats(unit: &Unit, how: &Val, loaded: &FxHashMap<Reg, Val>) -> Option<&'sta
     // `static const char *how = "%Y"`: the text behind it, and whether it's always that one
     let behind = |at: &Val| {
         let Val::Sym(name, 0) = at else { return None };
-        let Is::Global(at) = unit.symbols[*name as usize].is else { return None };
+        let Is::Global(at) = unit.symbols[name.at()].is else { return None };
         let global = &unit.globals[at as usize];
         if let [(0, text, Kind::Address)] = &global.parts[..] { Some((text.clone(), global.is_constant)) } else { None }
     };
@@ -148,11 +150,11 @@ fn needs(name: &str, args: &[(Val, Kind)], is_linux: bool, text: &impl Fn(&Val) 
 /// Which calls of `getopt` come after an `opterr = 0` in the same function, on each way: the function, the block and the step. And marks for `settle`.
 fn hushed(unit: &mut Unit, functions: &[Function]) -> Vec<(usize, usize, usize)> {
     let is_it = |one: &Symbol| *one.name == *"opterr" && !one.is_private;
-    let Some(opterr) = unit.symbols.iter().position(is_it).map(|one| one as SymId) else { return vec![] };
+    let Some(opterr) = unit.symbols.iter().position(is_it).map(SymId::new) else { return vec![] };
     let sets = |step: &Step| if let What::Store { val, at: Val::Sym(name, 0), .. } = &step.what && *name == opterr { Some(val.clone()) } else { None };
     let hushes = |step: &Step| matches!(sets(step), Some(Val::Num(0, _)));
     // `int opterr = 0;` in the project itself takes the place of the library's
-    let (mut zero, mut others) = (matches!(unit.symbols[opterr as usize].is, Is::Global(_)), false);
+    let (mut zero, mut others) = (matches!(unit.symbols[opterr.at()].is, Is::Global(_)), false);
     let mut seen = FxHashSet::default();
     unit.globals.iter().flat_map(|one| &one.parts).for_each(|one| see(&one.1, &mut seen));
     let mut found = vec![];
@@ -171,7 +173,7 @@ fn hushed(unit: &mut Unit, functions: &[Function]) -> Vec<(usize, usize, usize)>
         let (mut loud, mut todo) = (vec![false; one.blocks.len()], vec![0]);
         while let Some(at) = todo.pop() {
             if !std::mem::replace(&mut loud[at], true) && !one.blocks[at].steps.iter().any(hushes) {
-                todo.extend(super::order::jumps(&one.blocks[at].end).iter().map(|one| one.to as usize));
+                todo.extend(super::order::jumps(&one.blocks[at].end).iter().map(|one| one.to.at()));
             }
         }
         for (block, one) in one.blocks.iter().enumerate() {
@@ -208,7 +210,7 @@ pub fn note(unit: &mut Unit, ir: &str, declared: &[Text], reached: &FxHashSet<&s
     // Nobody knows about those from outside
     for ((function, block, at), from) in found.into_iter().filter(|one| one.1.popen || one.1.outside.is_none()) {
         if let What::Call { who: Who::Known(name), .. } = &mut functions[function].blocks[block].steps[at].what
-            && unit.symbols[*name as usize].is == Is::Elsewhere
+            && unit.symbols[name.at()].is == Is::Elsewhere
         {
             let base = if **unit.name(*name) == *"fclose" { "open" } else { "files,open" };
             let new = format!("{}{NEEDS}{base}{}{}", unit.name(*name), if from.popen { ",waits" } else { "" }, if from.standard { STANDARD } else { "" });
@@ -229,7 +231,7 @@ pub fn note(unit: &mut Unit, ir: &str, declared: &[Text], reached: &FxHashSet<&s
         let mut more: Option<(usize, Vec<Option<u128>>)> = None;
         for at in 0..block.steps.len() {
             let What::Call { who: Who::Known(name), args, .. } = &block.steps[at].what else { continue };
-            let symbol = &unit.symbols[*name as usize];
+            let symbol = &unit.symbols[name.at()];
             if MORE_OF.contains(&&*symbol.name) {
                 more = Some((at, args.iter().map(|one| if let Val::Num(one, _) = one.0 { Some(one) } else { None }).collect()));
                 continue;
@@ -249,7 +251,7 @@ pub fn note(unit: &mut Unit, ir: &str, declared: &[Text], reached: &FxHashSet<&s
                 (name, _) => (needs(name, args, is_linux, &|val| text(unit, val)).or_else(|| hushed.contains(&(function, number, at)).then_some("arguments environment hushed")), None),
             };
             let Some(needs) = needs else { continue };
-            let new = unit.symbol(&format!("{}{NEEDS}{}", unit.symbols[*name as usize].name, needs.replace(' ', ",")));
+            let new = unit.symbol(&format!("{}{NEEDS}{}", unit.symbols[name.at()].name, needs.replace(' ', ",")));
             let quiet = unit.symbol(MORE_QUIET);
             for (at, new) in [Some((at, new)), more.as_ref().map(|one| (one.0, quiet))].into_iter().flatten() {
                 if let What::Call { who: Who::Known(name), .. } = &mut block.steps[at].what {
@@ -264,7 +266,7 @@ pub fn note(unit: &mut Unit, ir: &str, declared: &[Text], reached: &FxHashSet<&s
 /// Which calls say `fcntl(file, F_SETFL, flags | O_NONBLOCK)` with the flags that `fcntl(file, F_GETFL)` has given for the same file? They ask for no signal that didn't come before.
 fn keeps_flags(unit: &Unit, functions: &[Function]) -> Vec<(usize, usize, usize)> {
     let is_it = |name: SymId| matches!(&**unit.name(name), "fcntl" | "fcntl64");
-    if !(0..unit.symbols.len()).any(|one| is_it(one as SymId)) {
+    if !(0..unit.symbols.len()).any(|one| is_it(SymId::new(one))) {
         return vec![];
     }
     let mut found = vec![];
@@ -324,7 +326,7 @@ impl<'a> Flags<'a> {
         for one in &function.blocks {
             vals_at_end(&one.end, &mut |val| drop(if let Val::Reg(reg) = val { rooms.remove(reg) } else { None }));
         }
-        let goes_back = function.blocks.iter().enumerate().any(|(at, one)| super::order::jumps(&one.end).iter().any(|one| one.to as usize <= at));
+        let goes_back = function.blocks.iter().enumerate().any(|(at, one)| super::order::jumps(&one.end).iter().any(|one| one.to.at() <= at));
         Flags { made: made.collect(), rooms, params: function.params.iter().map(|one| one.0).collect(), goes_back, is_it }
     }
 
@@ -374,6 +376,17 @@ impl<'a> Flags<'a> {
 }
 
 /// What these calls do, apart from their needs, is what their function does. Gives their names and those of the functions.
+/// What `library.tsv` says, whoever else is in the project.
+fn alone() -> &'static FxHashMap<Text, Outside> {
+    static ALONE: OnceLock<FxHashMap<Text, Outside>> = OnceLock::new();
+    ALONE.get_or_init(super::system::beside_calls)
+}
+
+/// What the function needs and this call can't, because somebody has looked at it here, and whether that has settled what was open about it.
+pub fn ruled_out(base: &str, known: &Outside) -> (Needs, bool) {
+    alone().get(base).map_or((Needs::NOTHING, false), |one| (one.needs.without(known.needs), one.open.is_some() && known.open.is_none()))
+}
+
 pub fn settle(units: &[Arc<Unit>], kept: &Kept, outside: &mut FxHashMap<Text, Outside>) -> Vec<(Text, Text)> {
     outside.insert(MORE_QUIET.into(), Outside::quiet());
     let mut found = vec![];
@@ -381,7 +394,6 @@ pub fn settle(units: &[Arc<Unit>], kept: &Kept, outside: &mut FxHashMap<Text, Ou
     let (to_zero, to_others) = (has(TO_ZERO), has(TO_OTHERS));
     // `fopen@own`: nobody has followed what kind of stream that makes
     let has_own_streams = units.iter().flat_map(|one| &one.symbols).any(|one| one.is == Is::Elsewhere && one.name.split_once('@').is_some_and(|one| !one.1.starts_with("needs:") && is_opened_by(one.0)));
-    const OPTERR: &str = "whether it prints what's wrong depends on `opterr`";
     for one in units.iter().flat_map(|one| &one.symbols) {
         let Some((name, all)) = one.name.split_once(NEEDS) else { continue };
         let Some(mut known) = outside.get(name).cloned() else { continue };
@@ -390,8 +402,7 @@ pub fn settle(units: &[Arc<Unit>], kept: &Kept, outside: &mut FxHashMap<Text, Ou
             (known.open, known.calls) = (None, Calls::Nobody);
         }
         if all.ends_with(NO_SIGNAL) {
-            static ALONE: OnceLock<FxHashMap<Text, Outside>> = OnceLock::new();
-            known = ALONE.get_or_init(super::system::beside_calls).get(name).map_or(known.clone(), |one| Outside { needs: known.needs, ..one.clone() });
+            known = alone().get(name).map_or(known.clone(), |one| Outside { needs: known.needs, ..one.clone() });
             if let Some(why) = kept.ends_by_cancel.as_ref().filter(|_| super::later::is_cancelled_at(name)) {
                 known.open.get_or_insert_with(|| why.clone());
             }
@@ -399,14 +410,14 @@ pub fn settle(units: &[Arc<Unit>], kept: &Kept, outside: &mut FxHashMap<Text, Ou
         if all.ends_with(ONLY_ERRORS) {
             known.runs = Runs::Inputs(&[2], &[]);
         }
-        if kept.popens && kept.exchanges && all.ends_with(STANDARD) {
+        if kept.popens.is_some() && kept.exchanges && all.ends_with(STANDARD) {
             known.open.get_or_insert_with(|| "may wait for a program, because this project exchanges one of the standard streams".into());
         }
         if all.ends_with(&MAY_CHANGE[1..]) {
             known.open.get_or_insert_with(|| "whether it needs `clock` depends on a text that may change".into());
         }
-        if kept.popens && has_own_streams && CLOSES.iter().any(|one| one.0 == name) {
-            known.open.get_or_insert_with(|| CLOSES_ANY.into());
+        if let Some(why) = kept.popens.as_ref().filter(|_| has_own_streams && CLOSES.iter().any(|one| one.0 == name)) {
+            known.open.get_or_insert_with(|| why.clone());
         }
         if to_others && all.ends_with(HUSHED) {
             known.open.get_or_insert_with(|| OPTERR.into());
@@ -421,10 +432,10 @@ pub fn settle(units: &[Arc<Unit>], kept: &Kept, outside: &mut FxHashMap<Text, Ou
             one.open.get_or_insert_with(|| OPTERR.into());
         }
     }
-    if kept.popens {
+    if let Some(why) = &kept.popens {
         for (name, _) in CLOSES {
             if let Some(one) = outside.get_mut(name) {
-                one.open.get_or_insert_with(|| CLOSES_ANY.into());
+                one.open.get_or_insert_with(|| why.clone());
             }
         }
     }

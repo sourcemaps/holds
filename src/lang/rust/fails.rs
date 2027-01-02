@@ -30,7 +30,7 @@ pub fn may_fail(index: &Index) -> bool {
     let mut todo: Vec<Text> = index.functions().filter(|one| one.contains("3fmt") && library::path_of(one).ends_with("::fmt")).cloned().collect();
     let mut seen: FxHashSet<Text> = todo.iter().cloned().collect();
     while let Some(one) = todo.pop() {
-        if !index.is_std(&one) && index.body(&one).is_some_and(|(unit, body)| Flow::new(unit, body).makes_one(index, &one)) {
+        if !index.is_std(&one) && index.body(&one).is_some_and(|(unit, body)| Flow::new(unit, &body).makes_one(index, &one)) {
             return true;
         }
         todo.extend(index.names_in(&one).into_iter().filter(|one| seen.insert(one.clone())));
@@ -71,7 +71,7 @@ impl<'a> Flow<'a> {
             }
         }
         for jump in body.blocks.iter().flat_map(jumps_of) {
-            for (to, val) in std::iter::zip(&body.blocks[jump.to as usize].params, &jump.with) {
+            for (to, val) in std::iter::zip(&body.blocks[jump.to.at()].params, &jump.with) {
                 flow.handed.entry(to.0).or_default().push(val);
             }
         }
@@ -118,7 +118,7 @@ impl<'a> Flow<'a> {
                 return true;
             }
         }
-        let is_usual = |one: TypeId| matches!(&self.unit.types[one as usize], Type::Choice { name, .. } if **name == *RESULT);
+        let is_usual = |one: TypeId| matches!(&self.unit.types[one.at()], Type::Choice { name, .. } if **name == *RESULT);
         let given = || self.body.blocks.iter().filter_map(|one| if let End::Give(val) = &one.end { val.as_ref() } else { None });
         if library::path_of(name).ends_with("::fmt") || self.body.answer.map_or_else(|| given().next().is_some(), is_usual) {
             return given().any(|one| self.is_own(one, &USUAL, &mut FxHashSet::default()));
@@ -141,7 +141,7 @@ impl<'a> Flow<'a> {
     /// What an error looks like in something that a function of the library gets. Its symbol says which types it's about.
     fn signs_for(&self, called: &str) -> Vec<Sign> {
         let (mut rest, mut found) = (library::shown(called), vec![]);
-        for (number, ty) in (0..).zip(&self.unit.types) {
+        for (number, ty) in (0..).map(TypeId::new).zip(&self.unit.types) {
             if let Type::Choice { name, .. } = ty && name.contains(NAME) && rest.contains(&**name) {
                 rest = rest.replace(&**name, "");
                 found.extend(signs_in(self.unit, number).0);
@@ -218,7 +218,7 @@ fn signs_in(unit: &Unit, one: TypeId) -> (Vec<Sign>, bool) {
             signs.extend(found.0);
             (signs, is_bare || found.1)
         });
-        let found = match &unit.types[one as usize] {
+        let found = match &unit.types[one.at()] {
             Type::Struct { name, fields, .. } if &**name == "Error" && fields.is_empty() => (vec![], true),
             // `Result<u8, shop::Error>` has one of the project's own
             Type::Choice { name, tag_bits, cases, .. } => {

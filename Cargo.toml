@@ -1,6 +1,6 @@
 [package]
 name = "cargo-holds"
-version = "0.0.6-pre.1"
+version = "0.0.7-pre.1"
 edition = "2024"
 default-run = "holds"
 description = "Checks short comments in your code, and says where they aren't true"
@@ -8,7 +8,7 @@ license = "Apache-2.0"
 repository = "https://github.com/sourcemaps/holds"
 readme = "README.md"
 rust-version = "1.97"
-keywords = ["effects", "refinement-types", "verification", "linter", "static-analysis"]
+keywords = ["effects", "refinement-types", "verification", "static-analysis"]
 categories = ["development-tools::cargo-plugins", "command-line-utilities"]
 include = ["/src", "/README.md", "/LICENSE", "/THIRD-PARTY-LICENSES.txt"]
 
@@ -21,6 +21,8 @@ memchr = "2"
 rustc-demangle = "0.1"
 rustc-hash = "2"
 serde_json = "1"
+# What's kept between two calls is mostly the same few words again and again
+zstd = { version = "0.14", default-features = false }
 
 [profile.release]
 opt-level = 3

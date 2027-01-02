@@ -5,14 +5,17 @@ mod dates;
 mod hash;
 mod here;
 mod hooks;
+mod inputs;
 mod library;
 mod links;
+mod listed;
 mod made;
 mod lower;
 mod meta;
 mod outsiders;
 mod patterns;
 mod project;
+mod reach;
 mod shape;
 mod source;
 mod targets;
@@ -134,7 +137,7 @@ impl Dotnets {
         // All of the plan is in it, so nobody has to think of it when something new stands there
         let now = mark(&[&marks, format!("{plan:?}").as_bytes()], &[]);
         if let Some((_, last)) = self.last.as_ref().filter(|one| one.0 == now) {
-            return Ok(Look { troubles: last.troubles.clone(), units: last.units.clone(), outside: last.outside.clone(), own: None, bodies: last.bodies.clone(), functions: last.functions.clone(), loose: last.loose.clone(), sources: last.sources.clone(), ..*last });
+            return Ok(Look { troubles: last.troubles.clone(), units: last.units.clone(), outside: last.outside.clone(), listed: last.listed.clone(), own: None, bodies: last.bodies.clone(), functions: last.functions.clone(), loose: last.loose.clone(), sources: last.sources.clone(), ..*last });
         }
         let mut look = Look { shown: Some(library::shown_name), numbers_stay_numbers: true, others_write_any_time: true, is_safe: true, troubles: plan.troubles.iter().chain(&not_found).cloned().collect(), ..Look::default() };
         let ours: FxHashSet<&PathBuf> = plan.all[..plan.many].iter().filter(|one| !one.is_only_read).flat_map(Plan::sources).collect();
@@ -247,6 +250,7 @@ impl Dotnets {
         if let Some((mut unit, made, mut library, finished)) = compiled {
             (look.is_safe, look.numbers_stay_numbers) = (!library.shapes.is_wild, !library.shapes.is_wild);
             look.outside = Arc::new(library.outside(&unit));
+            look.listed = Arc::new(std::mem::take(&mut library.listed));
             unit.assumed.extend(library.about_finished(finished));
             library.harmless = lower::harmless_tables(&mut unit, &look.outside, &library.asks_ways);
             lower::mute(&mut unit, &library.harmless);
@@ -256,7 +260,7 @@ impl Dotnets {
             look.units = vec![Arc::new(unit)];
         }
         clock.say("  .NET: what its library does");
-        self.last = Some((now, Look { troubles: look.troubles.clone(), units: look.units.clone(), outside: look.outside.clone(), own: None, bodies: look.bodies.clone(), functions: look.functions.clone(), loose: look.loose.clone(), sources: look.sources.clone(), ..look }));
+        self.last = Some((now, Look { troubles: look.troubles.clone(), units: look.units.clone(), outside: look.outside.clone(), listed: look.listed.clone(), own: None, bodies: look.bodies.clone(), functions: look.functions.clone(), loose: look.loose.clone(), sources: look.sources.clone(), ..look }));
         Ok(look)
     }
 
@@ -394,13 +398,14 @@ impl Dotnets {
         }
         world.hooks = hooks::find(&mut world, &own.iter().flatten().copied().collect::<Vec<_>>(), &unknown);
         nullable.extend(world.hooks.contains_key(&hooks::Hook::Unmade).then(|| "*".into()));
+        world.list = listed::find(&mut world);
         let mut library = Library::new(world);
         (library.shapes.is_closed, library.shapes.nullable) = (is_closed, nullable);
         library.shapes.scan_closed_holders(&unknown);
         let (unit, made) = lower::project(&mut library.shapes, &own.iter().flatten().copied().collect::<Vec<_>>(), &|file| shown(Path::new(file), &plan.folder).into());
         let world = &mut library.shapes.world;
         let documents = world.documents();
-        let symbols: FxHashMap<&str, SymId> = std::iter::zip(unit.symbols.iter().map(|one| &*one.name), 0..).collect();
+        let symbols: FxHashMap<&str, SymId> = std::iter::zip(unit.symbols.iter().map(|one| &*one.name), (0..).map(SymId::new)).collect();
         let mut calls: FxHashMap<world::Key, Vec<(Text, u8)>> = FxHashMap::default();
         for (from, to, what) in std::mem::take(&mut library.shapes.finished_calls) {
             calls.entry(from).or_default().push((to, what));

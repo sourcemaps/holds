@@ -1,7 +1,7 @@
 //! Every thread gets started here, or by somebody who waits for it himself.
 //!
 //! Whoever drops the handle of a thread calls `pthread_detach`, and glibc 2.39 first lets go of the thread there and then reads its memory once more. If the thread comes to its end just then, its stack may be gone already, and the whole
-//! program breaks down. That was seen five times on 1 January 2027, always with stacks of 256 MB and more (`tasks/found-swarm/detach/pause.c` holds glibc between its two steps). With `join` it can't happen. So nobody drops a handle: a
+//! program breaks down. That was seen five times on 1 January 2027, always with stacks of 256 MB and more. With `join` it can't happen. So nobody drops a handle: a
 //! [`Waited`] waits by itself, and whoever may run longer than the one who has started him is held by [`let_run`]. The test below reads the sources, and finds whoever does it in another way.
 
 use std::panic::resume_unwind;

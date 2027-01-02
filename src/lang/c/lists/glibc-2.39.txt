@@ -1,0 +1,5236 @@
+# holds list 1
+# runtime	C	glibc	2.39
+# today	environment(change)	process
+# today	files(look)	files
+# today	folder(change)	folder process
+# today	network(look)	network
+# today	prints(log)	prints
+# today	process(look)	process
+# today	process(signals)	process
+# today	programs(look)	programs
+# today	terminal(change)	terminal
+# today	threads(settings)	process
+# today	user(change)	process
+# today	waits(others)	waits
+# left out	545	old, nobody can link it
+# left out	exit of pthread_setcancelstate	hardly anybody cancels threads, and whoever does needs it at pthread_cancel (c-left.md)
+# left out	exit of pthread_setcanceltype	hardly anybody cancels threads, and whoever does needs it at pthread_cancel (c-left.md)
+# left out	exit of pthread_testcancel	hardly anybody cancels threads, and whoever does needs it at pthread_cancel (c-left.md)
+# left out	threads(settings) of pthread_testcancel	hardly anybody cancels threads, and whoever does needs it at pthread_cancel (c-left.md)
+# left out	computer(read) of getnameinfo	how the library finds a name is part of `network`, as with getaddrinfo
+# left out	programs(talk) of syscall if 1 = 202	whoever is behind a futex that isn't marked as this program's own, nobody can tell, and every lock of an older library wakes its threads like this (c-left.md)
+# left out	handle(look) of timer_settime	a timer is no open file. Nobody gets one from outside, and what it does stands at timer_create
+# left out	handle(look) of timer_delete	a timer is no open file. Nobody gets one from outside, and what it does stands at timer_create
+# left out	handle(write) of madvise	memory is no open file. Whoever has put one there has needed that at mmap
+# left out	handle(write) of posix_madvise	memory is no open file. Whoever has put one there has needed that at mmap
+# left out	open of iconv_open	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of fopen	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of fopen64	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of _IO_fopen	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of _IO_file_fopen	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of freopen	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of freopen64	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of setmntent	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	open of __setmntent	the library only loads its own modules for other letters there, and those do nothing else. As with getpwnam, that's reading files, and the environment says where
+# left out	files(lock) of fcntl with F_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of fcntl with F_OFD_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of fcntl with F_GETLEASE	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of fcntl64 with F_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of fcntl64 with F_OFD_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of fcntl64 with F_GETLEASE	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of __fcntl with F_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of __fcntl with F_OFD_GETLK	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of __fcntl with F_GETLEASE	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of lockf with F_TEST	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+# left out	files(lock) of lockf64 with F_TEST	whoever only asks whether somebody has a lock changes nothing that others notice, and the file came in as a handle
+_Exit	exit
+_Fork	programs(start)
+_IO_2_1_stderr_	-
+_IO_2_1_stdin_	-
+_IO_2_1_stdout_	-
+_IO_adjust_column	-
+_IO_adjust_wcolumn	-
+_IO_default_doallocate	-
+_IO_default_finish	-
+_IO_default_pbackfail	-
+_IO_default_uflow	handle(read)	1
+	call	-	?	handle(read)
+_IO_default_xsgetn	handle(read)	1
+	call	-	?	handle(read)
+_IO_default_xsputn	handle(write)	1
+	call	-	?	handle(write)
+_IO_do_write	handle(write)	1
+	call	-	?	handle(write)
+_IO_doallocbuf	-
+_IO_fclose	handle(write)	1
+	1	-	settles standard_stream stdin	handle(write) process(settings)
+	1	-	settles standard_stream stdout	handle(write) process(settings)
+	1	-	settles standard_stream stderr	handle(write) process(settings)
+	1	-	settles opened_here read	-
+	1	-	settles made_here fmemopen	-
+	1	-	settles made_here open_memstream	-
+	1	-	settles opened_here write	files(write)
+	1	-	settles made_here tmpfile	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+_IO_fdopen	handle(look)
+	2	-	begins a	handle(look)
+	2	-	*	-
+	2	-	?	handle(look)
+_IO_feof	-
+_IO_ferror	-
+_IO_fflush	handle(look) handle(write) prints(err) prints(out)	1
+	1	-	= 0	handle(write) prints(err) prints(out)
+	1	-	*	handle(look) handle(write)
+	1	-	? enough	handle(look) handle(write)
+_IO_fgetpos	handle(look)	1
+	call	-	?	handle(look)
+_IO_fgetpos64	handle(look)	1
+	call	-	?	handle(look)
+_IO_fgets	handle(read)	3
+	call	-	?	handle(read)
+_IO_file_attach	-
+_IO_file_close	handle(look)
+	1	-	settles standard_stream stdin	handle(look) process(settings)
+	1	-	settles standard_stream stdout	handle(look) process(settings)
+	1	-	settles standard_stream stderr	handle(look) process(settings)
+	1	-	*	handle(look)
+	1	-	? enough	handle(look)
+_IO_file_close_it	handle(write)	1
+	1	-	settles standard_stream stdin	handle(write) process(settings)
+	1	-	settles standard_stream stdout	handle(write) process(settings)
+	1	-	settles standard_stream stderr	handle(write) process(settings)
+	1	-	settles opened_here read	-
+	1	-	settles made_here fmemopen	-
+	1	-	settles made_here open_memstream	-
+	1	-	settles opened_here write	files(write)
+	1	-	settles made_here tmpfile	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+_IO_file_doallocate	-
+_IO_file_finish	handle(write)	1
+	1	-	settles standard_stream stdin	handle(write) process(settings)
+	1	-	settles standard_stream stdout	handle(write) process(settings)
+	1	-	settles standard_stream stderr	handle(write) process(settings)
+	1	-	settles opened_here read	-
+	1	-	settles made_here fmemopen	-
+	1	-	settles made_here open_memstream	-
+	1	-	settles opened_here write	files(write)
+	1	-	settles made_here tmpfile	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+_IO_file_fopen	environment(read) files(read) files(write)
+	3	-	contains ,ccs=	files(read) environment(read)
+	3	-	begins r	files(read)
+	3	-	begins w	files(write)
+	3	-	begins a	files(write)
+	3	-	contains +	files(read) files(write)
+	3	-	*	-
+	3	-	? enough	files(read) files(write)
+_IO_file_init	-
+_IO_file_jumps	-
+_IO_file_open	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+_IO_file_overflow	handle(write)	1
+	call	-	?	handle(write)
+_IO_file_read	handle(read)
+	call	-	?	handle(read)
+_IO_file_seek	handle(look)
+	call	-	?	handle(look)
+_IO_file_seekoff	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_file_setbuf	handle(write)	1
+	call	-	?	handle(write)
+_IO_file_stat	files(look)
+_IO_file_sync	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_file_underflow	handle(read)	1
+	call	-	?	handle(read)
+_IO_file_write	handle(write)
+	call	-	?	handle(write)
+_IO_file_xsputn	handle(write)	1
+	call	-	?	handle(write)
+_IO_flockfile	-
+_IO_flush_all	handle(look) handle(write) prints(err) prints(out)
+_IO_flush_all_linebuffered	handle(look) handle(write) prints(err) prints(out)
+_IO_fopen	environment(read) files(read) files(write)
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+_IO_fprintf	handle(write)	1
+	call	-	?	handle(write)
+_IO_fputs	handle(write)	2
+	call	-	?	handle(write)
+_IO_fread	handle(read)	4
+	call	-	?	handle(read)
+_IO_free_backup_area	-
+_IO_free_wbackup_area	-
+_IO_fsetpos	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_fsetpos64	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_ftell	handle(look)	1
+	call	-	?	handle(look)
+_IO_ftrylockfile	-
+_IO_funlockfile	-
+_IO_fwrite	handle(write)	4
+	call	-	?	handle(write)
+_IO_getc	handle(read)	1
+	call	-	?	handle(read)
+_IO_getline	handle(read)	1
+	call	-	?	handle(read)
+_IO_getline_info	handle(read)	1
+	call	-	?	handle(read)
+_IO_gets	keyboard
+_IO_init	-
+_IO_init_marker	handle(write)	2
+	call	-	?	handle(write)
+_IO_init_wmarker	handle(write)	2
+	call	-	?	handle(write)
+_IO_iter_begin	-
+_IO_iter_end	-
+_IO_iter_file	-
+_IO_iter_next	-
+_IO_least_wmarker	-
+_IO_link_in	-
+_IO_list_all	-
+_IO_list_lock	-
+_IO_list_resetlock	-
+_IO_list_unlock	-
+_IO_marker_delta	-
+_IO_marker_difference	-
+_IO_padn	handle(write)	1
+	call	-	?	handle(write)
+_IO_peekc_locked	handle(read)	1
+	call	-	?	handle(read)
+_IO_popen	programs(start)
+_IO_printf	prints(out)
+_IO_proc_close	programs(talk) waits(others)
+_IO_proc_open	programs(start)
+_IO_putc	handle(write)	2
+	call	-	?	handle(write)
+_IO_puts	prints(out)
+_IO_remove_marker	-
+_IO_seekmark	-
+_IO_seekoff	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_seekpos	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_seekwmark	-
+_IO_setb	-
+_IO_setbuffer	handle(write)	1
+	call	-	?	handle(write)
+_IO_setvbuf	handle(write)	1
+	call	-	?	handle(write)
+_IO_sgetn	handle(read)	1
+	call	-	?	handle(read)
+_IO_sprintf	-
+_IO_sputbackc	-
+_IO_sputbackwc	-
+_IO_sscanf	-
+_IO_str_init_readonly	-
+_IO_str_init_static	-
+_IO_str_overflow	-
+_IO_str_pbackfail	-
+_IO_str_seekoff	-
+_IO_str_underflow	-
+_IO_sungetc	-
+_IO_sungetwc	-
+_IO_switch_to_get_mode	handle(write)	1
+	call	-	?	handle(write)
+_IO_switch_to_main_wget_area	-
+_IO_switch_to_wbackup_area	-
+_IO_switch_to_wget_mode	handle(write)	1
+	call	-	?	handle(write)
+_IO_un_link	-
+_IO_ungetc	-
+_IO_unsave_markers	-
+_IO_unsave_wmarkers	-
+_IO_vfprintf	handle(write)	1
+	call	-	?	handle(write)
+_IO_vsprintf	-
+_IO_wdefault_doallocate	-
+_IO_wdefault_finish	-
+_IO_wdefault_pbackfail	-
+_IO_wdefault_uflow	handle(read)	1
+	call	-	?	handle(read)
+_IO_wdefault_xsgetn	handle(read)	1
+	call	-	?	handle(read)
+_IO_wdefault_xsputn	handle(write)	1
+	call	-	?	handle(write)
+_IO_wdo_write	handle(write)	1
+	call	-	?	handle(write)
+_IO_wdoallocbuf	-
+_IO_wfile_jumps	-
+_IO_wfile_overflow	handle(write)	1
+	call	-	?	handle(write)
+_IO_wfile_seekoff	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_wfile_sync	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+_IO_wfile_underflow	handle(read)	1
+	call	-	?	handle(read)
+_IO_wfile_xsputn	handle(write)	1
+	call	-	?	handle(write)
+_IO_wmarker_delta	-
+_IO_wsetb	-
+_ZGVbN2v_acos	-
+_ZGVbN2v_acosh	-
+_ZGVbN2v_asin	-
+_ZGVbN2v_asinh	-
+_ZGVbN2v_atan	-
+_ZGVbN2v_atanh	-
+_ZGVbN2v_cbrt	-
+_ZGVbN2v_cos	-
+_ZGVbN2v_cosh	-
+_ZGVbN2v_erf	-
+_ZGVbN2v_erfc	-
+_ZGVbN2v_exp	-
+_ZGVbN2v_exp10	-
+_ZGVbN2v_exp2	-
+_ZGVbN2v_expm1	-
+_ZGVbN2v_log	-
+_ZGVbN2v_log10	-
+_ZGVbN2v_log1p	-
+_ZGVbN2v_log2	-
+_ZGVbN2v_sin	-
+_ZGVbN2v_sinh	-
+_ZGVbN2v_tan	-
+_ZGVbN2v_tanh	-
+_ZGVbN2vv_atan2	-
+_ZGVbN2vv_hypot	-
+_ZGVbN2vv_pow	-
+_ZGVbN2vvv_sincos	-
+_ZGVbN4v_acosf	-
+_ZGVbN4v_acoshf	-
+_ZGVbN4v_asinf	-
+_ZGVbN4v_asinhf	-
+_ZGVbN4v_atanf	-
+_ZGVbN4v_atanhf	-
+_ZGVbN4v_cbrtf	-
+_ZGVbN4v_cosf	-
+_ZGVbN4v_coshf	-
+_ZGVbN4v_erfcf	-
+_ZGVbN4v_erff	-
+_ZGVbN4v_exp10f	-
+_ZGVbN4v_exp2f	-
+_ZGVbN4v_expf	-
+_ZGVbN4v_expm1f	-
+_ZGVbN4v_log10f	-
+_ZGVbN4v_log1pf	-
+_ZGVbN4v_log2f	-
+_ZGVbN4v_logf	-
+_ZGVbN4v_sinf	-
+_ZGVbN4v_sinhf	-
+_ZGVbN4v_tanf	-
+_ZGVbN4v_tanhf	-
+_ZGVbN4vv_atan2f	-
+_ZGVbN4vv_hypotf	-
+_ZGVbN4vv_powf	-
+_ZGVbN4vvv_sincosf	-
+_ZGVcN4v_acos	-
+_ZGVcN4v_acosh	-
+_ZGVcN4v_asin	-
+_ZGVcN4v_asinh	-
+_ZGVcN4v_atan	-
+_ZGVcN4v_atanh	-
+_ZGVcN4v_cbrt	-
+_ZGVcN4v_cos	-
+_ZGVcN4v_cosh	-
+_ZGVcN4v_erf	-
+_ZGVcN4v_erfc	-
+_ZGVcN4v_exp	-
+_ZGVcN4v_exp10	-
+_ZGVcN4v_exp2	-
+_ZGVcN4v_expm1	-
+_ZGVcN4v_log	-
+_ZGVcN4v_log10	-
+_ZGVcN4v_log1p	-
+_ZGVcN4v_log2	-
+_ZGVcN4v_sin	-
+_ZGVcN4v_sinh	-
+_ZGVcN4v_tan	-
+_ZGVcN4v_tanh	-
+_ZGVcN4vv_atan2	-
+_ZGVcN4vv_hypot	-
+_ZGVcN4vv_pow	-
+_ZGVcN4vvv_sincos	-
+_ZGVcN8v_acosf	-
+_ZGVcN8v_acoshf	-
+_ZGVcN8v_asinf	-
+_ZGVcN8v_asinhf	-
+_ZGVcN8v_atanf	-
+_ZGVcN8v_atanhf	-
+_ZGVcN8v_cbrtf	-
+_ZGVcN8v_cosf	-
+_ZGVcN8v_coshf	-
+_ZGVcN8v_erfcf	-
+_ZGVcN8v_erff	-
+_ZGVcN8v_exp10f	-
+_ZGVcN8v_exp2f	-
+_ZGVcN8v_expf	-
+_ZGVcN8v_expm1f	-
+_ZGVcN8v_log10f	-
+_ZGVcN8v_log1pf	-
+_ZGVcN8v_log2f	-
+_ZGVcN8v_logf	-
+_ZGVcN8v_sinf	-
+_ZGVcN8v_sinhf	-
+_ZGVcN8v_tanf	-
+_ZGVcN8v_tanhf	-
+_ZGVcN8vv_atan2f	-
+_ZGVcN8vv_hypotf	-
+_ZGVcN8vv_powf	-
+_ZGVcN8vvv_sincosf	-
+_ZGVdN4v_acos	-
+_ZGVdN4v_acosh	-
+_ZGVdN4v_asin	-
+_ZGVdN4v_asinh	-
+_ZGVdN4v_atan	-
+_ZGVdN4v_atanh	-
+_ZGVdN4v_cbrt	-
+_ZGVdN4v_cos	-
+_ZGVdN4v_cosh	-
+_ZGVdN4v_erf	-
+_ZGVdN4v_erfc	-
+_ZGVdN4v_exp	-
+_ZGVdN4v_exp10	-
+_ZGVdN4v_exp2	-
+_ZGVdN4v_expm1	-
+_ZGVdN4v_log	-
+_ZGVdN4v_log10	-
+_ZGVdN4v_log1p	-
+_ZGVdN4v_log2	-
+_ZGVdN4v_sin	-
+_ZGVdN4v_sinh	-
+_ZGVdN4v_tan	-
+_ZGVdN4v_tanh	-
+_ZGVdN4vv_atan2	-
+_ZGVdN4vv_hypot	-
+_ZGVdN4vv_pow	-
+_ZGVdN4vvv_sincos	-
+_ZGVdN8v_acosf	-
+_ZGVdN8v_acoshf	-
+_ZGVdN8v_asinf	-
+_ZGVdN8v_asinhf	-
+_ZGVdN8v_atanf	-
+_ZGVdN8v_atanhf	-
+_ZGVdN8v_cbrtf	-
+_ZGVdN8v_cosf	-
+_ZGVdN8v_coshf	-
+_ZGVdN8v_erfcf	-
+_ZGVdN8v_erff	-
+_ZGVdN8v_exp10f	-
+_ZGVdN8v_exp2f	-
+_ZGVdN8v_expf	-
+_ZGVdN8v_expm1f	-
+_ZGVdN8v_log10f	-
+_ZGVdN8v_log1pf	-
+_ZGVdN8v_log2f	-
+_ZGVdN8v_logf	-
+_ZGVdN8v_sinf	-
+_ZGVdN8v_sinhf	-
+_ZGVdN8v_tanf	-
+_ZGVdN8v_tanhf	-
+_ZGVdN8vv_atan2f	-
+_ZGVdN8vv_hypotf	-
+_ZGVdN8vv_powf	-
+_ZGVdN8vvv_sincosf	-
+_ZGVeN16v_acosf	-
+_ZGVeN16v_acoshf	-
+_ZGVeN16v_asinf	-
+_ZGVeN16v_asinhf	-
+_ZGVeN16v_atanf	-
+_ZGVeN16v_atanhf	-
+_ZGVeN16v_cbrtf	-
+_ZGVeN16v_cosf	-
+_ZGVeN16v_coshf	-
+_ZGVeN16v_erfcf	-
+_ZGVeN16v_erff	-
+_ZGVeN16v_exp10f	-
+_ZGVeN16v_exp2f	-
+_ZGVeN16v_expf	-
+_ZGVeN16v_expm1f	-
+_ZGVeN16v_log10f	-
+_ZGVeN16v_log1pf	-
+_ZGVeN16v_log2f	-
+_ZGVeN16v_logf	-
+_ZGVeN16v_sinf	-
+_ZGVeN16v_sinhf	-
+_ZGVeN16v_tanf	-
+_ZGVeN16v_tanhf	-
+_ZGVeN16vv_atan2f	-
+_ZGVeN16vv_hypotf	-
+_ZGVeN16vv_powf	-
+_ZGVeN16vvv_sincosf	-
+_ZGVeN8v_acos	-
+_ZGVeN8v_acosh	-
+_ZGVeN8v_asin	-
+_ZGVeN8v_asinh	-
+_ZGVeN8v_atan	-
+_ZGVeN8v_atanh	-
+_ZGVeN8v_cbrt	-
+_ZGVeN8v_cos	-
+_ZGVeN8v_cosh	-
+_ZGVeN8v_erf	-
+_ZGVeN8v_erfc	-
+_ZGVeN8v_exp	-
+_ZGVeN8v_exp10	-
+_ZGVeN8v_exp2	-
+_ZGVeN8v_expm1	-
+_ZGVeN8v_log	-
+_ZGVeN8v_log10	-
+_ZGVeN8v_log1p	-
+_ZGVeN8v_log2	-
+_ZGVeN8v_sin	-
+_ZGVeN8v_sinh	-
+_ZGVeN8v_tan	-
+_ZGVeN8v_tanh	-
+_ZGVeN8vv_atan2	-
+_ZGVeN8vv_hypot	-
+_ZGVeN8vv_pow	-
+_ZGVeN8vvv_sincos	-
+__adjtimex	clock(change) clock(time)
+	1	-	asks field_is modes=0	clock(time)
+	1	-	asks field_is modes=ADJ_OFFSET_SS_READ	clock(time)
+	1	-	*	clock(change) clock(time)
+	1	-	?	clock(change) clock(time)
+__arch_prctl	computer(read) process(limits) process(settings)
+	1	-	= 4099 4100 4113 4098 4097	-
+	1	-	= 4129	computer(read)
+	1	-	= 4131	process(limits)
+	1	-	*	process(settings)
+	1	-	?	computer(read) process(limits) process(settings)
+__argz_count	-
+__argz_next	-
+__argz_stringify	-
+__asprintf	-
+__asprintf_chk	-
+__assert	-
+__assert_fail	-
+__assert_perror_fail	-
+__b64_ntop	-
+__b64_pton	-
+__backtrace	-
+__backtrace_symbols	-
+__backtrace_symbols_fd	handle(write)
+	call	-	?	handle(write)
+__bsd_getpgrp	computer(read) programs(look)
+	1	-	= 0	computer(read)
+	1	-	*	programs(look)
+	1	-	?	computer(read) programs(look)
+__bzero	-
+__check_rhosts_file	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+__chk_fail	-
+__clog10	-
+__clog10f	-
+__clog10l	-
+__clone	programs(start) threads(start) waits(others)	1
+	3	-	has 65536	threads(start)
+	3	-	has 16384	waits(others)
+	3	-	*	-
+	3	-	?	threads(start) waits(others)
+	3	not 3 has 65536	*	programs(start)
+	3	not 3 has 65536	?	programs(start)
+__close	handle(look)
+	1	-	= 0 1 2	handle(look) process(settings)
+	1	-	settles made_here open	-
+	1	-	settles made_here openat	-
+	1	-	settles made_here creat	-
+	1	-	settles made_here memfd_create	-
+	1	-	settles made_here shm_open	-
+	1	-	settles made_here epoll_create	-
+	1	-	settles made_here epoll_create1	-
+	1	-	settles made_here eventfd	-
+	1	-	settles made_here signalfd	-
+	1	-	settles made_here timerfd_create	-
+	1	-	settles made_here inotify_init	-
+	1	-	settles made_here inotify_init1	-
+	1	-	settles made_here dup	-
+	1	-	settles made_here socket	network(send)
+	1	-	settles made_here accept	network(send)
+	1	-	settles made_here accept4	network(send)
+	1	-	settles made_here socketpair	network(send)
+	1	-	settles made_here pipe	programs(talk)
+	1	-	settles made_here pipe2	programs(talk)
+	1	-	*	handle(look)
+	1	-	? enough	handle(look)
+__cmsg_nxthdr	-
+__confstr_chk	computer(read) environment(read)
+	1	-	= 2 3	computer(read)
+	1	-	= 1116 1117 1120 1121 1132 1133 1136 1137 4 1 5 1100 1101 1104 1105	computer(read) environment(read)
+	1	-	*	-
+	1	-	?	computer(read) environment(read)
+__connect	network(connect)
+__ctype_b_loc	-
+__ctype_get_mb_cur_max	-
+__ctype_tolower_loc	-
+__ctype_toupper_loc	-
+__curbrk	-
+__cxa_at_quick_exit	-	1
+__cxa_atexit	-	1
+__cxa_finalize	-	-1
+__cxa_thread_atexit_impl	-	1
+__cyg_profile_func_enter	-
+__cyg_profile_func_exit	-
+__daylight	clock(zone)
+__dcgettext	environment(read) files(read)
+__dgettext	environment(read) files(read)
+__dn_count_labels	-
+__dprintf_chk	handle(write)
+	call	-	?	handle(write)
+__dup2	handle(look)
+	2	-	= 0 1 2	process(settings)
+	2	-	settles made_here open	-
+	2	-	settles made_here openat	-
+	2	-	settles made_here creat	-
+	2	-	settles made_here memfd_create	-
+	2	-	settles made_here shm_open	-
+	2	-	settles made_here epoll_create	-
+	2	-	settles made_here epoll_create1	-
+	2	-	settles made_here eventfd	-
+	2	-	settles made_here signalfd	-
+	2	-	settles made_here timerfd_create	-
+	2	-	settles made_here inotify_init	-
+	2	-	settles made_here inotify_init1	-
+	2	-	settles made_here dup	-
+	2	-	settles made_here socket	network(send)
+	2	-	settles made_here accept	network(send)
+	2	-	settles made_here accept4	network(send)
+	2	-	settles made_here socketpair	network(send)
+	2	-	settles made_here pipe	programs(talk)
+	2	-	settles made_here pipe2	programs(talk)
+	2	-	*	handle(look)
+	2	-	? enough	handle(look)
+__duplocale	environment(read)
+	1	-	= -1	environment(read)
+	1	-	*	-
+	1	-	?	environment(read)
+__endmntent	handle(write)	1
+	1	-	settles opened_here read	-
+	1	-	settles opened_here write	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+__environ	environment(change) environment(read)
+__errno_location	-
+__explicit_bzero_chk	-
+__fbufsize	-
+__fcntl	open
+	2	-	= 0 1030 1 2	-
+	2	-	= 3 4 1032 1031 9 16 11 1034 5 36 1025	handle(look)
+	2	-	= 6 37	files(lock)
+	2	-	= 7 38	files(lock) waits(others)
+	2	-	= 8 15 10	handle(look) process(signals)
+	2	-	= 1024	files(lock) files(watch)
+	2	-	= 1026	files(watch)
+	2	-	*	open
+	2	-	?	open
+	3	2 = 4	has 8192	process(signals)
+	3	2 = 4	settles from_getfl O_ASYNC	-
+	3	2 = 4	*	-
+	3	2 = 4	?	process(signals)
+__fdelt_chk	-
+__fdelt_warn	-
+__fentry__	-
+__ffs	-
+__fgets_chk	handle(read)	3
+	call	-	?	handle(read)
+__fgets_unlocked_chk	handle(read)	3
+	call	-	?	handle(read)
+__fgetws_chk	handle(read)	3
+	call	-	?	handle(read)
+__fgetws_unlocked_chk	handle(read)	3
+	call	-	?	handle(read)
+__finite	-
+__finitef	-
+__finitef128	-
+__finitel	-
+__flbf	-
+__fork	programs(start)
+__fp_nquery	handle(write)	3
+	call	-	?	handle(write)
+__fp_query	handle(write)	2
+	call	-	?	handle(write)
+__fp_resstat	handle(write)	2
+	call	-	?	handle(write)
+__fpclassify	-
+__fpclassifyf	-
+__fpclassifyf128	-
+__fpclassifyl	-
+__fpending	-
+__fprintf_chk	handle(write)	1
+	call	-	?	handle(write)
+__fpu_control	-
+__fpurge	-
+__fread_chk	handle(read)	4
+	call	-	?	handle(read)
+__fread_unlocked_chk	handle(read)	4
+	call	-	?	handle(read)
+__freadable	-
+__freading	-
+__freelocale	-
+__fsetlocking	-
+__fwprintf_chk	handle(write)	1
+	call	-	?	handle(write)
+__fwritable	-
+__fwriting	-
+__fxstat	files(look)
+__fxstat64	files(look)
+__fxstatat	files(look)
+__fxstatat64	files(look)
+__getauxval	computer(read) process(look) random user(read)
+	1	-	= 25	random
+	1	-	= 11 12 13 14 23	user(read)
+	1	-	= 31	process(look)
+	1	-	= 0 1 3 4 5 9 7 8 10 2	-
+	1	-	*	computer(read)
+	1	-	?	computer(read) process(look) random user(read)
+__getcwd_chk	folder(read)
+__getdelim	handle(read)	4
+	call	-	?	handle(read)
+__getdomainname_chk	computer(read)
+__getgroups_chk	user(read)
+__gethostname_chk	computer(read)
+__getlogin_r_chk	user(read)
+__getmntent_r	handle(read)	1
+	call	-	?	handle(read)
+__getpagesize	computer(read)
+__getpgid	computer(read) programs(look)
+	1	-	= 0	computer(read)
+	1	-	*	programs(look)
+	1	-	?	computer(read) programs(look)
+__getpid	computer(read)
+__gets_chk	keyboard
+__gettimeofday	clock(time)
+__getwd_chk	folder(read)
+__gmtime_r	-
+__h_errno_location	-
+__hostalias	network(look)
+__isalnum_l	-
+__isalpha_l	-
+__isascii_l	-
+__isblank_l	-
+__iscanonicall	-
+__iscntrl_l	-
+__isctype	-
+__isdigit_l	-
+__iseqsig	-
+__iseqsigf	-
+__iseqsigf128	-
+__iseqsigl	-
+__isgraph_l	-
+__isinf	-
+__isinff	-
+__isinff128	-
+__isinfl	-
+__islower_l	-
+__isnan	-
+__isnanf	-
+__isnanf128	-
+__isnanl	-
+__isoc23_fscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc23_fwscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc23_scanf	keyboard
+__isoc23_sscanf	-
+__isoc23_strtoimax	-
+__isoc23_strtol	-
+__isoc23_strtol_l	-
+__isoc23_strtoll	-
+__isoc23_strtoll_l	-
+__isoc23_strtoul	-
+__isoc23_strtoul_l	-
+__isoc23_strtoull	-
+__isoc23_strtoull_l	-
+__isoc23_strtoumax	-
+__isoc23_swscanf	-
+__isoc23_vfscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc23_vfwscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc23_vscanf	keyboard
+__isoc23_vsscanf	-
+__isoc23_vswscanf	-
+__isoc23_vwscanf	keyboard
+__isoc23_wcstoimax	-
+__isoc23_wcstol	-
+__isoc23_wcstol_l	-
+__isoc23_wcstoll	-
+__isoc23_wcstoll_l	-
+__isoc23_wcstoul	-
+__isoc23_wcstoul_l	-
+__isoc23_wcstoull	-
+__isoc23_wcstoull_l	-
+__isoc23_wcstoumax	-
+__isoc23_wscanf	keyboard
+__isoc99_fscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc99_fwscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc99_scanf	keyboard
+__isoc99_sscanf	-
+__isoc99_swscanf	-
+__isoc99_vfscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc99_vfwscanf	handle(read)	1
+	call	-	?	handle(read)
+__isoc99_vscanf	keyboard
+__isoc99_vsscanf	-
+__isoc99_vswscanf	-
+__isoc99_vwscanf	keyboard
+__isoc99_wscanf	keyboard
+__isprint_l	-
+__ispunct_l	-
+__issignaling	-
+__issignalingf	-
+__issignalingf128	-
+__issignalingl	-
+__isspace_l	-
+__isupper_l	-
+__iswalnum_l	-
+__iswalpha_l	-
+__iswblank_l	-
+__iswcntrl_l	-
+__iswctype	-
+__iswctype_l	-
+__iswdigit_l	-
+__iswgraph_l	-
+__iswlower_l	-
+__iswprint_l	-
+__iswpunct_l	-
+__iswspace_l	-
+__iswupper_l	-
+__iswxdigit_l	-
+__isxdigit_l	-
+__libc_allocate_rtsig	process(settings)
+__libc_calloc	-
+__libc_current_sigrtmax	-
+__libc_current_sigrtmin	-
+__libc_free	-
+__libc_freeres	handle(look) handle(write) prints(err) prints(out) process(settings)
+__libc_init_first	-
+__libc_mallinfo	process(look)
+__libc_malloc	-
+__libc_mallopt	process(settings)
+__libc_memalign	-
+__libc_pvalloc	-
+__libc_realloc	-
+__libc_sa_len	-
+__libc_single_threaded	-
+__libc_start_main	exit	1 4 6
+__libc_valloc	-
+__loc_aton	-
+__loc_ntoa	-
+__longjmp_chk	process(signals)
+	call	-	?	process(signals)
+__lseek	handle(look)
+	call	-	?	handle(look)
+__lxstat	files(look)
+__lxstat64	files(look)
+__mbrlen	-
+__mbrtowc	-
+__mbsnrtowcs_chk	-
+__mbsrtowcs_chk	-
+__mbstowcs_chk	-
+__memcmpeq	-
+__memcpy_chk	-
+__memmove_chk	-
+__mempcpy	-
+__mempcpy_chk	-
+__memset_chk	-
+__monstartup	prints(err) process(settings) process(signals)
+__mq_open_2	programs(talk)
+__nanosleep	waits(time)
+__newlocale	environment(read)
+	2	not 1 = 0	text C	-
+	2	not 1 = 0	text POSIX	-
+	2	not 1 = 0	*	environment(read)
+	2	not 1 = 0	?	environment(read)
+__nl_langinfo_l	-
+__nss_configure_lookup	process(settings)
+__nss_hostname_digits_dots	network(look)
+__obstack_printf_chk	-	1
+__obstack_vprintf_chk	-	1
+__open	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+__open64	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+__open64_2	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+__open_2	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+__openat64_2	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+__openat_2	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+__overflow	handle(write)	1
+	call	-	?	handle(write)
+__p_cdname	handle(write)	3
+	call	-	?	handle(write)
+__p_cdnname	handle(write)	4
+	call	-	?	handle(write)
+__p_class	-
+__p_class_syms	-
+__p_fqname	handle(write)	3
+	call	-	?	handle(write)
+__p_fqnname	-
+__p_option	-
+__p_query	prints(out)
+__p_rcode	-
+__p_time	-
+__p_type	-
+__p_type_syms	-
+__pipe	-
+__poll	handle(look) waits(others) waits(time)
+	3	-	= 0	handle(look)
+	3	-	most -1	handle(look) waits(others)
+	3	-	*	handle(look) waits(others) waits(time)
+	3	-	?	handle(look) waits(others) waits(time)
+__poll_chk	handle(look) waits(others) waits(time)
+	3	-	= 0	handle(look)
+	3	-	most -1	handle(look) waits(others)
+	3	-	*	handle(look) waits(others) waits(time)
+	3	-	?	handle(look) waits(others) waits(time)
+__posix_getopt	prints(err)
+	3	-	begins :	-
+	3	-	begins +:	-
+	3	-	begins -:	-
+	3	-	*	prints(err)
+	3	-	?	prints(err)
+__ppoll_chk	handle(look) process(signals) waits(others) waits(time)
+	3	-	settles zero_time	handle(look)
+	3	-	= 0	handle(look) waits(others)
+	3	-	*	handle(look) waits(others) waits(time)
+	3	-	?	handle(look) waits(others) waits(time)
+	4	-	= 0	-
+	4	-	*	process(signals)
+	4	-	?	process(signals)
+__pread64	handle(read)
+	call	-	?	handle(read)
+__pread64_chk	handle(read)
+	call	-	?	handle(read)
+__pread_chk	handle(read)
+	call	-	?	handle(read)
+__printf_chk	prints(out)
+__printf_fp	handle(write)	1
+	call	-	?	handle(write)
+__profile_frequency	computer(read)
+__progname	arguments process(settings)
+	itself	-	asks read	arguments
+	itself	-	asks changed	process(settings)
+	itself	-	?	arguments process(settings)
+__progname_full	arguments process(settings)
+	itself	-	asks read	arguments
+	itself	-	asks changed	process(settings)
+	itself	-	?	arguments process(settings)
+__pthread_cleanup_routine	-	1
+__pthread_key_create	-	2
+__pthread_register_cancel	-
+__pthread_register_cancel_defer	exit threads(settings)
+__pthread_unregister_cancel	-
+__pthread_unregister_cancel_restore	exit threads(settings)
+__pthread_unwind_next	exit threads(settings)
+__ptsname_r_chk	terminal(look)
+__putlong	-
+__putshort	-
+__pwrite64	handle(write)
+	call	-	?	handle(write)
+__rawmemchr	-
+__rcmd_errstr	-
+__read	handle(read)
+	call	-	?	handle(read)
+__read_chk	handle(read)
+	call	-	?	handle(read)
+__readlink_chk	files(look)
+__readlinkat_chk	files(look)
+__realpath_chk	files(look) folder(read)
+__recv_chk	network(receive)
+__recvfrom_chk	network(receive)
+__register_atfork	-	1 2 3
+__res_close	network(send)
+	call	-	?	network(send)
+__res_hostalias	network(look)
+__res_init	network(look)
+__res_isourserver	network(look)
+__res_nameinquery	-
+__res_nclose	network(send)
+	call	-	?	network(send)
+__res_ninit	network(look)
+__res_queriesmatch	-
+__res_randomid	random
+__res_state	-
+__sbrk	-
+__sched_cpualloc	-
+__sched_cpucount	-
+__sched_cpufree	-
+__sched_get_priority_max	computer(read)
+__sched_get_priority_min	computer(read)
+__sched_getparam	process(look) programs(look)
+	1	-	= 0	process(look)
+	1	-	settles own_number	process(look)
+	1	-	*	programs(look)
+	1	-	?	process(look) programs(look)
+__sched_getscheduler	process(look) programs(look)
+	1	-	= 0	process(look)
+	1	-	settles own_number	process(look)
+	1	-	*	programs(look)
+	1	-	?	process(look) programs(look)
+__sched_setscheduler	programs(stop) threads(settings)
+	1	-	= 0	threads(settings)
+	1	-	settles own_number	threads(settings)
+	1	-	*	programs(stop)
+	1	-	?	programs(stop) threads(settings)
+__sched_yield	-
+__select	handle(look) waits(others) waits(time)
+	5	-	settles zero_time	handle(look)
+	5	-	= 0	handle(look) waits(others)
+	5	-	*	handle(look) waits(others) waits(time)
+	5	-	?	handle(look) waits(others) waits(time)
+__send	network(send)
+__setmntent	environment(read) files(read) files(write)
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+__setpgid	process(signals) programs(stop)
+	1	-	= 0	process(signals)
+	1	-	settles own_number	process(signals)
+	1	-	*	programs(stop)
+	1	-	?	process(signals) programs(stop)
+__sigaction	process(signals)	2
+__signbit	-
+__signbitf	-
+__signbitf128	-
+__signbitl	-
+__signgam	-
+__sigpause	process(signals) waits(others)
+__sigsetjmp	-
+__sigsuspend	process(signals) waits(others)
+__snprintf_chk	-
+__sprintf_chk	-
+__stack_chk_fail	-
+__statfs	files(look)
+__stpcpy	-
+__stpcpy_chk	-
+__stpncpy	-
+__stpncpy_chk	-
+__strcasecmp	-
+__strcasecmp_l	-
+__strcasestr	-
+__strcat_chk	-
+__strcoll_l	-
+__strcpy_chk	-
+__strdup	-
+__strerror_r	-
+__strfmon_l	-
+__strftime_l	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+__strlcat_chk	-
+__strlcpy_chk	-
+__strncasecmp_l	-
+__strncat_chk	-
+__strncpy_chk	-
+__strndup	-
+__strsep_g	-
+__strtod_internal	-
+__strtod_l	-
+__strtof128_internal	-
+__strtof_internal	-
+__strtof_l	-
+__strtok_r	-
+__strtol_internal	-
+__strtol_l	-
+__strtold_internal	-
+__strtold_l	-
+__strtoll_internal	-
+__strtoll_l	-
+__strtoul_internal	-
+__strtoul_l	-
+__strtoull_internal	-
+__strtoull_l	-
+__strverscmp	-
+__strxfrm_l	-
+__swprintf_chk	-
+__sym_ntop	-
+__sym_ntos	-
+__sym_ston	-
+__sysconf	computer(read) environment(read) process(look)
+	1	-	= 83 84 85 86 30 3 189 190 188 186 187 185 192 193 191 195 196 194 198 199 197 249 250 2 75	computer(read)
+	1	-	= 176 177 178 179 237 238 239 240 125 126 127 128	computer(read) environment(read)
+	1	-	= 4 1 0 34	process(look)
+	1	-	*	-
+	1	-	?	computer(read) environment(read) process(look)
+__syslog_chk	prints(log)
+__sysv_signal	process(signals)	2
+__timezone	clock(zone)
+__toascii_l	-
+__tolower_l	-
+__toupper_l	-
+__towctrans	-
+__towctrans_l	-
+__towlower_l	-
+__towupper_l	-
+__ttyname_r_chk	terminal(look)
+__tzname	clock(zone)
+__uflow	handle(read)	1
+	call	-	?	handle(read)
+__underflow	handle(read)	1
+	call	-	?	handle(read)
+__uselocale	environment(read) process(settings)
+	1	-	= 0	environment(read)
+	1	-	*	environment(read) process(settings)
+	1	-	?	environment(read) process(settings)
+__vasprintf_chk	-
+__vdprintf_chk	handle(write)
+	call	-	?	handle(write)
+__vfork	programs(start)
+__vfprintf_chk	handle(write)	1
+	call	-	?	handle(write)
+__vfscanf	handle(read)	1
+	call	-	?	handle(read)
+__vfwprintf_chk	handle(write)	1
+	call	-	?	handle(write)
+__vprintf_chk	prints(out)
+__vsnprintf	-
+__vsnprintf_chk	-
+__vsprintf_chk	-
+__vsscanf	-
+__vswprintf_chk	-
+__vsyslog_chk	prints(log)
+__vwprintf_chk	prints(out)
+__wait	programs(talk) waits(others)
+__waitpid	programs(talk) waits(others)
+	3	-	has 1	programs(talk)
+	3	-	*	programs(talk) waits(others)
+	3	-	?	programs(talk) waits(others)
+__wcpcpy_chk	-
+__wcpncpy_chk	-
+__wcrtomb_chk	-
+__wcscasecmp_l	-
+__wcscat_chk	-
+__wcscoll_l	-
+__wcscpy_chk	-
+__wcsftime_l	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+__wcslcat_chk	-
+__wcslcpy_chk	-
+__wcsncasecmp_l	-
+__wcsncat_chk	-
+__wcsncpy_chk	-
+__wcsnrtombs_chk	-
+__wcsrtombs_chk	-
+__wcstod_internal	-
+__wcstod_l	-
+__wcstof128_internal	-
+__wcstof_internal	-
+__wcstof_l	-
+__wcstol_internal	-
+__wcstol_l	-
+__wcstold_internal	-
+__wcstold_l	-
+__wcstoll_internal	-
+__wcstoll_l	-
+__wcstombs_chk	-
+__wcstoul_internal	-
+__wcstoul_l	-
+__wcstoull_internal	-
+__wcstoull_l	-
+__wcsxfrm_l	-
+__wctomb_chk	-
+__wctrans_l	-
+__wctype_l	-
+__wmemcpy_chk	-
+__wmemmove_chk	-
+__wmempcpy_chk	-
+__wmemset_chk	-
+__woverflow	handle(write)	1
+	call	-	?	handle(write)
+__wprintf_chk	prints(out)
+__write	handle(write)
+	call	-	?	handle(write)
+__wuflow	handle(read)	1
+	call	-	?	handle(read)
+__wunderflow	handle(read)	1
+	call	-	?	handle(read)
+__x86_get_cpuid_feature_leaf	computer(read)
+__xmknod	files(write)
+__xmknodat	files(write)
+__xpg_basename	-
+__xpg_sigpause	process(signals) waits(others)
+__xpg_strerror_r	-
+__xstat	files(look)
+__xstat64	files(look)
+_dl_find_object	process(look)
+_dl_mcount_wrapper	-
+_dl_mcount_wrapper_check	-
+_environ	environment(change) environment(read)
+_exit	exit
+_flushlbf	handle(look) handle(write) prints(err) prints(out)
+_getlong	-
+_getshort	-
+_libc_intl_domainname	-
+_longjmp	process(signals)
+	call	-	?	process(signals)
+_mcleanup	environment(read) files(write) prints(err) process(signals)
+_mcount	-
+_nl_default_dirname	-
+_nl_domain_bindings	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+_nl_msg_cat_cntr	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+_obstack_allocated_p	-
+_obstack_begin	-	4 5
+_obstack_begin_1	-	4 5
+_obstack_free	-	1
+_obstack_memory_used	-
+_obstack_newchunk	-	1
+_pthread_cleanup_pop	-	1
+_pthread_cleanup_push	-	2
+_res_hconf	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+_res_opcodes	-
+_setjmp	-
+_tolower	-
+_toupper	-
+a64l	-
+abort	exit
+abs	-
+accept	network(listen)
+accept4	network(listen)
+access	files(look)
+acct	computer(change) files(write)
+	1	-	= 0	computer(change)
+	1	-	*	computer(change) files(write)
+	1	-	?	computer(change) files(write)
+acos	-
+acosf	-
+acosf128	-
+acosf32	-
+acosf32x	-
+acosf64	-
+acosf64x	-
+acosh	-
+acoshf	-
+acoshf128	-
+acoshf32	-
+acoshf32x	-
+acoshf64	-
+acoshf64x	-
+acoshl	-
+acosl	-
+addmntent	handle(write)	1
+	call	-	?	handle(write)
+addseverity	process(settings)
+adjtime	clock(change) clock(time)
+	1	-	= 0	clock(time)
+	1	-	*	clock(change)
+	1	-	?	clock(change) clock(time)
+	2	-	= 0	-
+	2	-	*	clock(time)
+	2	-	?	clock(time)
+adjtimex	clock(change) clock(time)
+	1	-	asks field_is modes=0	clock(time)
+	1	-	asks field_is modes=ADJ_OFFSET_SS_READ	clock(time)
+	1	-	*	clock(change) clock(time)
+	1	-	?	clock(change) clock(time)
+aio_cancel	process(signals) threads(start)	2
+	call	-	?	process(signals) threads(start)
+aio_cancel64	process(signals) threads(start)	2
+	call	-	?	process(signals) threads(start)
+aio_error	-
+aio_error64	-
+aio_fsync	files(write) process(signals) threads(start)	2
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	files(write) process(signals) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	files(write) process(signals) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	files(write) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	files(write) threads(start)
+	2	-	*	files(write) process(signals) threads(start)
+	2	-	?	files(write) process(signals) threads(start)
+aio_fsync64	files(write) process(signals) threads(start)	2
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	files(write) process(signals) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	files(write) process(signals) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	files(write) threads(start)
+	2	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	files(write) threads(start)
+	2	-	*	files(write) process(signals) threads(start)
+	2	-	?	files(write) process(signals) threads(start)
+aio_init	process(settings)
+aio_read	handle(read) process(signals) threads(start)	1
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	handle(read) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	handle(read) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	handle(read) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	handle(read) threads(start)
+	1	-	*	handle(read) process(signals) threads(start)
+	1	-	?	handle(read) process(signals) threads(start)
+aio_read64	handle(read) process(signals) threads(start)	1
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	handle(read) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	handle(read) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	handle(read) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	handle(read) threads(start)
+	1	-	*	handle(read) process(signals) threads(start)
+	1	-	?	handle(read) process(signals) threads(start)
+aio_return	-
+aio_return64	-
+aio_suspend	waits(others) waits(time)
+	3	-	= 0	waits(others)
+	3	-	*	waits(others) waits(time)
+	3	-	?	waits(others) waits(time)
+aio_suspend64	waits(others) waits(time)
+	3	-	= 0	waits(others)
+	3	-	*	waits(others) waits(time)
+	3	-	?	waits(others) waits(time)
+aio_write	handle(write) process(signals) threads(start)	1
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	handle(write) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	handle(write) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	handle(write) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	handle(write) threads(start)
+	1	-	*	handle(write) process(signals) threads(start)
+	1	-	?	handle(write) process(signals) threads(start)
+aio_write64	handle(write) process(signals) threads(start)	1
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_SIGNAL	handle(write) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD_ID	handle(write) process(signals) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_THREAD	handle(write) threads(start)
+	1	-	asks field_is aio_sigevent.sigev_notify=SIGEV_NONE	handle(write) threads(start)
+	1	-	*	handle(write) process(signals) threads(start)
+	1	-	?	handle(write) process(signals) threads(start)
+alarm	clock(time) process(signals)
+aligned_alloc	-
+alphasort	-
+alphasort64	-
+arc4random	random
+arc4random_buf	random
+arc4random_uniform	random
+arch_prctl	computer(read) process(limits) process(settings)
+	1	-	= 4099 4100 4113 4098 4097	-
+	1	-	= 4129	computer(read)
+	1	-	= 4131	process(limits)
+	1	-	*	process(settings)
+	1	-	?	computer(read) process(limits) process(settings)
+argp_err_exit_status	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+argp_error	environment(read) exit handle(write) prints(err)	1
+	call	-	?	environment(read) exit handle(write) prints(err)
+argp_failure	exit handle(write) prints(err)	1
+	call	-	?	exit handle(write) prints(err)
+argp_help	environment(read) handle(write) prints(err)	1 2
+	call	-	?	environment(read) handle(write) prints(err)
+argp_parse	arguments environment(read) exit handle(write) prints(err) prints(out) process(settings) waits(time)	1
+	call	-	?	arguments environment(read) exit handle(write) prints(err) prints(out) process(settings) waits(time)
+argp_program_bug_address	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+argp_program_version	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+argp_program_version_hook	process(settings)	1
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+argp_state_help	environment(read) exit handle(write) prints(err)	1 2
+	call	-	?	environment(read) exit handle(write) prints(err)
+argp_usage	environment(read) exit handle(write) prints(err)	1
+	call	-	?	environment(read) exit handle(write) prints(err)
+argz_add	-
+argz_add_sep	-
+argz_append	-
+argz_count	-
+argz_create	-
+argz_create_sep	-
+argz_delete	-
+argz_extract	-
+argz_insert	-
+argz_next	-
+argz_replace	-
+argz_stringify	-
+asctime	-
+asctime_r	-
+asin	-
+asinf	-
+asinf128	-
+asinf32	-
+asinf32x	-
+asinf64	-
+asinf64x	-
+asinh	-
+asinhf	-
+asinhf128	-
+asinhf32	-
+asinhf32x	-
+asinhf64	-
+asinhf64x	-
+asinhl	-
+asinl	-
+asprintf	-
+at_quick_exit	-	1
+atan	-
+atan2	-
+atan2f	-
+atan2f128	-
+atan2f32	-
+atan2f32x	-
+atan2f64	-
+atan2f64x	-
+atan2l	-
+atanf	-
+atanf128	-
+atanf32	-
+atanf32x	-
+atanf64	-
+atanf64x	-
+atanh	-
+atanhf	-
+atanhf128	-
+atanhf32	-
+atanhf32x	-
+atanhf64	-
+atanhf64x	-
+atanhl	-
+atanl	-
+atexit	-	1
+atof	-
+atoi	-
+atol	-
+atoll	-
+backtrace	-
+backtrace_symbols	-
+backtrace_symbols_fd	handle(write)
+	call	-	?	handle(write)
+basename	-
+bcmp	-
+bcopy	-
+bind	network(listen)
+bind_textdomain_codeset	process(settings)
+	2	-	= 0	-
+	2	-	*	process(settings)
+	2	-	?	process(settings)
+bindresvport	network(listen)
+bindtextdomain	process(settings)
+	2	-	= 0	-
+	2	-	*	process(settings)
+	2	-	?	process(settings)
+brk	-
+bsd_signal	process(signals)	2
+bsearch	-	5
+btowc	-
+bzero	-
+c16rtomb	-
+c32rtomb	-
+c8rtomb	-
+cabs	-
+cabsf	-
+cabsf128	-
+cabsf32	-
+cabsf32x	-
+cabsf64	-
+cabsf64x	-
+cabsl	-
+cacos	-
+cacosf	-
+cacosf128	-
+cacosf32	-
+cacosf32x	-
+cacosf64	-
+cacosf64x	-
+cacosh	-
+cacoshf	-
+cacoshf128	-
+cacoshf32	-
+cacoshf32x	-
+cacoshf64	-
+cacoshf64x	-
+cacoshl	-
+cacosl	-
+call_once	-	2
+calloc	-
+canonicalize	-
+canonicalize_file_name	files(look) folder(read)
+canonicalizef	-
+canonicalizef128	-
+canonicalizef32	-
+canonicalizef32x	-
+canonicalizef64	-
+canonicalizef64x	-
+canonicalizel	-
+capget	process(look) programs(look)
+	1	-	asks field_is pid=0	process(look)
+	1	-	*	process(look) programs(look)
+	1	-	?	process(look) programs(look)
+capset	process(limits)
+carg	-
+cargf	-
+cargf128	-
+cargf32	-
+cargf32x	-
+cargf64	-
+cargf64x	-
+cargl	-
+casin	-
+casinf	-
+casinf128	-
+casinf32	-
+casinf32x	-
+casinf64	-
+casinf64x	-
+casinh	-
+casinhf	-
+casinhf128	-
+casinhf32	-
+casinhf32x	-
+casinhf64	-
+casinhf64x	-
+casinhl	-
+casinl	-
+catan	-
+catanf	-
+catanf128	-
+catanf32	-
+catanf32x	-
+catanf64	-
+catanf64x	-
+catanh	-
+catanhf	-
+catanhf128	-
+catanhf32	-
+catanhf32x	-
+catanhf64	-
+catanhf64x	-
+catanhl	-
+catanl	-
+catclose	-
+catgets	-
+catopen	environment(read) files(read)
+	1	-	contains /	files(read)
+	1	-	*	environment(read) files(read)
+	1	-	?	environment(read) files(read)
+cbrt	-
+cbrtf	-
+cbrtf128	-
+cbrtf32	-
+cbrtf32x	-
+cbrtf64	-
+cbrtf64x	-
+cbrtl	-
+ccos	-
+ccosf	-
+ccosf128	-
+ccosf32	-
+ccosf32x	-
+ccosf64	-
+ccosf64x	-
+ccosh	-
+ccoshf	-
+ccoshf128	-
+ccoshf32	-
+ccoshf32x	-
+ccoshf64	-
+ccoshf64x	-
+ccoshl	-
+ccosl	-
+ceil	-
+ceilf	-
+ceilf128	-
+ceilf32	-
+ceilf32x	-
+ceilf64	-
+ceilf64x	-
+ceill	-
+cexp	-
+cexpf	-
+cexpf128	-
+cexpf32	-
+cexpf32x	-
+cexpf64	-
+cexpf64x	-
+cexpl	-
+cfgetispeed	-
+cfgetospeed	-
+cfmakeraw	-
+cfsetispeed	-
+cfsetospeed	-
+cfsetspeed	-
+chdir	folder(change)
+chflags	-
+chmod	files(write)
+chown	files(write)
+chroot	folder(change)
+cimag	-
+cimagf	-
+cimagf128	-
+cimagf32	-
+cimagf32x	-
+cimagf64	-
+cimagf64x	-
+cimagl	-
+clearenv	environment(change)
+clearerr	-
+clearerr_unlocked	-
+clock	clock(time)
+clock_adjtime	clock(change) clock(time)
+	2	-	asks field_is modes=0	clock(time)
+	2	-	asks field_is modes=ADJ_OFFSET_SS_READ	clock(time)
+	2	-	*	clock(change) clock(time)
+	2	-	?	clock(change) clock(time)
+clock_getcpuclockid	programs(look)
+	1	-	= 0	-
+	1	-	settles own_number	-
+	1	-	*	programs(look)
+	1	-	?	programs(look)
+clock_getres	clock(time)
+clock_gettime	clock(time)
+clock_nanosleep	computer(change) waits(time)
+	1	-	= 8 9	computer(change) waits(time)
+	1	-	*	waits(time)
+	1	-	?	computer(change) waits(time)
+clock_settime	clock(change)
+clog	-
+clog10	-
+clog10f	-
+clog10f128	-
+clog10f32	-
+clog10f32x	-
+clog10f64	-
+clog10f64x	-
+clog10l	-
+clogf	-
+clogf128	-
+clogf32	-
+clogf32x	-
+clogf64	-
+clogf64x	-
+clogl	-
+clone	programs(start) threads(start) waits(others)	1
+	3	-	has 65536	threads(start)
+	3	-	has 16384	waits(others)
+	3	-	*	-
+	3	-	?	threads(start) waits(others)
+	3	not 3 has 65536	*	programs(start)
+	3	not 3 has 65536	?	programs(start)
+close	handle(look)
+	1	-	= 0 1 2	handle(look) process(settings)
+	1	-	settles made_here open	-
+	1	-	settles made_here openat	-
+	1	-	settles made_here creat	-
+	1	-	settles made_here memfd_create	-
+	1	-	settles made_here shm_open	-
+	1	-	settles made_here epoll_create	-
+	1	-	settles made_here epoll_create1	-
+	1	-	settles made_here eventfd	-
+	1	-	settles made_here signalfd	-
+	1	-	settles made_here timerfd_create	-
+	1	-	settles made_here inotify_init	-
+	1	-	settles made_here inotify_init1	-
+	1	-	settles made_here dup	-
+	1	-	settles made_here socket	network(send)
+	1	-	settles made_here accept	network(send)
+	1	-	settles made_here accept4	network(send)
+	1	-	settles made_here socketpair	network(send)
+	1	-	settles made_here pipe	programs(talk)
+	1	-	settles made_here pipe2	programs(talk)
+	1	-	*	handle(look)
+	1	-	? enough	handle(look)
+close_range	handle(look) process(settings)
+	3	-	has 2	process(settings)
+	3	-	*	-
+	3	-	?	process(settings)
+	1	not 3 has 4	= 0 1 2	handle(look) process(settings)
+	1	not 3 has 4	*	handle(look)
+	1	not 3 has 4	? enough	handle(look)
+closedir	-
+closefrom	handle(look)
+	1	-	most 2	handle(look) process(settings)
+	1	-	*	handle(look)
+	1	-	? enough	handle(look)
+closelog	-
+cnd_broadcast	-
+cnd_destroy	-
+cnd_init	-
+cnd_signal	-
+cnd_timedwait	waits(others) waits(time)
+cnd_wait	waits(others)
+confstr	computer(read) environment(read)
+	1	-	= 2 3	computer(read)
+	1	-	= 1116 1117 1120 1121 1132 1133 1136 1137 4 1 5 1100 1101 1104 1105	computer(read) environment(read)
+	1	-	*	-
+	1	-	?	computer(read) environment(read)
+conj	-
+conjf	-
+conjf128	-
+conjf32	-
+conjf32x	-
+conjf64	-
+conjf64x	-
+conjl	-
+connect	network(connect)
+copy_file_range	files(read) files(write)
+copysign	-
+copysignf	-
+copysignf128	-
+copysignf32	-
+copysignf32x	-
+copysignf64	-
+copysignf64x	-
+copysignl	-
+cos	-
+cosf	-
+cosf128	-
+cosf32	-
+cosf32x	-
+cosf64	-
+cosf64x	-
+cosh	-
+coshf	-
+coshf128	-
+coshf32	-
+coshf32x	-
+coshf64	-
+coshf64x	-
+coshl	-
+cosl	-
+cpow	-
+cpowf	-
+cpowf128	-
+cpowf32	-
+cpowf32x	-
+cpowf64	-
+cpowf64x	-
+cpowl	-
+cproj	-
+cprojf	-
+cprojf128	-
+cprojf32	-
+cprojf32x	-
+cprojf64	-
+cprojf64x	-
+cprojl	-
+creal	-
+crealf	-
+crealf128	-
+crealf32	-
+crealf32x	-
+crealf64	-
+crealf64x	-
+creall	-
+creat	files(write)
+creat64	files(write)
+crypt	-
+crypt_checksalt	-
+crypt_gensalt	random
+	3	-	= 0	random
+	3	-	*	-
+	3	-	?	random
+crypt_gensalt_ra	random
+	3	-	= 0	random
+	3	-	*	-
+	3	-	?	random
+crypt_gensalt_rn	random
+	3	-	= 0	random
+	3	-	*	-
+	3	-	?	random
+crypt_preferred_method	-
+crypt_r	-
+crypt_ra	-
+crypt_rn	-
+csin	-
+csinf	-
+csinf128	-
+csinf32	-
+csinf32x	-
+csinf64	-
+csinf64x	-
+csinh	-
+csinhf	-
+csinhf128	-
+csinhf32	-
+csinhf32x	-
+csinhf64	-
+csinhf64x	-
+csinhl	-
+csinl	-
+csqrt	-
+csqrtf	-
+csqrtf128	-
+csqrtf32	-
+csqrtf32x	-
+csqrtf64	-
+csqrtf64x	-
+csqrtl	-
+ctan	-
+ctanf	-
+ctanf128	-
+ctanf32	-
+ctanf32x	-
+ctanf64	-
+ctanf64x	-
+ctanh	-
+ctanhf	-
+ctanhf128	-
+ctanhf32	-
+ctanhf32x	-
+ctanhf64	-
+ctanhf64x	-
+ctanhl	-
+ctanl	-
+ctermid	-
+ctime	clock(zone)
+ctime_r	clock(zone)
+cuserid	user(read)
+daddl	-
+daemon	exit folder(change) process(settings) process(signals) programs(start)
+	1	-	= 0	exit folder(change) process(signals) programs(start)
+	1	-	*	exit process(signals) programs(start)
+	1	-	?	exit folder(change) process(signals) programs(start)
+	2	-	= 0	process(settings)
+	2	-	*	-
+	2	-	?	process(settings)
+daylight	clock(zone)
+dcgettext	environment(read) files(read)
+dcngettext	environment(read) files(read)
+ddivl	-
+delete_module	computer(change)
+dfmal	-
+dgettext	environment(read) files(read)
+difftime	-
+dirfd	-
+dirname	-
+div	-
+dl_iterate_phdr	process(look)	1
+dladdr	process(look)
+dladdr1	process(look)
+dlclose	open
+dlerror	-
+dlinfo	environment(read) process(look)
+	2	-	= 6 2	process(look)
+	2	-	= 4 5	environment(read) process(look)
+	2	-	*	-
+	2	-	?	environment(read) process(look)
+dlmopen	open
+dlopen	open
+dlsym	open
+dlvsym	open
+dmull	-
+dn_comp	-
+dn_expand	-
+dn_skipname	-
+dngettext	environment(read) files(read)
+dprintf	handle(write)
+	call	-	?	handle(write)
+drand48	random
+drand48_r	-
+drem	-
+dremf	-
+dreml	-
+dsqrtl	-
+dsubl	-
+dup	-
+dup2	handle(look)
+	2	-	= 0 1 2	process(settings)
+	2	-	settles made_here open	-
+	2	-	settles made_here openat	-
+	2	-	settles made_here creat	-
+	2	-	settles made_here memfd_create	-
+	2	-	settles made_here shm_open	-
+	2	-	settles made_here epoll_create	-
+	2	-	settles made_here epoll_create1	-
+	2	-	settles made_here eventfd	-
+	2	-	settles made_here signalfd	-
+	2	-	settles made_here timerfd_create	-
+	2	-	settles made_here inotify_init	-
+	2	-	settles made_here inotify_init1	-
+	2	-	settles made_here dup	-
+	2	-	settles made_here socket	network(send)
+	2	-	settles made_here accept	network(send)
+	2	-	settles made_here accept4	network(send)
+	2	-	settles made_here socketpair	network(send)
+	2	-	settles made_here pipe	programs(talk)
+	2	-	settles made_here pipe2	programs(talk)
+	2	-	*	handle(look)
+	2	-	? enough	handle(look)
+dup3	handle(look)
+	2	-	= 0 1 2	process(settings)
+	2	-	settles made_here open	-
+	2	-	settles made_here openat	-
+	2	-	settles made_here creat	-
+	2	-	settles made_here memfd_create	-
+	2	-	settles made_here shm_open	-
+	2	-	settles made_here epoll_create	-
+	2	-	settles made_here epoll_create1	-
+	2	-	settles made_here eventfd	-
+	2	-	settles made_here signalfd	-
+	2	-	settles made_here timerfd_create	-
+	2	-	settles made_here inotify_init	-
+	2	-	settles made_here inotify_init1	-
+	2	-	settles made_here dup	-
+	2	-	settles made_here socket	network(send)
+	2	-	settles made_here accept	network(send)
+	2	-	settles made_here accept4	network(send)
+	2	-	settles made_here socketpair	network(send)
+	2	-	settles made_here pipe	programs(talk)
+	2	-	settles made_here pipe2	programs(talk)
+	2	-	*	handle(look)
+	2	-	? enough	handle(look)
+duplocale	environment(read)
+	1	-	= -1	environment(read)
+	1	-	*	-
+	1	-	?	environment(read)
+dysize	-
+eaccess	files(look)
+ecvt	-
+ecvt_r	-
+endaliasent	-
+endfsent	-
+endgrent	-
+endhostent	network(look)
+	call	-	?	network(look)
+endmntent	handle(write)	1
+	1	-	settles opened_here read	-
+	1	-	settles opened_here write	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+endnetent	network(look)
+	call	-	?	network(look)
+endnetgrent	-
+endprotoent	-
+endpwent	-
+endrpcent	-
+endservent	-
+endsgent	-
+endspent	-
+endttyent	-
+endusershell	-
+endutent	-
+endutxent	-
+environ	environment(change) environment(read)
+envz_add	-
+envz_entry	-
+envz_get	-
+envz_merge	-
+envz_remove	-
+envz_strip	-
+epoll_create	-
+epoll_create1	-
+epoll_ctl	handle(look)
+	1	-	settles made_here epoll_create	-
+	1	-	settles made_here epoll_create1	-
+	1	-	*	handle(look)
+	1	-	?	handle(look)
+	4	not 2 = 2	asks field_has events=EPOLLWAKEUP	computer(change)
+	4	not 2 = 2	*	-
+	4	not 2 = 2	? enough	-
+epoll_pwait	handle(look) process(signals) waits(others) waits(time)
+	4	-	= 0	handle(look)
+	4	-	= -1	handle(look) waits(others)
+	4	-	*	handle(look) waits(others) waits(time)
+	4	-	?	handle(look) waits(others) waits(time)
+	5	-	= 0	-
+	5	-	*	process(signals)
+	5	-	?	process(signals)
+epoll_pwait2	handle(look) process(signals) waits(others) waits(time)
+	4	-	settles zero_time	handle(look)
+	4	-	= 0	handle(look) waits(others)
+	4	-	*	handle(look) waits(others) waits(time)
+	4	-	?	handle(look) waits(others) waits(time)
+	5	-	= 0	-
+	5	-	*	process(signals)
+	5	-	?	process(signals)
+epoll_wait	handle(look) waits(others) waits(time)
+	4	-	= 0	handle(look)
+	4	-	= -1	handle(look) waits(others)
+	4	-	*	handle(look) waits(others) waits(time)
+	4	-	?	handle(look) waits(others) waits(time)
+erand48	-
+erand48_r	-
+erf	-
+erfc	-
+erfcf	-
+erfcf128	-
+erfcf32	-
+erfcf32x	-
+erfcf64	-
+erfcf64x	-
+erfcl	-
+erff	-
+erff128	-
+erff32	-
+erff32x	-
+erff64	-
+erff64x	-
+erfl	-
+err	exit prints(err)
+error	exit prints(err) prints(out)
+	1	-	= 0	prints(err) prints(out)
+	1	-	*	exit prints(err) prints(out)
+	1	-	?	exit prints(err) prints(out)
+error_at_line	exit prints(err) prints(out)
+	1	-	= 0	prints(err) prints(out)
+	1	-	*	exit prints(err) prints(out)
+	1	-	?	exit prints(err) prints(out)
+error_message_count	-
+error_one_per_line	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+error_print_progname	process(settings)	1
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+errx	exit prints(err)
+ether_aton	-
+ether_aton_r	-
+ether_hostton	network(look)
+ether_line	-
+ether_ntoa	-
+ether_ntoa_r	-
+ether_ntohost	network(look)
+euidaccess	files(look)
+eventfd	-
+eventfd_read	handle(read)
+	1	-	settles made_here eventfd	waits(others)
+	1	-	*	handle(read)
+	1	-	? enough	handle(read)
+eventfd_write	handle(write)
+	1	-	settles made_here eventfd	waits(others)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+execl	programs(start)
+execle	programs(start)
+execlp	programs(start)
+execv	programs(start)
+execve	programs(start)
+execveat	programs(start)
+execvp	programs(start)
+execvpe	programs(start)
+exit	exit
+exp	-
+exp10	-
+exp10f	-
+exp10f128	-
+exp10f32	-
+exp10f32x	-
+exp10f64	-
+exp10f64x	-
+exp10l	-
+exp2	-
+exp2f	-
+exp2f128	-
+exp2f32	-
+exp2f32x	-
+exp2f64	-
+exp2f64x	-
+exp2l	-
+expf	-
+expf128	-
+expf32	-
+expf32x	-
+expf64	-
+expf64x	-
+expl	-
+explicit_bzero	-
+expm1	-
+expm1f	-
+expm1f128	-
+expm1f32	-
+expm1f32x	-
+expm1f64	-
+expm1f64x	-
+expm1l	-
+f32addf128	-
+f32addf32x	-
+f32addf64	-
+f32addf64x	-
+f32divf128	-
+f32divf32x	-
+f32divf64	-
+f32divf64x	-
+f32fmaf128	-
+f32fmaf32x	-
+f32fmaf64	-
+f32fmaf64x	-
+f32mulf128	-
+f32mulf32x	-
+f32mulf64	-
+f32mulf64x	-
+f32sqrtf128	-
+f32sqrtf32x	-
+f32sqrtf64	-
+f32sqrtf64x	-
+f32subf128	-
+f32subf32x	-
+f32subf64	-
+f32subf64x	-
+f32xaddf128	-
+f32xaddf64	-
+f32xaddf64x	-
+f32xdivf128	-
+f32xdivf64	-
+f32xdivf64x	-
+f32xfmaf128	-
+f32xfmaf64	-
+f32xfmaf64x	-
+f32xmulf128	-
+f32xmulf64	-
+f32xmulf64x	-
+f32xsqrtf128	-
+f32xsqrtf64	-
+f32xsqrtf64x	-
+f32xsubf128	-
+f32xsubf64	-
+f32xsubf64x	-
+f64addf128	-
+f64addf64x	-
+f64divf128	-
+f64divf64x	-
+f64fmaf128	-
+f64fmaf64x	-
+f64mulf128	-
+f64mulf64x	-
+f64sqrtf128	-
+f64sqrtf64x	-
+f64subf128	-
+f64subf64x	-
+f64xaddf128	-
+f64xdivf128	-
+f64xfmaf128	-
+f64xmulf128	-
+f64xsqrtf128	-
+f64xsubf128	-
+fabs	-
+fabsf	-
+fabsf128	-
+fabsf32	-
+fabsf32x	-
+fabsf64	-
+fabsf64x	-
+fabsl	-
+faccessat	files(look)
+fadd	-
+faddl	-
+fallocate	files(write)
+fallocate64	files(write)
+fanotify_init	-
+fanotify_mark	computer(change) files(watch) handle(look)
+	2	-	has 1	files(watch)
+	2	-	*	-
+	2	-	?	files(watch)
+	1	2 has 2	settles made_here fanotify_init	-
+	1	2 has 2	*	handle(look)
+	1	2 has 2	?	handle(look)
+	1	2 has 128	settles made_here fanotify_init	-
+	1	2 has 128	*	handle(look)
+	1	2 has 128	?	handle(look)
+	3	-	has 65536 131072 262144	computer(change)
+	3	-	*	-
+	3	-	?	computer(change)
+fchdir	folder(change)
+fchflags	-
+fchmod	files(write)
+fchmodat	files(write)
+fchown	files(write)
+fchownat	files(write)
+fclose	handle(write)	1
+	1	-	settles standard_stream stdin	handle(write) process(settings)
+	1	-	settles standard_stream stdout	handle(write) process(settings)
+	1	-	settles standard_stream stderr	handle(write) process(settings)
+	1	-	settles opened_here read	-
+	1	-	settles made_here fmemopen	-
+	1	-	settles made_here open_memstream	-
+	1	-	settles opened_here write	files(write)
+	1	-	settles made_here tmpfile	files(write)
+	1	-	*	handle(write)
+	1	-	? enough	handle(write)
+fcloseall	handle(look) handle(write) prints(err) prints(out)
+fcntl	open
+	2	-	= 0 1030 1 2	-
+	2	-	= 3 4 1032 1031 9 16 11 1034 5 36 1025	handle(look)
+	2	-	= 6 37	files(lock)
+	2	-	= 7 38	files(lock) waits(others)
+	2	-	= 8 15 10	handle(look) process(signals)
+	2	-	= 1024	files(lock) files(watch)
+	2	-	= 1026	files(watch)
+	2	-	*	open
+	2	-	?	open
+	3	2 = 4	has 8192	process(signals)
+	3	2 = 4	settles from_getfl O_ASYNC	-
+	3	2 = 4	*	-
+	3	2 = 4	?	process(signals)
+fcntl64	open
+	2	-	= 0 1030 1 2	-
+	2	-	= 3 4 1032 1031 9 16 11 1034 5 36 1025	handle(look)
+	2	-	= 6 37	files(lock)
+	2	-	= 7 38	files(lock) waits(others)
+	2	-	= 8 15 10	handle(look) process(signals)
+	2	-	= 1024	files(lock) files(watch)
+	2	-	= 1026	files(watch)
+	2	-	*	open
+	2	-	?	open
+	3	2 = 4	has 8192	process(signals)
+	3	2 = 4	settles from_getfl O_ASYNC	-
+	3	2 = 4	*	-
+	3	2 = 4	?	process(signals)
+fcvt	-
+fcvt_r	-
+fdatasync	files(write)
+fdim	-
+fdimf	-
+fdimf128	-
+fdimf32	-
+fdimf32x	-
+fdimf64	-
+fdimf64x	-
+fdiml	-
+fdiv	-
+fdivl	-
+fdopen	handle(look)
+	2	-	begins a	handle(look)
+	2	-	*	-
+	2	-	?	handle(look)
+fdopendir	files(look)
+feclearexcept	process(settings)
+fedisableexcept	process(settings)
+feenableexcept	process(settings)
+fegetenv	-
+fegetexcept	-
+fegetexceptflag	-
+fegetmode	-
+fegetround	-
+feholdexcept	process(settings)
+feof	-
+feof_unlocked	-
+feraiseexcept	process(settings)
+ferror	-
+ferror_unlocked	-
+fesetenv	process(settings)
+fesetexcept	process(settings)
+fesetexceptflag	process(settings)
+fesetmode	process(settings)
+fesetround	process(settings)
+fetestexcept	-
+fetestexceptflag	-
+feupdateenv	process(settings)
+fexecve	programs(start)
+fflush	handle(look) handle(write) prints(err) prints(out)	1
+	1	-	= 0	handle(write) prints(err) prints(out)
+	1	-	*	handle(look) handle(write)
+	1	-	? enough	handle(look) handle(write)
+fflush_unlocked	handle(look) handle(write) prints(err) prints(out)	1
+	1	-	= 0	handle(write) prints(err) prints(out)
+	1	-	*	handle(look) handle(write)
+	1	-	? enough	handle(look) handle(write)
+ffma	-
+ffmal	-
+ffs	-
+ffsl	-
+ffsll	-
+fgetc	handle(read)	1
+	call	-	?	handle(read)
+fgetc_unlocked	handle(read)	1
+	call	-	?	handle(read)
+fgetgrent	handle(read)	1
+	call	-	?	handle(read)
+fgetgrent_r	handle(read)	1
+	call	-	?	handle(read)
+fgetpos	handle(look)	1
+	call	-	?	handle(look)
+fgetpos64	handle(look)	1
+	call	-	?	handle(look)
+fgetpwent	handle(read)	1
+	call	-	?	handle(read)
+fgetpwent_r	handle(read)	1
+	call	-	?	handle(read)
+fgets	handle(read)	3
+	call	-	?	handle(read)
+fgets_unlocked	handle(read)	3
+	call	-	?	handle(read)
+fgetsgent	handle(read)	1
+	call	-	?	handle(read)
+fgetsgent_r	handle(read)	1
+	call	-	?	handle(read)
+fgetspent	handle(read)	1
+	call	-	?	handle(read)
+fgetspent_r	handle(read)	1
+	call	-	?	handle(read)
+fgetwc	handle(read)	1
+	call	-	?	handle(read)
+fgetwc_unlocked	handle(read)	1
+	call	-	?	handle(read)
+fgetws	handle(read)	3
+	call	-	?	handle(read)
+fgetws_unlocked	handle(read)	3
+	call	-	?	handle(read)
+fgetxattr	files(look)
+fileno	-
+fileno_unlocked	-
+finite	-
+finitef	-
+finitel	-
+flistxattr	files(look)
+flock	files(lock) waits(others)
+	2	-	has 4 8	files(lock)
+	2	-	*	files(lock) waits(others)
+	2	-	?	files(lock) waits(others)
+flockfile	-
+floor	-
+floorf	-
+floorf128	-
+floorf32	-
+floorf32x	-
+floorf64	-
+floorf64x	-
+floorl	-
+fma	-
+fmaf	-
+fmaf128	-
+fmaf32	-
+fmaf32x	-
+fmaf64	-
+fmaf64x	-
+fmal	-
+fmax	-
+fmaxf	-
+fmaxf128	-
+fmaxf32	-
+fmaxf32x	-
+fmaxf64	-
+fmaxf64x	-
+fmaximum	-
+fmaximum_mag	-
+fmaximum_mag_num	-
+fmaximum_mag_numf	-
+fmaximum_mag_numf128	-
+fmaximum_mag_numf32	-
+fmaximum_mag_numf32x	-
+fmaximum_mag_numf64	-
+fmaximum_mag_numf64x	-
+fmaximum_mag_numl	-
+fmaximum_magf	-
+fmaximum_magf128	-
+fmaximum_magf32	-
+fmaximum_magf32x	-
+fmaximum_magf64	-
+fmaximum_magf64x	-
+fmaximum_magl	-
+fmaximum_num	-
+fmaximum_numf	-
+fmaximum_numf128	-
+fmaximum_numf32	-
+fmaximum_numf32x	-
+fmaximum_numf64	-
+fmaximum_numf64x	-
+fmaximum_numl	-
+fmaximumf	-
+fmaximumf128	-
+fmaximumf32	-
+fmaximumf32x	-
+fmaximumf64	-
+fmaximumf64x	-
+fmaximuml	-
+fmaxl	-
+fmaxmag	-
+fmaxmagf	-
+fmaxmagf128	-
+fmaxmagf32	-
+fmaxmagf32x	-
+fmaxmagf64	-
+fmaxmagf64x	-
+fmaxmagl	-
+fmemopen	-
+fmin	-
+fminf	-
+fminf128	-
+fminf32	-
+fminf32x	-
+fminf64	-
+fminf64x	-
+fminimum	-
+fminimum_mag	-
+fminimum_mag_num	-
+fminimum_mag_numf	-
+fminimum_mag_numf128	-
+fminimum_mag_numf32	-
+fminimum_mag_numf32x	-
+fminimum_mag_numf64	-
+fminimum_mag_numf64x	-
+fminimum_mag_numl	-
+fminimum_magf	-
+fminimum_magf128	-
+fminimum_magf32	-
+fminimum_magf32x	-
+fminimum_magf64	-
+fminimum_magf64x	-
+fminimum_magl	-
+fminimum_num	-
+fminimum_numf	-
+fminimum_numf128	-
+fminimum_numf32	-
+fminimum_numf32x	-
+fminimum_numf64	-
+fminimum_numf64x	-
+fminimum_numl	-
+fminimumf	-
+fminimumf128	-
+fminimumf32	-
+fminimumf32x	-
+fminimumf64	-
+fminimumf64x	-
+fminimuml	-
+fminl	-
+fminmag	-
+fminmagf	-
+fminmagf128	-
+fminmagf32	-
+fminmagf32x	-
+fminmagf64	-
+fminmagf64x	-
+fminmagl	-
+fmod	-
+fmodf	-
+fmodf128	-
+fmodf32	-
+fmodf32x	-
+fmodf64	-
+fmodf64x	-
+fmodl	-
+fmtmsg	environment(read) prints(err) prints(log)
+	1	-	has 256	environment(read) prints(err)
+	1	-	has 512	environment(read) prints(log)
+	1	-	*	environment(read)
+	1	-	?	environment(read) prints(err) prints(log)
+fmul	-
+fmull	-
+fnmatch	-
+	1	-	contains [^	environment(read)
+	1	-	*	-
+	1	-	? enough	-
+fopen	environment(read) files(read) files(write)
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+fopen64	environment(read) files(read) files(write)
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+fopencookie	-	3
+fork	programs(start)
+forkpty	programs(start) terminal(change) terminal(look)
+	2	-	= 0	programs(start) terminal(change)
+	2	-	*	programs(start) terminal(change) terminal(look)
+	2	-	?	programs(start) terminal(change) terminal(look)
+fpathconf	files(look)
+	2	-	= 0 13 20 6 3 10 16 17 18	files(look)
+	2	-	*	-
+	2	-	?	files(look)
+fprintf	handle(write)	1
+	call	-	?	handle(write)
+fputc	handle(write)	2
+	call	-	?	handle(write)
+fputc_unlocked	handle(write)	2
+	call	-	?	handle(write)
+fputs	handle(write)	2
+	call	-	?	handle(write)
+fputs_unlocked	handle(write)	2
+	call	-	?	handle(write)
+fputwc	handle(write)	2
+	call	-	?	handle(write)
+fputwc_unlocked	handle(write)	2
+	call	-	?	handle(write)
+fputws	handle(write)	2
+	call	-	?	handle(write)
+fputws_unlocked	handle(write)	2
+	call	-	?	handle(write)
+fread	handle(read)	4
+	call	-	?	handle(read)
+fread_unlocked	handle(read)	4
+	call	-	?	handle(read)
+free	-
+freeaddrinfo	-
+freeifaddrs	-
+freelocale	-
+fremovexattr	files(write)
+freopen	environment(read) files(read) files(write) handle(write) process(settings)	3
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+	3	-	settles standard_stream stdin	handle(write) process(settings)
+	3	-	settles standard_stream stdout	handle(write) process(settings)
+	3	-	settles standard_stream stderr	handle(write) process(settings)
+	3	-	settles opened_here read	-
+	3	-	settles made_here fmemopen	-
+	3	-	settles made_here open_memstream	-
+	3	-	settles opened_here write	files(write)
+	3	-	settles made_here tmpfile	files(write)
+	3	-	*	handle(write)
+	3	-	? enough	handle(write)
+freopen64	environment(read) files(read) files(write) handle(write) process(settings)	3
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+	3	-	settles standard_stream stdin	handle(write) process(settings)
+	3	-	settles standard_stream stdout	handle(write) process(settings)
+	3	-	settles standard_stream stderr	handle(write) process(settings)
+	3	-	settles opened_here read	-
+	3	-	settles made_here fmemopen	-
+	3	-	settles made_here open_memstream	-
+	3	-	settles opened_here write	files(write)
+	3	-	settles made_here tmpfile	files(write)
+	3	-	*	handle(write)
+	3	-	? enough	handle(write)
+frexp	-
+frexpf	-
+frexpf128	-
+frexpf32	-
+frexpf32x	-
+frexpf64	-
+frexpf64x	-
+frexpl	-
+fromfp	-
+fromfpf	-
+fromfpf128	-
+fromfpf32	-
+fromfpf32x	-
+fromfpf64	-
+fromfpf64x	-
+fromfpl	-
+fromfpx	-
+fromfpxf	-
+fromfpxf128	-
+fromfpxf32	-
+fromfpxf32x	-
+fromfpxf64	-
+fromfpxf64x	-
+fromfpxl	-
+fscanf	handle(read)	1
+	call	-	?	handle(read)
+fsconfig	computer(change) handle(look)
+	2	-	= 6 8 7	computer(change)
+	2	-	= 0 1 2 3 4 5	-
+	2	-	*	computer(change)
+	2	-	?	computer(change)
+	1	2 = 0 1 2 3 4 5	settles made_here fsopen	-
+	1	2 = 0 1 2 3 4 5	settles made_here fspick	-
+	1	2 = 0 1 2 3 4 5	*	handle(look)
+	1	2 = 0 1 2 3 4 5	?	handle(look)
+fseek	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+fseeko	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+fseeko64	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+fsetpos	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+fsetpos64	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+fsetxattr	files(write)
+fsmount	-
+fsopen	-
+fspick	files(look)
+fsqrt	-
+fsqrtl	-
+fstat	files(look)
+fstat64	files(look)
+fstatat	files(look)
+fstatat64	files(look)
+fstatfs	files(look)
+fstatfs64	files(look)
+fstatvfs	files(look)
+fstatvfs64	files(look)
+fsub	-
+fsubl	-
+fsync	files(write)
+ftell	handle(look)	1
+	call	-	?	handle(look)
+ftello	handle(look)	1
+	call	-	?	handle(look)
+ftello64	handle(look)	1
+	call	-	?	handle(look)
+ftime	clock(time)
+ftok	files(look)
+ftruncate	files(write)
+ftruncate64	files(write)
+ftrylockfile	-
+fts64_children	files(look) folder(change)	1
+	call	-	?	files(look) folder(change)
+fts64_close	folder(change)
+	call	-	?	folder(change)
+fts64_open	files(look)	3
+fts64_read	files(look) folder(change)	1
+	call	-	?	files(look) folder(change)
+fts64_set	-
+fts_children	files(look) folder(change)	1
+	call	-	?	files(look) folder(change)
+fts_close	folder(change)
+	call	-	?	folder(change)
+fts_open	files(look)	3
+fts_read	files(look) folder(change)	1
+	call	-	?	files(look) folder(change)
+fts_set	-
+ftw	files(look)	2
+ftw64	files(look)	2
+funlockfile	-
+futimens	files(write)
+futimes	files(write)
+futimesat	files(write)
+fwide	-
+fwprintf	handle(write)	1
+	call	-	?	handle(write)
+fwrite	handle(write)	4
+	call	-	?	handle(write)
+fwrite_unlocked	handle(write)	4
+	call	-	?	handle(write)
+fwscanf	handle(read)	1
+	call	-	?	handle(read)
+gai_cancel	-
+gai_error	-
+gai_strerror	-
+gai_suspend	waits(others) waits(time)
+	3	-	= 0	waits(others)
+	3	-	*	waits(others) waits(time)
+	3	-	?	waits(others) waits(time)
+gamma	-
+gammaf	-
+gammal	-
+gcvt	-
+get_avphys_pages	computer(read)
+get_current_dir_name	environment(read) folder(read)
+get_nprocs	computer(read)
+get_nprocs_conf	computer(read)
+get_phys_pages	computer(read)
+getaddrinfo	network(look)
+getaddrinfo_a	network(look) process(signals) threads(start) waits(others)	4
+	1	-	= 0	network(look) threads(start) waits(others)
+	1	-	*	network(look) threads(start)
+	1	-	?	network(look) threads(start) waits(others)
+	4	not 1 = 0	= 0	-
+	4	not 1 = 0	asks field_is sigev_notify=SIGEV_SIGNAL	process(signals)
+	4	not 1 = 0	asks field_is sigev_notify=SIGEV_THREAD_ID	process(signals)
+	4	not 1 = 0	asks field_is sigev_notify=SIGEV_THREAD	threads(start)
+	4	not 1 = 0	asks field_is sigev_notify=SIGEV_NONE	-
+	4	not 1 = 0	*	process(signals) threads(start)
+	4	not 1 = 0	?	process(signals) threads(start)
+getaliasbyname	user(read)
+getaliasbyname_r	user(read)
+getaliasent	user(read)
+getaliasent_r	user(read)
+getauxval	computer(read) process(look) random user(read)
+	1	-	= 25	random
+	1	-	= 11 12 13 14 23	user(read)
+	1	-	= 31	process(look)
+	1	-	= 0 1 3 4 5 9 7 8 10 2	-
+	1	-	*	computer(read)
+	1	-	?	computer(read) process(look) random user(read)
+getc	handle(read)	1
+	call	-	?	handle(read)
+getc_unlocked	handle(read)	1
+	call	-	?	handle(read)
+getchar	keyboard
+getchar_unlocked	keyboard
+getcontext	process(signals)
+getcpu	computer(read)
+getcwd	folder(read)
+getdate	clock(time) clock(zone) environment(read) files(read)
+getdate_err	-
+getdate_r	clock(time) clock(zone) environment(read) files(read)
+getdelim	handle(read)	4
+	call	-	?	handle(read)
+getdents64	files(look)
+getdirentries	files(look)
+getdirentries64	files(look)
+getdomainname	computer(read)
+getdtablesize	process(look)
+getegid	user(read)
+getentropy	random
+getenv	environment(read)
+geteuid	user(read)
+getfsent	computer(read)
+getfsfile	computer(read)
+getfsspec	computer(read)
+getgid	user(read)
+getgrent	user(read)
+getgrent_r	user(read)
+getgrgid	user(read)
+getgrgid_r	user(read)
+getgrnam	user(read)
+getgrnam_r	user(read)
+getgrouplist	user(read)
+getgroups	user(read)
+gethostbyaddr	network(look)
+gethostbyaddr_r	network(look)
+gethostbyname	network(look)
+gethostbyname2	network(look)
+gethostbyname2_r	network(look)
+gethostbyname_r	network(look)
+gethostent	network(look)
+gethostent_r	network(look)
+gethostid	computer(read)
+gethostname	computer(read)
+getifaddrs	network(look)
+getipv4sourcefilter	network(look)
+getitimer	clock(time)
+getline	handle(read)	3
+	call	-	?	handle(read)
+getloadavg	computer(read)
+getlogin	user(read)
+getlogin_r	user(read)
+getmntent	handle(read)	1
+	call	-	?	handle(read)
+getmntent_r	handle(read)	1
+	call	-	?	handle(read)
+getnameinfo	network(look)
+	call	-	?	network(look)
+getnetbyaddr	network(look)
+getnetbyaddr_r	network(look)
+getnetbyname	network(look)
+getnetbyname_r	network(look)
+getnetent	network(look)
+getnetent_r	network(look)
+getnetgrent	network(look)
+getnetgrent_r	network(look)
+getopt	environment(read) prints(err)
+	3	-	begins +	-
+	3	-	begins -	-
+	3	-	*	environment(read)
+	3	-	?	environment(read)
+	3	not 3 = 0	begins :	-
+	3	not 3 = 0	begins +:	-
+	3	not 3 = 0	begins -:	-
+	3	not 3 = 0	*	prints(err)
+	3	not 3 = 0	?	prints(err)
+getopt_long	environment(read) prints(err)
+	3	-	begins +	-
+	3	-	begins -	-
+	3	-	*	environment(read)
+	3	-	?	environment(read)
+	3	not 3 = 0	begins :	-
+	3	not 3 = 0	begins +:	-
+	3	not 3 = 0	begins -:	-
+	3	not 3 = 0	*	prints(err)
+	3	not 3 = 0	?	prints(err)
+getopt_long_only	environment(read) prints(err)
+	3	-	begins +	-
+	3	-	begins -	-
+	3	-	*	environment(read)
+	3	-	?	environment(read)
+	3	not 3 = 0	begins :	-
+	3	not 3 = 0	begins +:	-
+	3	not 3 = 0	begins -:	-
+	3	not 3 = 0	*	prints(err)
+	3	not 3 = 0	?	prints(err)
+getpagesize	computer(read)
+getpass	keyboard prints(err) terminal(change)
+getpayload	-
+getpayloadf	-
+getpayloadf128	-
+getpayloadf32	-
+getpayloadf32x	-
+getpayloadf64	-
+getpayloadf64x	-
+getpayloadl	-
+getpeername	network(look)
+getpgid	computer(read) programs(look)
+	1	-	= 0	computer(read)
+	1	-	*	programs(look)
+	1	-	?	computer(read) programs(look)
+getpgrp	computer(read)
+getpid	computer(read)
+getppid	programs(look)
+getpriority	process(look) programs(look)
+	2	1 = 0	= 0	process(look)
+	2	1 = 0	*	programs(look)
+	2	1 = 0	?	process(look) programs(look)
+	1	-	= 0	-
+	1	-	*	programs(look)
+	1	-	?	programs(look)
+getprotobyname	network(look)
+getprotobyname_r	network(look)
+getprotobynumber	network(look)
+getprotobynumber_r	network(look)
+getprotoent	network(look)
+getprotoent_r	network(look)
+getpt	terminal(change)
+getpw	user(read)
+getpwent	user(read)
+getpwent_r	user(read)
+getpwnam	user(read)
+getpwnam_r	user(read)
+getpwuid	user(read)
+getpwuid_r	user(read)
+getrandom	random
+getresgid	user(read)
+getresuid	user(read)
+getrlimit	process(look)
+getrlimit64	process(look)
+getrpcbyname	network(look)
+getrpcbyname_r	network(look)
+getrpcbynumber	network(look)
+getrpcbynumber_r	network(look)
+getrpcent	network(look)
+getrpcent_r	network(look)
+getrusage	clock(time) process(look) programs(look)
+	1	-	= 0 1	clock(time) process(look)
+	1	-	= -1	clock(time) programs(look)
+	1	-	*	-
+	1	-	?	clock(time) process(look) programs(look)
+gets	keyboard
+getservbyname	network(look)
+getservbyname_r	network(look)
+getservbyport	network(look)
+getservbyport_r	network(look)
+getservent	network(look)
+getservent_r	network(look)
+getsgent	user(read)
+getsgent_r	user(read)
+getsgnam	user(read)
+getsgnam_r	user(read)
+getsid	computer(read) programs(look)
+	1	-	= 0	computer(read)
+	1	-	*	programs(look)
+	1	-	?	computer(read) programs(look)
+getsockname	network(look)
+getsockopt	network(look)
+getsourcefilter	network(look)
+getspent	user(read)
+getspent_r	user(read)
+getspnam	user(read)
+getspnam_r	user(read)
+getsubopt	-
+gettext	environment(read) files(read)
+gettid	computer(read)
+gettimeofday	clock(time)
+getttyent	files(read)
+getttynam	files(read)
+getuid	user(read)
+getusershell	computer(read)
+getutent	user(read)
+getutent_r	user(read)
+getutid	user(read)
+getutid_r	user(read)
+getutline	user(read)
+getutline_r	user(read)
+getutmp	-
+getutmpx	-
+getutxent	user(read)
+getutxid	user(read)
+getutxline	user(read)
+getw	handle(read)	1
+	call	-	?	handle(read)
+getwc	handle(read)	1
+	call	-	?	handle(read)
+getwc_unlocked	handle(read)	1
+	call	-	?	handle(read)
+getwchar	keyboard
+getwchar_unlocked	keyboard
+getwd	folder(read)
+getxattr	files(look)
+glob	environment(read) files(look) user(read)	3 4
+	1	-	contains [^	environment(read)
+	1	-	*	-
+	1	-	? enough	-
+	1	2 has 1024	contains [	environment(read)
+	1	2 has 1024	*	-
+	1	2 has 1024	? enough	-
+	1	2 has 4096	contains ~	environment(read) user(read)
+	1	2 has 4096	*	-
+	1	2 has 4096	?	environment(read) user(read)
+	1	2 has 16384	contains ~	environment(read) user(read)
+	1	2 has 16384	*	-
+	1	2 has 16384	?	environment(read) user(read)
+	2	-	has 512	-
+	2	-	*	files(look)
+	2	-	?	files(look)
+glob64	environment(read) files(look) user(read)	3 4
+	1	-	contains [^	environment(read)
+	1	-	*	-
+	1	-	? enough	-
+	1	2 has 1024	contains [	environment(read)
+	1	2 has 1024	*	-
+	1	2 has 1024	? enough	-
+	1	2 has 4096	contains ~	environment(read) user(read)
+	1	2 has 4096	*	-
+	1	2 has 4096	?	environment(read) user(read)
+	1	2 has 16384	contains ~	environment(read) user(read)
+	1	2 has 16384	*	-
+	1	2 has 16384	?	environment(read) user(read)
+	2	-	has 512	-
+	2	-	*	files(look)
+	2	-	?	files(look)
+glob_pattern_p	-
+globfree	-
+globfree64	-
+gmtime	-
+gmtime_r	-
+gnu_dev_major	-
+gnu_dev_makedev	-
+gnu_dev_minor	-
+gnu_get_libc_release	computer(read)
+gnu_get_libc_version	computer(read)
+grantpt	terminal(look)
+group_member	user(read)
+gsignal	process(signals)
+gtty	-
+h_errlist	-
+h_nerr	-
+hasmntopt	-
+hcreate	-
+hcreate_r	-
+hdestroy	-
+hdestroy_r	-
+herror	prints(err)
+hsearch	-
+hsearch_r	-
+hstrerror	-
+htonl	-
+htons	-
+hypot	-
+hypotf	-
+hypotf128	-
+hypotf32	-
+hypotf32x	-
+hypotf64	-
+hypotf64x	-
+hypotl	-
+iconv	-
+iconv_close	-
+iconv_open	environment(read) files(read)
+if_freenameindex	-
+if_indextoname	network(look)
+if_nameindex	network(look)
+if_nametoindex	network(look)
+ilogb	-
+ilogbf	-
+ilogbf128	-
+ilogbf32	-
+ilogbf32x	-
+ilogbf64	-
+ilogbf64x	-
+ilogbl	-
+imaxabs	-
+imaxdiv	-
+in6addr_any	-
+in6addr_loopback	-
+index	-
+inet6_opt_append	-
+inet6_opt_find	-
+inet6_opt_finish	-
+inet6_opt_get_val	-
+inet6_opt_init	-
+inet6_opt_next	-
+inet6_opt_set_val	-
+inet6_option_alloc	-
+inet6_option_append	-
+inet6_option_find	-
+inet6_option_init	-
+inet6_option_next	-
+inet6_option_space	-
+inet6_rth_add	-
+inet6_rth_getaddr	-
+inet6_rth_init	-
+inet6_rth_reverse	-
+inet6_rth_segments	-
+inet6_rth_space	-
+inet_addr	-
+inet_aton	-
+inet_lnaof	-
+inet_makeaddr	-
+inet_net_ntop	-
+inet_net_pton	-
+inet_neta	-
+inet_netof	-
+inet_network	-
+inet_nsap_addr	-
+inet_nsap_ntoa	-
+inet_ntoa	-
+inet_ntop	-
+inet_pton	-
+init_module	open
+initgroups	user(change)
+initstate	process(settings)
+initstate_r	-
+innetgr	network(look)
+inotify_add_watch	files(watch)
+inotify_init	-
+inotify_init1	-
+inotify_rm_watch	handle(look)
+	1	-	settles made_here inotify_init	-
+	1	-	settles made_here inotify_init1	-
+	1	-	*	handle(look)
+	1	-	?	handle(look)
+insque	-
+ioctl	open
+	2	-	= 21519 21545	programs(look) terminal(look)
+	2	-	= 21521 21531 21537 21586	handle(look)
+	2	-	= 21505 2150388778 21509 21523 2147767344 2147767353 21540 21525 2147767360	terminal(look)
+	2	-	= 21506 21507 21508 21510 21511 21512 21524 21520 21518 21538 21539 21528 21526 21527 21516 21517 1074025521 21513 21541 21514 21515 21522	terminal(change)
+	2	-	= 21507 21508 21511 21512 21513 21541	waits(others)
+	2	-	= 21524 21538	process(signals) programs(stop)
+	2	-	= 21585 21584	-
+	2	-	= 21586	process(signals)
+	2	-	= 35090 35088 35123 35091 35093 35097 35099 35105 35111 35156 35077	network(look)
+	2	-	= 35092 35094 35098 35100 35106 35108 35107 35083 35084 35157 35155	computer(change)
+	2	-	= 2148034049 2148038145 2 1 4704 2148012658 4712	files(look)
+	2	-	= 1074292226	files(write)
+	2	-	= 1074041865 1075876877	files(read) files(write)
+	2	-	*	open
+	2	-	?	open
+ioperm	process(settings)
+iopl	process(settings)
+iruserok	files(read) network(look) user(change) user(read)
+iruserok_af	files(read) network(look) user(change) user(read)
+isalnum	-
+isalnum_l	-
+isalpha	-
+isalpha_l	-
+isascii	-
+isatty	terminal(look)
+isblank	-
+isblank_l	-
+iscntrl	-
+iscntrl_l	-
+isctype	-
+isdigit	-
+isdigit_l	-
+isfdtype	handle(look)
+	call	-	?	handle(look)
+isgraph	-
+isgraph_l	-
+isinf	-
+isinff	-
+isinfl	-
+islower	-
+islower_l	-
+isnan	-
+isnanf	-
+isnanl	-
+isprint	-
+isprint_l	-
+ispunct	-
+ispunct_l	-
+isspace	-
+isspace_l	-
+isupper	-
+isupper_l	-
+iswalnum	-
+iswalnum_l	-
+iswalpha	-
+iswalpha_l	-
+iswblank	-
+iswblank_l	-
+iswcntrl	-
+iswcntrl_l	-
+iswctype	-
+iswctype_l	-
+iswdigit	-
+iswdigit_l	-
+iswgraph	-
+iswgraph_l	-
+iswlower	-
+iswlower_l	-
+iswprint	-
+iswprint_l	-
+iswpunct	-
+iswpunct_l	-
+iswspace	-
+iswspace_l	-
+iswupper	-
+iswupper_l	-
+iswxdigit	-
+iswxdigit_l	-
+isxdigit	-
+isxdigit_l	-
+j0	-
+j0f	-
+j0f128	-
+j0f32	-
+j0f32x	-
+j0f64	-
+j0f64x	-
+j0l	-
+j1	-
+j1f	-
+j1f128	-
+j1f32	-
+j1f32x	-
+j1f64	-
+j1f64x	-
+j1l	-
+jn	-
+jnf	-
+jnf128	-
+jnf32	-
+jnf32x	-
+jnf64	-
+jnf64x	-
+jnl	-
+jrand48	-
+jrand48_r	-
+kill	process(signals) programs(look) programs(stop)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals) programs(stop)
+	2	-	?	process(signals) programs(look) programs(stop)
+killpg	process(signals) programs(look) programs(stop)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals) programs(stop)
+	2	-	?	process(signals) programs(look) programs(stop)
+klogctl	computer(change) computer(read) waits(others)
+	1	-	= 2	computer(change) computer(read) waits(others)
+	1	-	= 3 9 10	computer(read)
+	1	-	= 4	computer(change) computer(read)
+	1	-	= 5 6 7 8	computer(change)
+	1	-	*	-
+	1	-	?	computer(change) computer(read) waits(others)
+l64a	-
+labs	-
+lchmod	files(write)
+lchown	files(write)
+lckpwdf	files(lock) files(write) process(signals) waits(others) waits(time)
+lcong48	process(settings)
+lcong48_r	-
+ldexp	-
+ldexpf	-
+ldexpf128	-
+ldexpf32	-
+ldexpf32x	-
+ldexpf64	-
+ldexpf64x	-
+ldexpl	-
+ldiv	-
+lfind	-	5
+lgamma	-
+lgamma_r	-
+lgammaf	-
+lgammaf128	-
+lgammaf128_r	-
+lgammaf32	-
+lgammaf32_r	-
+lgammaf32x	-
+lgammaf32x_r	-
+lgammaf64	-
+lgammaf64_r	-
+lgammaf64x	-
+lgammaf64x_r	-
+lgammaf_r	-
+lgammal	-
+lgammal_r	-
+lgetxattr	files(look)
+link	files(write)
+linkat	files(write)
+lio_listio	handle(read) handle(write) process(signals) threads(start) waits(others)	2 4
+	call	-	?	handle(read) handle(write) process(signals) threads(start) waits(others)
+lio_listio64	handle(read) handle(write) process(signals) threads(start) waits(others)	2 4
+	call	-	?	handle(read) handle(write) process(signals) threads(start) waits(others)
+listen	network(listen)
+listxattr	files(look)
+llabs	-
+lldiv	-
+llistxattr	files(look)
+llogb	-
+llogbf	-
+llogbf128	-
+llogbf32	-
+llogbf32x	-
+llogbf64	-
+llogbf64x	-
+llogbl	-
+llrint	-
+llrintf	-
+llrintf128	-
+llrintf32	-
+llrintf32x	-
+llrintf64	-
+llrintf64x	-
+llrintl	-
+llround	-
+llroundf	-
+llroundf128	-
+llroundf32	-
+llroundf32x	-
+llroundf64	-
+llroundf64x	-
+llroundl	-
+localeconv	environment(read)
+localtime	clock(zone)
+localtime_r	clock(zone)
+lockf	files(lock) handle(look) waits(others)
+	2	-	= 3	handle(look)
+	2	-	= 1	files(lock) waits(others)
+	2	-	*	files(lock)
+	2	-	?	files(lock) waits(others)
+lockf64	files(lock) handle(look) waits(others)
+	2	-	= 3	handle(look)
+	2	-	= 1	files(lock) waits(others)
+	2	-	*	files(lock)
+	2	-	?	files(lock) waits(others)
+log	-
+log10	-
+log10f	-
+log10f128	-
+log10f32	-
+log10f32x	-
+log10f64	-
+log10f64x	-
+log10l	-
+log1p	-
+log1pf	-
+log1pf128	-
+log1pf32	-
+log1pf32x	-
+log1pf64	-
+log1pf64x	-
+log1pl	-
+log2	-
+log2f	-
+log2f128	-
+log2f32	-
+log2f32x	-
+log2f64	-
+log2f64x	-
+log2l	-
+logb	-
+logbf	-
+logbf128	-
+logbf32	-
+logbf32x	-
+logbf64	-
+logbf64x	-
+logbl	-
+logf	-
+logf128	-
+logf32	-
+logf32x	-
+logf64	-
+logf64x	-
+login	files(write) process(settings)
+login_tty	process(settings) process(signals) terminal(change)
+logl	-
+logout	files(write) process(settings)
+logwtmp	files(write)
+longjmp	process(signals)
+	call	-	?	process(signals)
+lrand48	random
+lrand48_r	-
+lremovexattr	files(write)
+lrint	-
+lrintf	-
+lrintf128	-
+lrintf32	-
+lrintf32x	-
+lrintf64	-
+lrintf64x	-
+lrintl	-
+lround	-
+lroundf	-
+lroundf128	-
+lroundf32	-
+lroundf32x	-
+lroundf64	-
+lroundf64x	-
+lroundl	-
+lsearch	-	5
+lseek	handle(look)
+	call	-	?	handle(look)
+lseek64	handle(look)
+	call	-	?	handle(look)
+lsetxattr	files(write)
+lstat	files(look)
+lstat64	files(look)
+lutimes	files(write)
+madvise	computer(change)
+	3	-	= 0 2 1 3 4 8 20 21 22 14 15 25 12 13 16 17 10 11 18 19 9 23	-
+	3	-	= 100 101	computer(change)
+	3	-	*	computer(change)
+	3	-	?	computer(change)
+makecontext	-	2
+mallinfo	process(look)
+mallinfo2	process(look)
+malloc	-
+malloc_info	handle(write) process(look)	2
+	call	-	?	handle(write) process(look)
+malloc_stats	prints(err) process(look)
+malloc_trim	-
+malloc_usable_size	-
+mallopt	process(settings)
+mblen	-
+mbrlen	-
+mbrtoc16	-
+mbrtoc32	-
+mbrtoc8	-
+mbrtowc	-
+mbsinit	-
+mbsnrtowcs	-
+mbsrtowcs	-
+mbstowcs	-
+mbtowc	-
+mcheck	-
+mcheck_check_all	-
+mcheck_pedantic	-
+mcount	-
+memalign	-
+memccpy	-
+memchr	-
+memcmp	-
+memcpy	-
+memfd_create	-
+memfrob	-
+memmem	-
+memmove	-
+mempcpy	-
+memrchr	-
+memset	-
+mincore	process(look)
+mkdir	files(write)
+mkdirat	files(write)
+mkdtemp	files(write) random
+mkfifo	files(write)
+mkfifoat	files(write)
+mknod	files(write)
+mknodat	files(write)
+mkostemp	files(write) random
+mkostemp64	files(write) random
+mkostemps	files(write) random
+mkostemps64	files(write) random
+mkstemp	files(write) random
+mkstemp64	files(write) random
+mkstemps	files(write) random
+mkstemps64	files(write) random
+mktemp	files(look) random
+mktime	clock(zone)
+mlock	process(settings)
+mlock2	process(settings)
+mlockall	process(settings)
+mmap	files(read) files(write) programs(talk)
+	4	4 has 32	has 1	programs(talk)
+	4	4 has 32	*	-
+	4	4 has 32	?	programs(talk)
+	4	not 4 has 32	*	files(read)
+	4	not 4 has 32	?	files(read)
+	3	4 has 1 and not 4 has 32	has 2	files(write)
+	3	4 has 1 and not 4 has 32	*	-
+	3	4 has 1 and not 4 has 32	?	files(write)
+mmap64	files(read) files(write) programs(talk)
+	4	4 has 32	has 1	programs(talk)
+	4	4 has 32	*	-
+	4	4 has 32	?	programs(talk)
+	4	not 4 has 32	*	files(read)
+	4	not 4 has 32	?	files(read)
+	3	4 has 1 and not 4 has 32	has 2	files(write)
+	3	4 has 1 and not 4 has 32	*	-
+	3	4 has 1 and not 4 has 32	?	files(write)
+modf	-
+modff	-
+modff128	-
+modff32	-
+modff32x	-
+modff64	-
+modff64x	-
+modfl	-
+modify_ldt	process(settings)
+	1	-	= 0 2	-
+	1	-	*	process(settings)
+	1	-	?	process(settings)
+moncontrol	process(signals)
+monstartup	prints(err) process(settings) process(signals)
+mount	computer(change)
+mount_setattr	computer(change)
+move_mount	computer(change)
+mprobe	-
+mprotect	-
+mq_close	programs(talk)
+	call	-	?	programs(talk)
+mq_getattr	programs(talk)
+mq_notify	process(signals) programs(talk) threads(start)	2
+	2	-	= 0	programs(talk)
+	2	-	asks field_is sigev_notify=SIGEV_SIGNAL	process(signals) programs(talk)
+	2	-	asks field_is sigev_notify=SIGEV_THREAD_ID	process(signals) programs(talk)
+	2	-	asks field_is sigev_notify=SIGEV_THREAD	programs(talk) threads(start)
+	2	-	asks field_is sigev_notify=SIGEV_NONE	programs(talk)
+	2	-	*	process(signals) programs(talk) threads(start)
+	2	-	?	process(signals) programs(talk) threads(start)
+mq_open	programs(talk)
+mq_receive	programs(talk) waits(others)
+	call	-	?	programs(talk) waits(others)
+mq_send	programs(talk) waits(others)
+	call	-	?	programs(talk) waits(others)
+mq_setattr	programs(talk)
+mq_timedreceive	programs(talk) waits(others) waits(time)
+	5	-	= 0	programs(talk) waits(others)
+	5	-	*	programs(talk) waits(others) waits(time)
+	5	-	?	programs(talk) waits(others) waits(time)
+mq_timedsend	programs(talk) waits(others) waits(time)
+	5	-	= 0	programs(talk) waits(others)
+	5	-	*	programs(talk) waits(others) waits(time)
+	5	-	?	programs(talk) waits(others) waits(time)
+mq_unlink	programs(talk)
+mrand48	random
+mrand48_r	-
+mremap	handle(read) handle(write)
+	1	-	settles mapped_here alone	-
+	1	-	settles mapped_here file	files(read)
+	1	-	settles mapped_here shared_file	files(read) files(write) programs(talk)
+	1	-	settles mapped_here shared_memory	programs(talk)
+	1	-	*	handle(read) handle(write)
+	1	-	? enough	handle(read) handle(write)
+msgctl	computer(read) programs(talk)
+	2	-	= 3 12	computer(read)
+	2	-	*	programs(talk)
+	2	-	?	computer(read) programs(talk)
+msgget	programs(talk)
+msgrcv	programs(talk) waits(others)
+	5	-	has 2048 16384	programs(talk)
+	5	-	*	programs(talk) waits(others)
+	5	-	?	programs(talk) waits(others)
+msgsnd	programs(talk) waits(others)
+	4	-	has 2048	programs(talk)
+	4	-	*	programs(talk) waits(others)
+	4	-	?	programs(talk) waits(others)
+msync	files(write)
+mtrace	-
+mtx_destroy	-
+mtx_init	-
+mtx_lock	-
+mtx_timedlock	waits(others) waits(time)
+mtx_trylock	-
+mtx_unlock	-
+munlock	process(settings)
+munlockall	process(settings)
+munmap	-
+muntrace	-
+name_to_handle_at	files(look)
+nan	-
+nanf	-
+nanf128	-
+nanf32	-
+nanf32x	-
+nanf64	-
+nanf64x	-
+nanl	-
+nanosleep	waits(time)
+nearbyint	-
+nearbyintf	-
+nearbyintf128	-
+nearbyintf32	-
+nearbyintf32x	-
+nearbyintf64	-
+nearbyintf64x	-
+nearbyintl	-
+newlocale	environment(read)
+	2	not 1 = 0	text C	-
+	2	not 1 = 0	text POSIX	-
+	2	not 1 = 0	*	environment(read)
+	2	not 1 = 0	?	environment(read)
+nextafter	-
+nextafterf	-
+nextafterf128	-
+nextafterf32	-
+nextafterf32x	-
+nextafterf64	-
+nextafterf64x	-
+nextafterl	-
+nextdown	-
+nextdownf	-
+nextdownf128	-
+nextdownf32	-
+nextdownf32x	-
+nextdownf64	-
+nextdownf64x	-
+nextdownl	-
+nexttoward	-
+nexttowardf	-
+nexttowardl	-
+nextup	-
+nextupf	-
+nextupf128	-
+nextupf32	-
+nextupf32x	-
+nextupf64	-
+nextupf64x	-
+nextupl	-
+nftw	files(look) folder(change)	2
+	4	-	has 4	files(look) folder(change)
+	4	-	*	files(look)
+	4	-	?	files(look) folder(change)
+nftw64	files(look) folder(change)	2
+	4	-	has 4	files(look) folder(change)
+	4	-	*	files(look)
+	4	-	?	files(look) folder(change)
+ngettext	environment(read) files(read)
+nice	process(look) threads(settings)
+	1	-	= 0	process(look)
+	1	-	*	process(look) threads(settings)
+	1	-	?	process(look) threads(settings)
+nl_langinfo	environment(read)
+nl_langinfo_l	-
+nrand48	-
+nrand48_r	-
+ns_datetosecs	-
+ns_format_ttl	-
+ns_get16	-
+ns_get32	-
+ns_initparse	-
+ns_makecanon	-
+ns_msg_getflag	-
+ns_name_compress	-
+ns_name_ntol	-
+ns_name_ntop	-
+ns_name_pack	-
+ns_name_pton	-
+ns_name_rollback	-
+ns_name_skip	-
+ns_name_uncompress	-
+ns_name_unpack	-
+ns_parse_ttl	-
+ns_parserr	-
+ns_put16	-
+ns_put32	-
+ns_samedomain	-
+ns_samename	-
+ns_skiprr	-
+ns_sprintrr	-
+ns_sprintrrf	-
+ns_subdomain	-
+ntohl	-
+ntohs	-
+ntp_adjtime	clock(change) clock(time)
+	1	-	asks field_is modes=0	clock(time)
+	1	-	asks field_is modes=ADJ_OFFSET_SS_READ	clock(time)
+	1	-	*	clock(change) clock(time)
+	1	-	?	clock(change) clock(time)
+ntp_gettime	clock(time)
+ntp_gettimex	clock(time)
+obstack_alloc_failed_handler	process(settings)	1
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+obstack_exit_failure	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+obstack_free	-	1
+obstack_printf	-	1
+obstack_vprintf	-	1
+on_exit	-	1
+open	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+open64	files(look) files(read) files(write)
+	2	-	has 2097152	files(look)
+	2	-	has 1 64 512 1024	files(write)
+	2	-	has 2	files(read) files(write)
+	2	-	*	-
+	2	-	?	files(look) files(read) files(write)
+	2	not 2 has 4259840	has 65536	files(look)
+	2	not 2 has 4259840	*	-
+	2	not 2 has 4259840	?	files(look)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	*	files(read)
+	2	not 2 has 1 and not 2 has 2 and not 2 has 2097152 and not 2 has 65536	?	files(read)
+open_by_handle_at	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+open_memstream	-
+open_tree	files(look)
+open_wmemstream	-
+openat	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+openat64	files(look) files(read) files(write)
+	3	-	has 2097152	files(look)
+	3	-	has 1 64 512 1024	files(write)
+	3	-	has 2	files(read) files(write)
+	3	-	*	-
+	3	-	?	files(look) files(read) files(write)
+	3	not 3 has 4259840	has 65536	files(look)
+	3	not 3 has 4259840	*	-
+	3	not 3 has 4259840	?	files(look)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	*	files(read)
+	3	not 3 has 1 and not 3 has 2 and not 3 has 2097152 and not 3 has 65536	?	files(read)
+opendir	files(look)
+openlog	prints(err) prints(log)
+	2	-	has 8	prints(log)
+	2	-	has 32	prints(err)
+	2	-	*	-
+	2	-	?	prints(err) prints(log)
+openpty	terminal(change) terminal(look)
+	3	-	= 0	terminal(change)
+	3	-	*	terminal(change) terminal(look)
+	3	-	?	terminal(change) terminal(look)
+optarg	-
+opterr	-
+optind	-
+optopt	-
+parse_printf_format	-
+pathconf	files(look)
+	2	-	= 0 13 20 6 3 10 16 17 18	files(look)
+	2	-	*	-
+	2	-	?	files(look)
+pause	waits(others)
+pclose	programs(talk) waits(others)
+perror	prints(err)
+personality	process(look) process(settings)
+	1	-	= 4294967295	process(look)
+	1	-	*	process(look) process(settings)
+	1	-	?	process(look) process(settings)
+pidfd_getfd	programs(talk)
+pidfd_getpid	programs(look)
+pidfd_open	programs(look)
+pidfd_send_signal	process(signals) programs(look) programs(stop) programs(talk)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals) programs(stop)
+	2	-	?	process(signals) programs(look) programs(stop)
+	3	-	= 0	-
+	3	-	*	programs(talk)
+	3	-	?	programs(talk)
+pidfd_spawn	programs(start)
+pidfd_spawnp	programs(start)
+pipe	-
+pipe2	-
+pivot_root	computer(change) folder(change)
+pkey_alloc	-
+pkey_free	-
+pkey_get	-
+pkey_mprotect	-
+pkey_set	-
+poll	handle(look) waits(others) waits(time)
+	3	-	= 0	handle(look)
+	3	-	most -1	handle(look) waits(others)
+	3	-	*	handle(look) waits(others) waits(time)
+	3	-	?	handle(look) waits(others) waits(time)
+popen	programs(start)
+posix_fadvise	-
+posix_fadvise64	-
+posix_fallocate	files(write)
+posix_fallocate64	files(write)
+posix_madvise	computer(change)
+	3	-	= 0 2 1 3 4 8 20 21 22 14 15 25 12 13 16 17 10 11 18 19 9 23	-
+	3	-	= 100 101	computer(change)
+	3	-	*	computer(change)
+	3	-	?	computer(change)
+posix_memalign	-
+posix_openpt	terminal(change)
+posix_spawn	programs(start)
+posix_spawn_file_actions_addchdir_np	-
+posix_spawn_file_actions_addclose	-
+posix_spawn_file_actions_addclosefrom_np	-
+posix_spawn_file_actions_adddup2	-
+posix_spawn_file_actions_addfchdir_np	-
+posix_spawn_file_actions_addopen	files(look) files(read) files(write)
+	4	-	has 2097152	files(look)
+	4	-	has 1 64 512 1024	files(write)
+	4	-	has 2	files(read) files(write)
+	4	-	*	-
+	4	-	?	files(look) files(read) files(write)
+	4	not 4 has 4259840	has 65536	files(look)
+	4	not 4 has 4259840	*	-
+	4	not 4 has 4259840	?	files(look)
+	4	not 4 has 1 and not 4 has 2 and not 4 has 2097152 and not 4 has 65536	*	files(read)
+	4	not 4 has 1 and not 4 has 2 and not 4 has 2097152 and not 4 has 65536	?	files(read)
+posix_spawn_file_actions_addtcsetpgrp_np	terminal(change)
+posix_spawn_file_actions_destroy	-
+posix_spawn_file_actions_init	-
+posix_spawnattr_destroy	-
+posix_spawnattr_getcgroup_np	-
+posix_spawnattr_getflags	-
+posix_spawnattr_getpgroup	-
+posix_spawnattr_getschedparam	-
+posix_spawnattr_getschedpolicy	-
+posix_spawnattr_getsigdefault	-
+posix_spawnattr_getsigmask	-
+posix_spawnattr_init	-
+posix_spawnattr_setcgroup_np	-
+posix_spawnattr_setflags	-
+posix_spawnattr_setpgroup	-
+posix_spawnattr_setschedparam	-
+posix_spawnattr_setschedpolicy	-
+posix_spawnattr_setsigdefault	-
+posix_spawnattr_setsigmask	-
+posix_spawnp	programs(start)
+pow	-
+powf	-
+powf128	-
+powf32	-
+powf32x	-
+powf64	-
+powf64x	-
+powl	-
+ppoll	handle(look) process(signals) waits(others) waits(time)
+	3	-	settles zero_time	handle(look)
+	3	-	= 0	handle(look) waits(others)
+	3	-	*	handle(look) waits(others) waits(time)
+	3	-	?	handle(look) waits(others) waits(time)
+	4	-	= 0	-
+	4	-	*	process(signals)
+	4	-	?	process(signals)
+prctl	open
+	1	-	= 15	threads(settings)
+	1	-	= 16 3 39	process(look)
+	1	-	= 1 2	process(signals)
+	1	-	= 4 38	process(settings)
+	1	-	*	open
+	1	-	?	open
+pread	handle(read)
+	call	-	?	handle(read)
+pread64	handle(read)
+	call	-	?	handle(read)
+preadv	handle(read)
+	call	-	?	handle(read)
+preadv2	handle(read)
+	call	-	?	handle(read)
+preadv64	handle(read)
+	call	-	?	handle(read)
+preadv64v2	handle(read)
+	call	-	?	handle(read)
+printf	prints(out)
+printf_size	handle(write)	1
+	call	-	?	handle(write)
+printf_size_info	-
+prlimit	process(limits) process(look) programs(look) programs(stop)
+	4	1 = 0	= 0	-
+	4	1 = 0	*	process(look)
+	4	1 = 0	?	process(look)
+	3	1 = 0	= 0	-
+	3	1 = 0	*	process(limits)
+	3	1 = 0	?	process(limits)
+	1	-	= 0	-
+	1	-	*	programs(look)
+	1	-	?	programs(look)
+	3	not 1 = 0	= 0	-
+	3	not 1 = 0	*	process(limits) programs(stop)
+	3	not 1 = 0	?	process(limits) programs(stop)
+	4	not 1 = 0	= 0	-
+	4	not 1 = 0	*	process(look) programs(look)
+	4	not 1 = 0	?	process(look) programs(look)
+prlimit64	process(limits) process(look) programs(look) programs(stop)
+	4	1 = 0	= 0	-
+	4	1 = 0	*	process(look)
+	4	1 = 0	?	process(look)
+	3	1 = 0	= 0	-
+	3	1 = 0	*	process(limits)
+	3	1 = 0	?	process(limits)
+	1	-	= 0	-
+	1	-	*	programs(look)
+	1	-	?	programs(look)
+	3	not 1 = 0	= 0	-
+	3	not 1 = 0	*	process(limits) programs(stop)
+	3	not 1 = 0	?	process(limits) programs(stop)
+	4	not 1 = 0	= 0	-
+	4	not 1 = 0	*	process(look) programs(look)
+	4	not 1 = 0	?	process(look) programs(look)
+process_madvise	programs(stop)
+	call	-	?	programs(stop)
+process_mrelease	programs(stop)
+process_vm_readv	programs(talk)
+process_vm_writev	programs(talk)
+profil	process(look) process(signals)
+program_invocation_name	arguments process(settings)
+	itself	-	asks read	arguments
+	itself	-	asks changed	process(settings)
+	itself	-	?	arguments process(settings)
+program_invocation_short_name	arguments process(settings)
+	itself	-	asks read	arguments
+	itself	-	asks changed	process(settings)
+	itself	-	?	arguments process(settings)
+pselect	handle(look) process(signals) waits(others) waits(time)
+	5	-	settles zero_time	handle(look)
+	5	-	= 0	handle(look) waits(others)
+	5	-	*	handle(look) waits(others) waits(time)
+	5	-	?	handle(look) waits(others) waits(time)
+	6	-	= 0	-
+	6	-	*	process(signals)
+	6	-	?	process(signals)
+psiginfo	prints(err)
+psignal	prints(err)
+pthread_atfork	-	1 2 3
+pthread_attr_destroy	-
+pthread_attr_getaffinity_np	-
+pthread_attr_getdetachstate	-
+pthread_attr_getguardsize	computer(read)
+	call	-	?	computer(read)
+pthread_attr_getinheritsched	-
+pthread_attr_getschedparam	-
+pthread_attr_getschedpolicy	-
+pthread_attr_getscope	-
+pthread_attr_getsigmask_np	-
+pthread_attr_getstack	-
+pthread_attr_getstackaddr	-
+pthread_attr_getstacksize	process(look)
+	call	-	?	process(look)
+pthread_attr_init	-
+pthread_attr_setaffinity_np	-
+pthread_attr_setdetachstate	-
+pthread_attr_setguardsize	-
+pthread_attr_setinheritsched	-
+pthread_attr_setschedparam	-
+pthread_attr_setschedpolicy	-
+pthread_attr_setscope	-
+pthread_attr_setsigmask_np	-
+pthread_attr_setstack	-
+pthread_attr_setstackaddr	-
+pthread_attr_setstacksize	-
+pthread_barrier_destroy	-
+pthread_barrier_init	-
+pthread_barrier_wait	waits(others)
+pthread_barrierattr_destroy	-
+pthread_barrierattr_getpshared	-
+pthread_barrierattr_init	-
+pthread_barrierattr_setpshared	programs(talk)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+pthread_cancel	exit threads(settings)
+pthread_clockjoin_np	waits(others) waits(time)
+	4	-	= 0	waits(others)
+	4	-	*	waits(others) waits(time)
+	4	-	?	waits(others) waits(time)
+pthread_cond_broadcast	-
+pthread_cond_clockwait	waits(others) waits(time)
+pthread_cond_destroy	-
+pthread_cond_init	-
+pthread_cond_signal	-
+pthread_cond_timedwait	waits(others) waits(time)
+pthread_cond_wait	waits(others)
+pthread_condattr_destroy	-
+pthread_condattr_getclock	-
+pthread_condattr_getpshared	-
+pthread_condattr_init	-
+pthread_condattr_setclock	-
+pthread_condattr_setpshared	programs(talk)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+pthread_create	threads(start)	3
+pthread_detach	-
+pthread_equal	-
+pthread_exit	exit threads(settings)
+pthread_getaffinity_np	computer(read)
+pthread_getattr_default_np	process(look)
+pthread_getattr_np	computer(read) process(look)
+pthread_getconcurrency	-
+pthread_getcpuclockid	computer(read)
+pthread_getname_np	process(look)
+pthread_getschedparam	process(look)
+pthread_getspecific	-
+pthread_join	waits(others)
+pthread_key_create	-	2
+pthread_key_delete	-
+pthread_kill	process(signals) programs(look)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals)
+	2	-	?	process(signals) programs(look)
+pthread_mutex_clocklock	waits(others) waits(time)
+pthread_mutex_consistent	-
+pthread_mutex_destroy	-
+pthread_mutex_getprioceiling	-
+pthread_mutex_init	-
+pthread_mutex_lock	-
+pthread_mutex_setprioceiling	threads(settings)
+	call	-	?	threads(settings)
+pthread_mutex_timedlock	waits(others) waits(time)
+pthread_mutex_trylock	-
+pthread_mutex_unlock	-
+pthread_mutexattr_destroy	-
+pthread_mutexattr_getprioceiling	-
+pthread_mutexattr_getprotocol	-
+pthread_mutexattr_getpshared	-
+pthread_mutexattr_getrobust	-
+pthread_mutexattr_gettype	-
+pthread_mutexattr_init	-
+pthread_mutexattr_setprioceiling	-
+pthread_mutexattr_setprotocol	threads(settings)
+	2	-	= 0	-
+	2	-	*	threads(settings)
+	2	-	?	threads(settings)
+pthread_mutexattr_setpshared	programs(talk)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+pthread_mutexattr_setrobust	-
+pthread_mutexattr_settype	-
+pthread_once	-	2
+pthread_rwlock_clockrdlock	waits(others) waits(time)
+pthread_rwlock_clockwrlock	waits(others) waits(time)
+pthread_rwlock_destroy	-
+pthread_rwlock_init	-
+pthread_rwlock_rdlock	-
+pthread_rwlock_timedrdlock	waits(others) waits(time)
+pthread_rwlock_timedwrlock	waits(others) waits(time)
+pthread_rwlock_tryrdlock	-
+pthread_rwlock_trywrlock	-
+pthread_rwlock_unlock	-
+pthread_rwlock_wrlock	-
+pthread_rwlockattr_destroy	-
+pthread_rwlockattr_getkind_np	-
+pthread_rwlockattr_getpshared	-
+pthread_rwlockattr_init	-
+pthread_rwlockattr_setkind_np	-
+pthread_rwlockattr_setpshared	programs(talk)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+pthread_self	-
+pthread_setaffinity_np	threads(settings)
+pthread_setattr_default_np	process(settings)
+pthread_setcancelstate	threads(settings)
+pthread_setcanceltype	threads(settings)
+pthread_setconcurrency	-
+pthread_setname_np	threads(settings)
+pthread_setschedparam	threads(settings)
+pthread_setschedprio	threads(settings)
+pthread_setspecific	-
+pthread_sigmask	process(signals)
+pthread_sigqueue	process(signals) programs(look)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals)
+	2	-	?	process(signals) programs(look)
+pthread_spin_destroy	-
+pthread_spin_init	-
+pthread_spin_lock	-
+pthread_spin_trylock	-
+pthread_spin_unlock	-
+pthread_testcancel	-
+pthread_timedjoin_np	waits(others) waits(time)
+pthread_tryjoin_np	-
+ptrace	process(settings) programs(look) programs(stop) programs(talk)
+	1	-	= 0	process(settings)
+	1	-	= 1 2 3 12 14 16900 16898 16897 16906 16908	programs(look) programs(talk)
+	1	-	= 16 16902 7 8 17 16903 16904 24 9	programs(stop)
+	1	-	*	programs(look) programs(stop) programs(talk)
+	1	-	?	process(settings) programs(look) programs(stop) programs(talk)
+ptsname	terminal(look)
+ptsname_r	terminal(look)
+putc	handle(write)	2
+	call	-	?	handle(write)
+putc_unlocked	handle(write)	2
+	call	-	?	handle(write)
+putchar	prints(out)
+putchar_unlocked	prints(out)
+putenv	environment(change)
+putgrent	handle(write)	2
+	call	-	?	handle(write)
+putpwent	handle(write)	2
+	call	-	?	handle(write)
+puts	prints(out)
+putsgent	handle(write)	2
+	call	-	?	handle(write)
+putspent	handle(write)	2
+	call	-	?	handle(write)
+pututline	files(write)
+pututxline	files(write)
+putw	handle(write)	2
+	call	-	?	handle(write)
+putwc	handle(write)	2
+	call	-	?	handle(write)
+putwc_unlocked	handle(write)	2
+	call	-	?	handle(write)
+putwchar	prints(out)
+putwchar_unlocked	prints(out)
+pvalloc	-
+pwrite	handle(write)
+	call	-	?	handle(write)
+pwrite64	handle(write)
+	call	-	?	handle(write)
+pwritev	handle(write)
+	call	-	?	handle(write)
+pwritev2	handle(write)
+	call	-	?	handle(write)
+pwritev64	handle(write)
+	call	-	?	handle(write)
+pwritev64v2	handle(write)
+	call	-	?	handle(write)
+qecvt	-
+qecvt_r	-
+qfcvt	-
+qfcvt_r	-
+qgcvt	-
+qsort	-	4
+qsort_r	-	4
+quick_exit	exit
+quotactl	computer(change) computer(read)
+	call	-	?	computer(change) computer(read)
+raise	process(signals)
+rand	random
+rand_r	-
+random	random
+random_r	-
+rawmemchr	-
+rcmd	network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+rcmd_af	network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+re_comp	-
+re_compile_fastmap	-
+re_compile_pattern	-
+re_exec	-
+re_match	-
+re_match_2	-
+re_max_failures	-
+re_search	-
+re_search_2	-
+re_set_registers	-
+re_set_syntax	process(settings)
+re_syntax_options	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+read	handle(read)
+	call	-	?	handle(read)
+readahead	-
+readdir	files(look)
+readdir64	files(look)
+readdir64_r	files(look)
+readdir_r	files(look)
+readlink	files(look)
+readlinkat	files(look)
+readv	handle(read)
+	call	-	?	handle(read)
+realloc	-
+reallocarray	-
+realpath	files(look) folder(read)
+reboot	computer(change)
+recv	network(receive)
+recvfrom	network(receive)
+recvmmsg	network(receive) waits(time)
+	5	-	= 0	network(receive)
+	5	-	*	network(receive) waits(time)
+	5	-	?	network(receive) waits(time)
+recvmsg	network(receive)
+regcomp	-
+regerror	-
+regexec	-
+regfree	-
+register_printf_function	process(settings)	2 3
+register_printf_modifier	process(settings)
+register_printf_specifier	process(settings)	2 3
+register_printf_type	process(settings)	1
+remainder	-
+remainderf	-
+remainderf128	-
+remainderf32	-
+remainderf32x	-
+remainderf64	-
+remainderf64x	-
+remainderl	-
+remap_file_pages	handle(read) handle(write)
+	1	-	settles mapped_here shared_file	files(read) files(write) programs(talk)
+	1	-	settles mapped_here shared_memory	programs(talk)
+	1	-	*	handle(read) handle(write)
+	1	-	? enough	handle(read) handle(write)
+remove	files(delete)
+removexattr	files(write)
+remque	-
+remquo	-
+remquof	-
+remquof128	-
+remquof32	-
+remquof32x	-
+remquof64	-
+remquof64x	-
+remquol	-
+rename	files(write)
+renameat	files(write)
+renameat2	files(write)
+res_dnok	-
+res_hnok	-
+res_mailok	-
+res_mkquery	network(look) random
+res_nmkquery	random
+res_nquery	network(look)
+res_nquerydomain	network(look)
+res_nsearch	network(look)
+res_nsend	network(connect) network(look) network(receive) network(send)
+res_ownok	-
+res_query	network(look)
+res_querydomain	network(look)
+res_search	network(look)
+res_send	network(connect) network(look) network(receive) network(send)
+revoke	-
+rewind	handle(look) handle(write)	1
+	call	-	?	handle(look) handle(write)
+rewinddir	files(look)
+rexec	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	= 0	environment(read) files(read) network(connect) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	*	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	?	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+rexec_af	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	= 0	environment(read) files(read) network(connect) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	*	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+	6	-	?	environment(read) files(read) network(connect) network(listen) network(look) network(receive) network(send) prints(err) waits(time)
+rexecoptions	-
+rindex	-
+rint	-
+rintf	-
+rintf128	-
+rintf32	-
+rintf32x	-
+rintf64	-
+rintf64x	-
+rintl	-
+rmdir	files(delete)
+round	-
+roundeven	-
+roundevenf	-
+roundevenf128	-
+roundevenf32	-
+roundevenf32x	-
+roundevenf64	-
+roundevenf64x	-
+roundevenl	-
+roundf	-
+roundf128	-
+roundf32	-
+roundf32x	-
+roundf64	-
+roundf64x	-
+roundl	-
+rpmatch	-
+rresvport	network(listen)
+rresvport_af	network(listen)
+ruserok	files(read) network(look) user(change) user(read)
+ruserok_af	files(read) network(look) user(change) user(read)
+ruserpass	environment(read) files(read) prints(err)
+sbrk	-
+scalb	-
+scalbf	-
+scalbl	-
+scalbln	-
+scalblnf	-
+scalblnf128	-
+scalblnf32	-
+scalblnf32x	-
+scalblnf64	-
+scalblnf64x	-
+scalblnl	-
+scalbn	-
+scalbnf	-
+scalbnf128	-
+scalbnf32	-
+scalbnf32x	-
+scalbnf64	-
+scalbnf64x	-
+scalbnl	-
+scandir	files(look)	3 4
+scandir64	files(look)	3 4
+scandirat	files(look)	4 5
+scandirat64	files(look)	4 5
+scanf	keyboard
+sched_get_priority_max	computer(read)
+sched_get_priority_min	computer(read)
+sched_getaffinity	computer(read) programs(look)
+	1	-	= 0	computer(read)
+	1	-	settles own_number	computer(read)
+	1	-	*	programs(look)
+	1	-	?	computer(read) programs(look)
+sched_getcpu	computer(read)
+sched_getparam	process(look) programs(look)
+	1	-	= 0	process(look)
+	1	-	settles own_number	process(look)
+	1	-	*	programs(look)
+	1	-	?	process(look) programs(look)
+sched_getscheduler	process(look) programs(look)
+	1	-	= 0	process(look)
+	1	-	settles own_number	process(look)
+	1	-	*	programs(look)
+	1	-	?	process(look) programs(look)
+sched_rr_get_interval	process(look) programs(look)
+	1	-	= 0	process(look)
+	1	-	settles own_number	process(look)
+	1	-	*	programs(look)
+	1	-	?	process(look) programs(look)
+sched_setaffinity	programs(stop) threads(settings)
+	1	-	= 0	threads(settings)
+	1	-	settles own_number	threads(settings)
+	1	-	*	programs(stop)
+	1	-	?	programs(stop) threads(settings)
+sched_setparam	programs(stop) threads(settings)
+	1	-	= 0	threads(settings)
+	1	-	settles own_number	threads(settings)
+	1	-	*	programs(stop)
+	1	-	?	programs(stop) threads(settings)
+sched_setscheduler	programs(stop) threads(settings)
+	1	-	= 0	threads(settings)
+	1	-	settles own_number	threads(settings)
+	1	-	*	programs(stop)
+	1	-	?	programs(stop) threads(settings)
+sched_yield	-
+secure_getenv	environment(read)
+seed48	process(settings)
+seed48_r	-
+seekdir	files(look)
+select	handle(look) waits(others) waits(time)
+	5	-	settles zero_time	handle(look)
+	5	-	= 0	handle(look) waits(others)
+	5	-	*	handle(look) waits(others) waits(time)
+	5	-	?	handle(look) waits(others) waits(time)
+sem_clockwait	waits(others) waits(time)
+sem_close	-
+sem_destroy	-
+sem_getvalue	-
+sem_init	programs(talk)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+sem_open	programs(talk)
+sem_post	-
+sem_timedwait	waits(others) waits(time)
+sem_trywait	-
+sem_unlink	programs(talk)
+sem_wait	waits(others)
+semctl	computer(read) programs(talk)
+	3	-	= 3 19	computer(read)
+	3	-	*	programs(talk)
+	3	-	?	computer(read) programs(talk)
+semget	programs(talk)
+semop	programs(talk) waits(others)
+semtimedop	programs(talk) waits(others) waits(time)
+	4	-	= 0	programs(talk) waits(others)
+	4	-	*	programs(talk) waits(others) waits(time)
+	4	-	?	programs(talk) waits(others) waits(time)
+send	network(send)
+sendfile	handle(read) handle(write)
+	call	-	?	handle(read) handle(write)
+sendfile64	handle(read) handle(write)
+	call	-	?	handle(read) handle(write)
+sendmmsg	network(connect) network(send)
+	4	-	has 536870912	network(connect) network(send)
+	4	-	*	network(send)
+	4	-	?	network(connect) network(send)
+sendmsg	network(connect) network(send)
+	3	-	has 536870912	network(connect) network(send)
+	3	-	*	network(send)
+	3	-	?	network(connect) network(send)
+sendto	network(connect) network(send)
+	4	-	has 536870912	network(connect) network(send)
+	4	-	*	network(send)
+	4	-	?	network(connect) network(send)
+setaliasent	user(read)
+setbuf	handle(write)	1
+	call	-	?	handle(write)
+setbuffer	handle(write)	1
+	call	-	?	handle(write)
+setcontext	exit process(signals)	1
+	call	-	?	exit process(signals)
+setdomainname	computer(change)
+setegid	user(change)
+setenv	environment(change)
+seteuid	user(change)
+setfsent	computer(read)
+setfsgid	user(change) user(read)
+	1	-	= -1	user(read)
+	1	-	*	user(change) user(read)
+	1	-	?	user(change) user(read)
+setfsuid	user(change) user(read)
+	1	-	= -1	user(read)
+	1	-	*	user(change) user(read)
+	1	-	?	user(change) user(read)
+setgid	user(change)
+setgrent	user(read)
+setgroups	user(change)
+sethostent	network(look)
+sethostid	computer(change)
+sethostname	computer(change)
+setipv4sourcefilter	network(listen)
+setitimer	clock(time) process(signals)
+	3	-	= 0	process(signals)
+	3	-	*	clock(time) process(signals)
+	3	-	?	clock(time) process(signals)
+setjmp	-
+setlinebuf	-
+setlocale	environment(read) process(settings)
+	2	-	text C	process(settings)
+	2	-	text POSIX	process(settings)
+	2	-	= 0	environment(read)
+	2	-	*	environment(read) process(settings)
+	2	-	?	environment(read) process(settings)
+setlogin	-
+setlogmask	process(settings)
+	1	-	= 0	-
+	1	-	*	process(settings)
+	1	-	?	process(settings)
+setmntent	environment(read) files(read) files(write)
+	2	-	contains ,ccs=	files(read) environment(read)
+	2	-	begins r	files(read)
+	2	-	begins w	files(write)
+	2	-	begins a	files(write)
+	2	-	contains +	files(read) files(write)
+	2	-	*	-
+	2	-	? enough	files(read) files(write)
+setnetent	network(look)
+setnetgrent	network(look)
+setns	folder(change) process(settings) user(change)
+	2	-	has 268435456	user(change)
+	2	-	has 131072	folder(change)
+	2	-	has 1073741824 67108864 134217728 536870912 128 33554432	process(settings)
+	2	-	*	folder(change) process(settings) user(change)
+	2	-	?	folder(change) process(settings) user(change)
+setpayload	-
+setpayloadf	-
+setpayloadf128	-
+setpayloadf32	-
+setpayloadf32x	-
+setpayloadf64	-
+setpayloadf64x	-
+setpayloadl	-
+setpayloadsig	-
+setpayloadsigf	-
+setpayloadsigf128	-
+setpayloadsigf32	-
+setpayloadsigf32x	-
+setpayloadsigf64	-
+setpayloadsigf64x	-
+setpayloadsigl	-
+setpgid	process(signals) programs(stop)
+	1	-	= 0	process(signals)
+	1	-	settles own_number	process(signals)
+	1	-	*	programs(stop)
+	1	-	?	process(signals) programs(stop)
+setpgrp	process(signals)
+setpriority	programs(stop) threads(settings)
+	2	1 = 0	= 0	threads(settings)
+	2	1 = 0	*	programs(stop)
+	2	1 = 0	?	programs(stop) threads(settings)
+	1	-	= 0	-
+	1	-	*	programs(stop)
+	1	-	?	programs(stop)
+setprotoent	network(look)
+setpwent	user(read)
+setregid	user(change)
+setresgid	user(change)
+setresuid	user(change)
+setreuid	user(change)
+setrlimit	process(limits)
+setrlimit64	process(limits)
+setrpcent	network(look)
+setservent	network(look)
+setsgent	user(read)
+setsid	process(signals)
+setsockopt	computer(change) network(connect) network(listen)
+	3	2 = 0	= 35 39 42 46	network(listen)
+	3	2 = 0	= 64	computer(change)
+	3	2 = 0	*	-
+	3	2 = 0	?	computer(change) network(listen)
+	3	2 = 41	= 20 42 46	network(listen)
+	3	2 = 41	= 64	computer(change)
+	3	2 = 41	*	-
+	3	2 = 41	?	computer(change) network(listen)
+	3	2 = 1	= 25	network(listen)
+	3	2 = 1	*	-
+	3	2 = 1	?	network(listen)
+	3	2 = 132	= 100	network(listen)
+	3	2 = 132	= 110 107 111	network(connect)
+	3	2 = 132	*	-
+	3	2 = 132	?	network(connect) network(listen)
+setsourcefilter	network(listen)
+setspent	user(read)
+setstate	process(settings)
+setstate_r	-
+settimeofday	clock(change)
+setttyent	files(read)
+setuid	user(change)
+setusershell	computer(read)
+setutent	user(read)
+setutxent	user(read)
+setvbuf	handle(write)	1
+	call	-	?	handle(write)
+setxattr	files(write)
+sgetsgent	-
+sgetsgent_r	-
+sgetspent	-
+sgetspent_r	-
+shm_open	programs(talk)
+shm_unlink	programs(talk)
+shmat	programs(talk)
+shmctl	computer(read) programs(talk)
+	2	-	= 3 14	computer(read)
+	2	-	*	programs(talk)
+	2	-	?	computer(read) programs(talk)
+shmdt	programs(talk)
+shmget	programs(talk)
+shutdown	network(send)
+sigabbrev_np	-
+sigaction	process(signals)	2
+sigaddset	-
+sigaltstack	process(signals)
+sigandset	-
+sigblock	process(signals)
+sigdelset	-
+sigdescr_np	-
+sigemptyset	-
+sigfillset	-
+siggetmask	process(signals)
+sighold	process(signals)
+sigignore	process(signals)
+siginterrupt	process(signals)
+sigisemptyset	-
+sigismember	-
+siglongjmp	process(signals)
+	call	-	?	process(signals)
+signal	process(signals)	2
+signalfd	process(signals)
+signgam	-
+significand	-
+significandf	-
+significandl	-
+sigorset	-
+sigpause	process(signals) waits(others)
+sigpending	process(signals)
+sigprocmask	process(signals)
+sigqueue	process(signals) programs(look) programs(stop) programs(talk)
+	2	-	= 0	programs(look)
+	2	-	*	process(signals) programs(stop) programs(talk)
+	2	-	?	process(signals) programs(look) programs(stop) programs(talk)
+sigrelse	process(signals)
+sigreturn	-
+sigset	process(signals)	2
+sigsetmask	process(signals)
+sigstack	process(signals)
+sigsuspend	process(signals) waits(others)
+sigtimedwait	process(signals) programs(talk) waits(others) waits(time)
+	3	-	= 0	process(signals) waits(others)
+	3	-	settles zero_time	process(signals)
+	3	-	*	process(signals) waits(others) waits(time)
+	3	-	?	process(signals) waits(others) waits(time)
+	2	-	= 0	-
+	2	-	*	programs(talk)
+	2	-	?	programs(talk)
+sigwait	process(signals) waits(others)
+sigwaitinfo	process(signals) programs(talk) waits(others)
+	2	-	= 0	process(signals) waits(others)
+	2	-	*	process(signals) programs(talk) waits(others)
+	2	-	?	process(signals) programs(talk) waits(others)
+sin	-
+sincos	-
+sincosf	-
+sincosf128	-
+sincosf32	-
+sincosf32x	-
+sincosf64	-
+sincosf64x	-
+sincosl	-
+sinf	-
+sinf128	-
+sinf32	-
+sinf32x	-
+sinf64	-
+sinf64x	-
+sinh	-
+sinhf	-
+sinhf128	-
+sinhf32	-
+sinhf32x	-
+sinhf64	-
+sinhf64x	-
+sinhl	-
+sinl	-
+sleep	waits(time)
+snprintf	-
+sockatmark	network(receive)
+socket	-
+socketpair	-
+splice	handle(read) handle(write)
+	call	-	?	handle(read) handle(write)
+sprintf	-
+sprofil	process(look) process(signals)
+sqrt	-
+sqrtf	-
+sqrtf128	-
+sqrtf32	-
+sqrtf32x	-
+sqrtf64	-
+sqrtf64x	-
+sqrtl	-
+srand	process(settings)
+srand48	process(settings)
+srand48_r	-
+srandom	process(settings)
+srandom_r	-
+sscanf	-
+ssignal	process(signals)	2
+stat	files(look)
+stat64	files(look)
+statfs	files(look)
+statfs64	files(look)
+statvfs	files(look)
+statvfs64	files(look)
+statx	files(look)
+stdc_bit_ceil_uc	-
+stdc_bit_ceil_ui	-
+stdc_bit_ceil_ul	-
+stdc_bit_ceil_ull	-
+stdc_bit_ceil_us	-
+stdc_bit_floor_uc	-
+stdc_bit_floor_ui	-
+stdc_bit_floor_ul	-
+stdc_bit_floor_ull	-
+stdc_bit_floor_us	-
+stdc_bit_width_uc	-
+stdc_bit_width_ui	-
+stdc_bit_width_ul	-
+stdc_bit_width_ull	-
+stdc_bit_width_us	-
+stdc_count_ones_uc	-
+stdc_count_ones_ui	-
+stdc_count_ones_ul	-
+stdc_count_ones_ull	-
+stdc_count_ones_us	-
+stdc_count_zeros_uc	-
+stdc_count_zeros_ui	-
+stdc_count_zeros_ul	-
+stdc_count_zeros_ull	-
+stdc_count_zeros_us	-
+stdc_first_leading_one_uc	-
+stdc_first_leading_one_ui	-
+stdc_first_leading_one_ul	-
+stdc_first_leading_one_ull	-
+stdc_first_leading_one_us	-
+stdc_first_leading_zero_uc	-
+stdc_first_leading_zero_ui	-
+stdc_first_leading_zero_ul	-
+stdc_first_leading_zero_ull	-
+stdc_first_leading_zero_us	-
+stdc_first_trailing_one_uc	-
+stdc_first_trailing_one_ui	-
+stdc_first_trailing_one_ul	-
+stdc_first_trailing_one_ull	-
+stdc_first_trailing_one_us	-
+stdc_first_trailing_zero_uc	-
+stdc_first_trailing_zero_ui	-
+stdc_first_trailing_zero_ul	-
+stdc_first_trailing_zero_ull	-
+stdc_first_trailing_zero_us	-
+stdc_has_single_bit_uc	-
+stdc_has_single_bit_ui	-
+stdc_has_single_bit_ul	-
+stdc_has_single_bit_ull	-
+stdc_has_single_bit_us	-
+stdc_leading_ones_uc	-
+stdc_leading_ones_ui	-
+stdc_leading_ones_ul	-
+stdc_leading_ones_ull	-
+stdc_leading_ones_us	-
+stdc_leading_zeros_uc	-
+stdc_leading_zeros_ui	-
+stdc_leading_zeros_ul	-
+stdc_leading_zeros_ull	-
+stdc_leading_zeros_us	-
+stdc_trailing_ones_uc	-
+stdc_trailing_ones_ui	-
+stdc_trailing_ones_ul	-
+stdc_trailing_ones_ull	-
+stdc_trailing_ones_us	-
+stdc_trailing_zeros_uc	-
+stdc_trailing_zeros_ui	-
+stdc_trailing_zeros_ul	-
+stdc_trailing_zeros_ull	-
+stdc_trailing_zeros_us	-
+stderr	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+stdin	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+stdout	process(settings)
+	itself	-	asks read	-
+	itself	-	asks changed	process(settings)
+	itself	-	?	process(settings)
+stpcpy	-
+stpncpy	-
+strcasecmp	-
+strcasecmp_l	-
+strcasestr	-
+strcat	-
+strchr	-
+strchrnul	-
+strcmp	-
+strcoll	-
+strcoll_l	-
+strcpy	-
+strcspn	-
+strdup	-
+strerror	-
+strerror_l	-
+strerror_r	-
+strerrordesc_np	-
+strerrorname_np	-
+strfmon	-
+strfmon_l	-
+strfromd	-
+strfromf	-
+strfromf128	-
+strfromf32	-
+strfromf32x	-
+strfromf64	-
+strfromf64x	-
+strfroml	-
+strfry	random
+strftime	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+strftime_l	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+strlcat	-
+strlcpy	-
+strlen	-
+strncasecmp	-
+strncasecmp_l	-
+strncat	-
+strncmp	-
+strncpy	-
+strndup	-
+strnlen	-
+strpbrk	-
+strptime	clock(zone)
+	2	-	asks converts s	clock(zone)
+	2	-	*	-
+	2	-	?	clock(zone)
+strptime_l	clock(zone)
+	2	-	asks converts s	clock(zone)
+	2	-	*	-
+	2	-	?	clock(zone)
+strrchr	-
+strsep	-
+strsignal	-
+strspn	-
+strstr	-
+strtod	-
+strtod_l	-
+strtof	-
+strtof128	-
+strtof128_l	-
+strtof32	-
+strtof32_l	-
+strtof32x	-
+strtof32x_l	-
+strtof64	-
+strtof64_l	-
+strtof64x	-
+strtof64x_l	-
+strtof_l	-
+strtoimax	-
+strtok	-
+strtok_r	-
+strtol	-
+strtol_l	-
+strtold	-
+strtold_l	-
+strtoll	-
+strtoll_l	-
+strtoq	-
+strtoul	-
+strtoul_l	-
+strtoull	-
+strtoull_l	-
+strtoumax	-
+strtouq	-
+strverscmp	-
+strxfrm	-
+strxfrm_l	-
+stty	-
+swab	-
+swapcontext	exit process(signals)	2
+	call	-	?	exit process(signals)
+swapoff	computer(change)
+swapon	computer(change)
+swprintf	-
+swscanf	-
+symlink	files(write)
+symlinkat	files(write)
+sync	files(write)
+sync_file_range	files(write)
+	4	-	= 0	-
+	4	-	*	files(write)
+	4	-	?	files(write)
+syncfs	files(write)
+syscall	open
+	1	-	= 186 39 309	computer(read)
+	1	-	= 110 434	programs(look)
+	1	-	= 102 107 104 108 118 120 115	user(read)
+	1	-	= 121 124	computer(read) programs(look)
+	1	-	= 318	random
+	1	-	= 293 32 319 24 202	-
+	1	-	= 292	handle(look)
+	1	-	= 83 258 82 264 316 86 265 88 266 90 91 92 93 76 77 74 75 162	files(write)
+	1	-	= 84 87 263	files(delete)
+	1	-	= 89 267	files(look)
+	1	-	= 80 81	folder(change)
+	1	-	= 62 234	process(signals) programs(look) programs(stop)
+	1	-	= 424	process(signals) programs(look) programs(stop) programs(talk)
+	1	-	= 438	programs(talk)
+	1	-	= 170 165 166	computer(change)
+	1	-	*	open
+	1	-	?	open
+	3	1 = 202	= 0 128 9 137 265 393	waits(others)
+	3	1 = 202	= 129 138 1 10	-
+	3	1 = 202	*	open
+	3	1 = 202	?	open
+	5	1 = 202 and 3 = 0 128 9 137 265 393	= 0	-
+	5	1 = 202 and 3 = 0 128 9 137 265 393	*	waits(time)
+	5	1 = 202 and 3 = 0 128 9 137 265 393	?	waits(time)
+sysconf	computer(read) environment(read) process(look)
+	1	-	= 83 84 85 86 30 3 189 190 188 186 187 185 192 193 191 195 196 194 198 199 197 249 250 2 75	computer(read)
+	1	-	= 176 177 178 179 237 238 239 240 125 126 127 128	computer(read) environment(read)
+	1	-	= 4 1 0 34	process(look)
+	1	-	*	-
+	1	-	?	computer(read) environment(read) process(look)
+sysinfo	clock(time) computer(read) programs(look)
+syslog	prints(log)
+system	programs(start) programs(talk) waits(others)
+sysv_signal	process(signals)	2
+tan	-
+tanf	-
+tanf128	-
+tanf32	-
+tanf32x	-
+tanf64	-
+tanf64x	-
+tanh	-
+tanhf	-
+tanhf128	-
+tanhf32	-
+tanhf32x	-
+tanhf64	-
+tanhf64x	-
+tanhl	-
+tanl	-
+tcdrain	waits(others)
+tcflow	terminal(change)
+tcflush	terminal(change)
+tcgetattr	terminal(look)
+tcgetpgrp	programs(look) terminal(look)
+tcgetsid	programs(look) terminal(look)
+tcsendbreak	terminal(change)
+tcsetattr	terminal(change) waits(others)
+	2	-	= 0	terminal(change)
+	2	-	*	terminal(change) waits(others)
+	2	-	?	terminal(change) waits(others)
+tcsetpgrp	terminal(change)
+td_init	-
+td_log	-
+td_symbol_list	-
+td_ta_clear_event	programs(stop)	1
+td_ta_delete	-
+td_ta_enable_stats	-
+td_ta_event_addr	programs(look)	1
+td_ta_event_getmsg	programs(look) programs(stop)	1
+td_ta_get_nthreads	programs(look)	1
+td_ta_get_ph	-
+td_ta_get_stats	-
+td_ta_map_id2thr	-
+td_ta_map_lwp2thr	programs(look)	1
+td_ta_new	programs(look)	1
+td_ta_reset_stats	-
+td_ta_set_event	programs(stop)	1
+td_ta_setconcurrency	-
+td_ta_thr_iter	programs(look)	1 2
+td_ta_tsd_iter	programs(look)	1 2
+td_thr_clear_event	programs(stop)	1
+td_thr_dbresume	-
+td_thr_dbsuspend	-
+td_thr_event_enable	programs(stop)	1
+td_thr_event_getmsg	programs(look) programs(stop)	1
+td_thr_get_info	programs(look)	1
+td_thr_getfpregs	programs(look)	1
+td_thr_getgregs	programs(look)	1
+td_thr_getxregs	-
+td_thr_getxregsize	-
+td_thr_set_event	programs(stop)	1
+td_thr_setfpregs	programs(stop)	1
+td_thr_setgregs	programs(stop)	1
+td_thr_setprio	-
+td_thr_setsigpending	-
+td_thr_setxregs	-
+td_thr_sigsetmask	-
+td_thr_tls_get_addr	programs(look)	1
+td_thr_tlsbase	programs(look)	1
+td_thr_tsd	programs(look)	1
+td_thr_validate	programs(look)	1
+tdelete	-	3
+tdestroy	-	2
+tee	handle(read) handle(write)
+	call	-	?	handle(read) handle(write)
+telldir	files(look)
+tempnam	environment(read) files(look) random
+textdomain	process(settings)
+	1	-	= 0	-
+	1	-	*	process(settings)
+	1	-	?	process(settings)
+tfind	-	3
+tgamma	-
+tgammaf	-
+tgammaf128	-
+tgammaf32	-
+tgammaf32x	-
+tgammaf64	-
+tgammaf64x	-
+tgammal	-
+tgkill	process(signals) programs(look) programs(stop)
+	3	-	= 0	programs(look)
+	3	-	*	process(signals) programs(stop)
+	3	-	?	process(signals) programs(look) programs(stop)
+thrd_create	threads(start)	2
+thrd_current	-
+thrd_detach	-
+thrd_equal	-
+thrd_exit	exit threads(settings)
+thrd_join	waits(others)
+thrd_sleep	waits(time)
+thrd_yield	-
+time	clock(time)
+timegm	-
+timelocal	clock(zone)
+timer_create	computer(change) process(signals) threads(start)	2
+	1	-	= 8 9	computer(change)
+	1	-	*	-
+	1	-	?	computer(change)
+	2	-	= 0	process(signals)
+	2	-	asks field_is sigev_notify=SIGEV_SIGNAL	process(signals)
+	2	-	asks field_is sigev_notify=SIGEV_THREAD_ID	process(signals)
+	2	-	asks field_is sigev_notify=SIGEV_THREAD	threads(start)
+	2	-	asks field_is sigev_notify=SIGEV_NONE	-
+	2	-	*	process(signals) threads(start)
+	2	-	?	process(signals) threads(start)
+timer_delete	-
+	1	-	settles made_here timer_create	-
+	1	-	*	-
+	1	-	?	-
+timer_getoverrun	process(signals)
+timer_gettime	clock(time)
+timer_settime	clock(time)
+	1	-	settles made_here timer_create	-
+	1	-	*	-
+	1	-	?	-
+	4	-	= 0	-
+	4	-	*	clock(time)
+	4	-	?	clock(time)
+timerfd_create	computer(change)
+	1	-	= 8 9	computer(change)
+	1	-	*	-
+	1	-	?	computer(change)
+timerfd_gettime	clock(time)
+timerfd_settime	clock(time) handle(look)
+	1	-	settles made_here timerfd_create	-
+	1	-	*	handle(look)
+	1	-	?	handle(look)
+	4	-	= 0	-
+	4	-	*	clock(time)
+	4	-	?	clock(time)
+times	clock(time) process(look) programs(look)
+timespec_get	clock(time)
+timespec_getres	clock(time)
+timezone	clock(zone)
+tmpfile	files(write) random
+tmpfile64	files(write) random
+tmpnam	files(look) random
+tmpnam_r	files(look) random
+toascii	-
+tolower	-
+tolower_l	-
+totalorder	-
+totalorderf	-
+totalorderf128	-
+totalorderf32	-
+totalorderf32x	-
+totalorderf64	-
+totalorderf64x	-
+totalorderl	-
+totalordermag	-
+totalordermagf	-
+totalordermagf128	-
+totalordermagf32	-
+totalordermagf32x	-
+totalordermagf64	-
+totalordermagf64x	-
+totalordermagl	-
+toupper	-
+toupper_l	-
+towctrans	-
+towctrans_l	-
+towlower	-
+towlower_l	-
+towupper	-
+towupper_l	-
+trunc	-
+truncate	files(write)
+truncate64	files(write)
+truncf	-
+truncf128	-
+truncf32	-
+truncf32x	-
+truncf64	-
+truncf64x	-
+truncl	-
+tsearch	-	3
+tss_create	-	2
+tss_delete	-
+tss_get	-
+tss_set	-
+ttyname	terminal(look)
+ttyname_r	terminal(look)
+ttyslot	files(read) terminal(look)
+twalk	-	2
+twalk_r	-	2
+tzname	clock(zone)
+tzset	clock(zone)
+ualarm	clock(time) process(signals)
+ufromfp	-
+ufromfpf	-
+ufromfpf128	-
+ufromfpf32	-
+ufromfpf32x	-
+ufromfpf64	-
+ufromfpf64x	-
+ufromfpl	-
+ufromfpx	-
+ufromfpxf	-
+ufromfpxf128	-
+ufromfpxf32	-
+ufromfpxf32x	-
+ufromfpxf64	-
+ufromfpxf64x	-
+ufromfpxl	-
+ulckpwdf	files(lock)
+ulimit	process(limits) process(look)
+	1	-	= 1 4	process(look)
+	1	-	= 2	process(limits)
+	1	-	*	-
+	1	-	?	process(limits) process(look)
+umask	process(limits)
+umount	computer(change)
+umount2	computer(change)
+uname	computer(read)
+ungetc	-
+ungetwc	-
+unlink	files(delete)
+unlinkat	files(delete)
+unlockpt	terminal(change)
+unsetenv	environment(change)
+unshare	folder(change) process(settings) programs(talk) user(change)
+	1	-	= 0	-
+	1	-	has 268435456	user(change)
+	1	-	has 131072	folder(change)
+	1	-	has 262144 134217728	programs(talk)
+	1	-	has 1073741824 67108864 134217728 536870912 128 33554432 512 1024	process(settings)
+	1	-	*	process(settings)
+	1	-	?	folder(change) process(settings) programs(talk) user(change)
+updwtmp	files(write)
+updwtmpx	files(write)
+uselocale	environment(read) process(settings)
+	1	-	= 0	environment(read)
+	1	-	*	environment(read) process(settings)
+	1	-	?	environment(read) process(settings)
+usleep	waits(time)
+utime	files(write)
+utimensat	files(write)
+utimes	files(write)
+utmpname	process(settings)
+utmpxname	process(settings)
+valloc	-
+vasprintf	-
+vdprintf	handle(write)
+	call	-	?	handle(write)
+verr	exit prints(err)
+verrx	exit prints(err)
+versionsort	-
+versionsort64	-
+vfork	programs(start)
+vfprintf	handle(write)	1
+	call	-	?	handle(write)
+vfscanf	handle(read)	1
+	call	-	?	handle(read)
+vfwprintf	handle(write)	1
+	call	-	?	handle(write)
+vfwscanf	handle(read)	1
+	call	-	?	handle(read)
+vhangup	process(signals) programs(stop) terminal(change)
+vlimit	process(limits)
+vmsplice	handle(read) handle(write)
+	call	-	?	handle(read) handle(write)
+vprintf	prints(out)
+vscanf	keyboard
+vsnprintf	-
+vsprintf	-
+vsscanf	-
+vswprintf	-
+vswscanf	-
+vsyslog	prints(log)
+vwarn	prints(err)
+vwarnx	prints(err)
+vwprintf	prints(out)
+vwscanf	keyboard
+wait	programs(talk) waits(others)
+wait3	clock(time) programs(look) programs(talk) waits(others)
+	2	-	has 1	programs(talk)
+	2	-	*	programs(talk) waits(others)
+	2	-	?	programs(talk) waits(others)
+	3	-	= 0	-
+	3	-	*	clock(time) programs(look)
+	3	-	?	clock(time) programs(look)
+wait4	clock(time) programs(look) programs(talk) waits(others)
+	3	-	has 1	programs(talk)
+	3	-	*	programs(talk) waits(others)
+	3	-	?	programs(talk) waits(others)
+	4	-	= 0	-
+	4	-	*	clock(time) programs(look)
+	4	-	?	clock(time) programs(look)
+waitid	programs(talk) waits(others)
+	4	-	has 1	programs(talk)
+	4	-	*	programs(talk) waits(others)
+	4	-	?	programs(talk) waits(others)
+waitpid	programs(talk) waits(others)
+	3	-	has 1	programs(talk)
+	3	-	*	programs(talk) waits(others)
+	3	-	?	programs(talk) waits(others)
+warn	prints(err)
+warnx	prints(err)
+wcpcpy	-
+wcpncpy	-
+wcrtomb	-
+wcscasecmp	-
+wcscasecmp_l	-
+wcscat	-
+wcschr	-
+wcschrnul	-
+wcscmp	-
+wcscoll	-
+wcscoll_l	-
+wcscpy	-
+wcscspn	-
+wcsdup	-
+wcsftime	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+wcsftime_l	clock(zone)
+	3	-	asks converts sZcXr	clock(zone)
+	3	-	*	-
+	3	-	?	clock(zone)
+wcslcat	-
+wcslcpy	-
+wcslen	-
+wcsncasecmp	-
+wcsncasecmp_l	-
+wcsncat	-
+wcsncmp	-
+wcsncpy	-
+wcsnlen	-
+wcsnrtombs	-
+wcspbrk	-
+wcsrchr	-
+wcsrtombs	-
+wcsspn	-
+wcsstr	-
+wcstod	-
+wcstod_l	-
+wcstof	-
+wcstof128	-
+wcstof128_l	-
+wcstof32	-
+wcstof32_l	-
+wcstof32x	-
+wcstof32x_l	-
+wcstof64	-
+wcstof64_l	-
+wcstof64x	-
+wcstof64x_l	-
+wcstof_l	-
+wcstoimax	-
+wcstok	-
+wcstol	-
+wcstol_l	-
+wcstold	-
+wcstold_l	-
+wcstoll	-
+wcstoll_l	-
+wcstombs	-
+wcstoq	-
+wcstoul	-
+wcstoul_l	-
+wcstoull	-
+wcstoull_l	-
+wcstoumax	-
+wcstouq	-
+wcswcs	-
+wcswidth	-
+wcsxfrm	-
+wcsxfrm_l	-
+wctob	-
+wctomb	-
+wctrans	-
+wctrans_l	-
+wctype	-
+wctype_l	-
+wcwidth	-
+wmemchr	-
+wmemcmp	-
+wmemcpy	-
+wmemmove	-
+wmempcpy	-
+wmemset	-
+wordexp	arguments computer(read) environment(change) environment(read) files(look) prints(err) programs(start) programs(talk) user(read) waits(others)
+	1	-	contains $	arguments computer(read) environment(change) environment(read) prints(err)
+	1	-	contains ~	environment(read) user(read)
+	1	-	contains *	environment(read) files(look)
+	1	-	contains ?	environment(read) files(look)
+	1	-	contains [	environment(read) files(look)
+	1	-	contains `	environment(read)
+	1	-	*	-
+	1	-	?	arguments computer(read) environment(change) environment(read) files(look) prints(err) user(read)
+	1	not 3 has 4	contains $(	prints(err) programs(start) programs(talk) waits(others)
+	1	not 3 has 4	contains `	prints(err) programs(start) programs(talk) waits(others)
+	1	not 3 has 4	*	-
+	1	not 3 has 4	?	prints(err) programs(start) programs(talk) waits(others)
+wordfree	-
+wprintf	prints(out)
+write	handle(write)
+	call	-	?	handle(write)
+writev	handle(write)
+	call	-	?	handle(write)
+wscanf	keyboard
+y0	-
+y0f	-
+y0f128	-
+y0f32	-
+y0f32x	-
+y0f64	-
+y0f64x	-
+y0l	-
+y1	-
+y1f	-
+y1f128	-
+y1f32	-
+y1f32x	-
+y1f64	-
+y1f64x	-
+y1l	-
+yn	-
+ynf	-
+ynf128	-
+ynf32	-
+ynf32x	-
+ynf64	-
+ynf64x	-
+ynl	-
+# end	3627

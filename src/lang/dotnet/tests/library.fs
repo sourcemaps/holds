@@ -81,7 +81,7 @@ type Greeter(name: string, all: int[]) =
 
 // --- what somebody else has put somewhere, or what lies at a number. Nothing that comes in here leads there
 //= promise open
-// holds: uses nothing
+// holds: uses environment
 let ofTheProgram () = (AppContext.GetData "a").ToString()
 //= promise open
 // holds: uses nothing
@@ -303,7 +303,11 @@ let inMemory (s: string) = use m = new IO.MemoryStream(Text.Encoding.UTF8.GetByt
 //= promise kept
 // holds: uses nothing
 let writtenThere (n: int) = use m = new IO.MemoryStream() in (use w = new IO.StreamWriter(m) in w.Write n; w.Flush()); m.ToArray()
-type Speaks() = override _.ToString() = printfn "a"; ""
+// Its body gets fetched as long as somebody in here asks an object that nobody knows, and that has to work for a function whose inputs count, too
+type Speaks() =
+    //= promise kept
+    // holds: uses prints
+    override _.ToString() = printfn "a"; ""
 //= promise broken?
 // holds: uses nothing
 let speaksThere () = use m = new IO.MemoryStream() in (use w = new IO.StreamWriter(m) in (w :> IO.TextWriter).Write(box (Speaks())); w.Flush()); m.ToArray()

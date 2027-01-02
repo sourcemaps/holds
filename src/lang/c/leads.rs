@@ -46,7 +46,7 @@ impl Leads {
             }
         }
         for jump in function.blocks.iter().flat_map(|one| jumps(&one.end)) {
-            let params = &function.blocks[jump.to as usize].params;
+            let params = &function.blocks[jump.to.at()].params;
             params.iter().zip(&jump.with).filter(|one| one.0.1 == Kind::Address).for_each(|(to, with)| all.add(to.0, with, Some(0)));
         }
         // Then what stands in variables: everything that ever got into them. The second time, it also knows what got there through an address in another one

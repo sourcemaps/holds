@@ -20,7 +20,7 @@ use super::within;
 use super::words::Needs;
 use super::work::{TOO_MUCH, caught};
 use crate::alone;
-use crate::lang::{Does, UNASKED};
+use super::look::{Does, UNASKED};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -37,6 +37,15 @@ pub struct Whole {
 pub struct Found {
     pub whole: FxHashMap<Fun, Whole>,
     nodes: FxHashMap<Target, Node>,
+    pub hidden: Hidden,
+}
+
+/// What a list says about functions with a body, and nobody has found in there.
+#[derive(Clone, Default)]
+pub struct Hidden {
+    pub of: FxHashMap<Fun, Needs>,
+    /// For every listed one that somebody has searched in, by its name: a proof that fetches the same body gives it another number (`Program::hidden_by`).
+    pub named: FxHashMap<Text, Needs>,
 }
 
 /// With more functions than that which are open by words, there's no second way, and what the first one says counts. The second one takes as much memory again as the first one. In a project that large, both don't fit
@@ -89,12 +98,12 @@ fn find(program: &Program, asked: &[Fun], more: &[Fun]) -> Found {
     if std::env::var_os("HOLDS_STACK").is_some() {
         // FOR MEASURING ONLY
         unsafe extern "C" {
-            fn signal(which: i32, to: usize) -> usize;
+            safe fn signal(which: i32, to: usize) -> usize;
         }
         extern "C" fn show(_: i32) {
             eprintln!("STACK\n{}\nEND", std::backtrace::Backtrace::force_capture());
         }
-        unsafe { signal(27, show as extern "C" fn(i32) as usize) };
+        signal(27, show as extern "C" fn(i32) as usize);
     }
     let Some(all) = program.with_own() else { return one_way(program, asked, more, None).0 };
     let (units, first) = (all.units(), program.units().len() as u32);
@@ -161,28 +170,14 @@ fn one_way(program: &Program, asked: &[Fun], more: &[Fun], words: Option<&Words>
     }
     let order = from_below(&nodes, &order);
     let (known, by_words) = find_open(program, &units, &order, &mut nodes, words);
-    // Needs only ever grow, so going around until nothing changes ends. From below, most of them only take one look
     let mut above: FxHashMap<Target, Vec<Target>> = FxHashMap::default();
     for (one, node) in &nodes {
         for below in node.calls.iter().chain(&node.mentions) {
             above.entry(*below).or_default().push(*one);
         }
     }
-    let mut todo = order.clone();
-    let mut waiting: FxHashSet<Target> = todo.iter().copied().collect();
-    while let Some(one) = todo.pop() {
-        waiting.remove(&one);
-        let node = &nodes[&one];
-        let mut needs = node.whole.needs;
-        for below in node.calls.iter().chain(&node.mentions).filter_map(|below| nodes.get(below)) {
-            needs |= below.whole.needs;
-        }
-        let node = nodes.get_mut(&one).unwrap();
-        if node.whole.needs != needs {
-            node.whole.needs = needs;
-            todo.extend(above.get(&one).into_iter().flatten().filter(|above| waiting.insert(**above)));
-        }
-    }
+    grow(&mut nodes, &above, order.clone());
+    let hidden = if program.has_list() { see_list(program, &mut nodes, &above) } else { Hidden::default() };
     let assumed = units.iter().enumerate().flat_map(|one| one.1.assumed.iter().map(move |each| (one.0 as u32, each)));
     let mut assumed: Vec<(Target, Text)> = assumed.map(|(unit, (name, text))| (program.target(unit, *name), text.clone())).collect();
     // Nobody has looked below these once more
@@ -221,13 +216,51 @@ fn one_way(program: &Program, asked: &[Fun], more: &[Fun], words: Option<&Words>
         one.assumes.sort();
         one.assumes.dedup();
         // To work with what is open already says nothing new next to what has opened it
-        if one.needs.0 & Needs::OPENS.0 != 0 && (!own.has(Needs::OPEN) || own.0 & Needs::OPENS.0 != 0) {
+        if one.needs.meets(Needs::OPENS) && (!own.has(Needs::OPEN) || own.meets(Needs::OPENS)) {
             one.needs = one.needs.without(Needs::OPEN);
         }
         whole.insert(fun, one);
     }
     super::counts::answers(program, &units, &whole);
-    (Found { whole, nodes }, known)
+    (Found { whole, nodes, hidden }, known)
+}
+
+/// Everybody has the needs of those below. Needs only ever grow, so going around until nothing changes ends. From below, most of them only take one look.
+fn grow(nodes: &mut FxHashMap<Target, Node>, above: &FxHashMap<Target, Vec<Target>>, mut todo: Vec<Target>) {
+    let mut waiting: FxHashSet<Target> = todo.iter().copied().collect();
+    while let Some(one) = todo.pop() {
+        waiting.remove(&one);
+        let node = &nodes[&one];
+        let mut needs = node.whole.needs;
+        for below in node.calls.iter().chain(&node.mentions).filter_map(|below| nodes.get(below)) {
+            needs |= below.whole.needs;
+        }
+        let node = nodes.get_mut(&one).unwrap();
+        if node.whole.needs != needs {
+            node.whole.needs = needs;
+            todo.extend(above.get(&one).into_iter().flatten().filter(|above| waiting.insert(**above)));
+        }
+    }
+}
+
+/// What a list says about functions of the library counts beside what's been found in their bodies. It gives what nobody has found there: a proof can look into the body and see nothing of that,
+/// so it has to hear about it (`Program::hidden`).
+fn see_list(program: &Program, nodes: &mut FxHashMap<Target, Node>, above: &FxHashMap<Target, Vec<Target>>) -> Hidden {
+    let (mut hidden, mut changed) = (Hidden::default(), vec![]);
+    for (one, node) in nodes.iter_mut() {
+        let Some((fun, says)) = Fun::of(*one).map(|fun| (fun, program.list_says(fun))).filter(|one| one.1 != Needs::NOTHING) else { continue };
+        let more = says.without(node.whole.needs);
+        if more != Needs::NOTHING {
+            hidden.of.insert(fun, more);
+        }
+        if let Some((name, says)) = program.list_names(fun) {
+            *hidden.named.entry(name).or_default() |= says.without(node.whole.needs);
+        }
+        node.whole.needs |= says;
+        changed.extend(above.get(one).into_iter().flatten());
+    }
+    grow(nodes, above, changed);
+    hidden
 }
 
 /// If nobody knows who relies on what.
@@ -266,7 +299,7 @@ fn of_global(program: &Program, units: &[Arc<Unit>], one: Glob, by_words: bool) 
         names_in(val, &mut |name| match program.target(one.0, name) {
             Target::Outside => see_outside(program, units[one.0 as usize].name(name), &mut node),
             Target::Fun(fun) if by_words && program.is_told(fun) => see_outside(program, units[one.0 as usize].name(name), &mut node),
-            target => node.mentions.push(target),
+            target @ (Target::Fun(_) | Target::Glob(_)) => node.mentions.push(target),
         });
     }
     node.own = node.whole.needs;
@@ -320,7 +353,7 @@ fn of_function(program: &Program, units: &[Arc<Unit>], one: Fun, by_words: bool)
                 What::Unknown { why, is_harmless: false, .. } => {
                     node.whole.open.get_or_insert_with(|| why.clone());
                 }
-                _ => {}
+                What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. } => {}
             }
             vals_of(&step.what, &mut |val| names_in(val, &mut |name| mentioned.push(name)));
         }
@@ -342,6 +375,7 @@ fn of_function(program: &Program, units: &[Arc<Unit>], one: Fun, by_words: bool)
 
 /// Why a function is open that everybody else knows enough of.
 const STRANGE: &str = "calls a function, and `holds` couldn't find out which one. That by itself is no fault in the code, and it may be a gap of this version";
+const UNSAID: &str = "hands a function to something of the library, and nobody has said what becomes of it there";
 const TABLE: &str = "hands something on that has functions of its own, and they get called there";
 const MUCH: &str = "does more with functions in values than `holds` can follow. That's a gap of this version, and by itself no fault in the code";
 const HANDED: &str = "calls something that it's handed";
@@ -638,7 +672,7 @@ fn solve(follow: &mut Follow, circle: &Circle, known: &Known, into: &mut Vec<(Fu
 
 /// Why it's open for everybody, if it is.
 fn why_open(verdict: Verdict) -> Option<&'static str> {
-    if verdict.is_strange { Some(STRANGE) } else if verdict.is_table { Some(TABLE) } else if verdict.is_much { Some(MUCH) } else { None }
+    if verdict.is_strange { Some(STRANGE) } else if verdict.is_unsaid { Some(UNSAID) } else if verdict.is_table { Some(TABLE) } else if verdict.is_much { Some(MUCH) } else { None }
 }
 
 pub fn written(what: &What) -> Option<Reg> {

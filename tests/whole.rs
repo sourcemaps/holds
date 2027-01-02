@@ -318,7 +318,6 @@ fn is_lost(lost: &Lost, of: &str, said: &serde_json::Value) -> bool {
     let only_needs = |all: &[&str]| said["open"].is_string() && said["needs"] == serde_json::json!(all);
     let (right, today) = match name.rsplit("::").next().and_then(|one| one.split_once('_')).map(|one| one.0.to_lowercase()).as_deref() {
         Some("y") if said["promise"] == "open" => ("kept", "open"),
-        Some("x") if said["promise"] == "open" => ("broken", "open"),
         Some("k") if only_needs(&[]) => ("kept", "open"),
         Some("c") if only_needs(&["clock"]) => ("needs clock", "open"),
         Some("r") if has("unsure") && !has("mistake") => ("ok", "unsure"),
@@ -758,7 +757,7 @@ fn what_is_kept_halfway_is_made_again() {
     let said = || String::from_utf8(folder.holds().arg("check").arg(&folder.0).env("HOLDS_CACHE", &cache).output().unwrap().stdout).unwrap();
     let first = said();
     assert!(first.matches("mistake").count() > 3 && first.contains("\"what\": \"gives 1\", \"verdict\": \"ok\"") && first.contains("\"broken\"") && first.contains("leaves it out"), "{first}");
-    for end in [".ll", ".cfg", ".about", ".key", ".said", ".d", ".mir", ".rmeta", "origins", "plan.json", ".call", ".env"] {
+    for end in [".ll.zst", "/pieces", ".cfg", ".about", ".key", ".said", ".d", ".mir", ".rmeta", "origins", "plan.json", ".call", ".env"] {
         // Half of it, or all but the last few letters
         for is_nearly_all in [false, true] {
             // What's in `target` is cargo's
@@ -2601,12 +2600,13 @@ fn the_compiler_only_says_whose_macro_it_was_if_it_matters() {
     let given = "macro_rules! each { ($(#[$more:meta])* $v:vis fn $name:ident() $body:block) => { $(#[$more])* $v fn $name() $body }; }\neach! {\n// holds: uses nothing\npub fn calm() {} }\neach! {\n// holds: uses nothing\npub fn loud() { println!() } }\n";
     // What nobody asks about, something in a macro that doesn't matter to anybody, the call that does, a promise of something that a macro gets, and back again.
     // If there's only one use, nobody has to ask either. Then there's a call out of a table, and only the compiler has seen its name there. And the last ones get to it
-    // by something that has a name of its own
+    // by something that has a name of its own. If a crate needed it when it was compiled the last time, it's asked together with the next build, before anybody knows whether that one does. For the compiler,
+    // a file with limits and the same one without are two crates, and that counts for each of them: so it's asked for the third `with("", "")`, and for the one with a single use
     let out_of_table = "{ static ALL: [fn(u8) -> u8; 1] = [crate::days]; ALL[0]($month) }";
     let (handler, by_handler) = ("pub static HANDLER: fn(u8) -> u8 = days;\npub fn handler() -> fn(u8) -> u8 { HANDLER }\n", "crate::HANDLER($month)");
     let steps = [
         (with("", ""), false), (with("", "pub fn other(x: u8 /* holds: 1..=12 */) -> u8 { x }\npub fn calls() -> u8 { other(1) }\n"), false), (with(limit, ""), true), (with("", ""), false),
-        (with("", given), true), (with(limit, given), true), (with("", ""), false), (with(limit, "").replace("make!(good, 2);", ""), false), (with(limit, ""), true),
+        (with("", given), true), (with(limit, given), true), (with("", ""), true), (with(limit, "").replace("make!(good, 2);", ""), true), (with(limit, ""), true),
         (with(limit, "").replace("crate::days($month)", out_of_table), true), (with("", handler).replace("crate::days($month)", by_handler), false),
         (with(limit, handler).replace("crate::days($month)", by_handler), true), (with(limit, handler).replace("crate::days($month)", "Some($month).map(crate::HANDLER).unwrap_or(0)"), true),
     ];
@@ -2633,6 +2633,124 @@ fn the_compiler_only_says_whose_macro_it_was_if_it_matters() {
         assert_eq!((promised("calm"), promised("loud")), if text.contains(given) { (Some(true), Some(false)) } else { (None, None) }, "{text}");
     }
     served.end();
+}
+
+/// An ordinary library: it has a package, and an example, a test and a bench call both of them. These get compiled in a second pass, and the package has to be there for them as it was for the library. Also after an edit.
+#[test]
+fn examples_tests_and_benches_use_a_package_as_well() {
+    let own = "pub fn find(b: &[u8]) -> Option<usize> { below::place(b, |one| one == b':') }\n// holds: uses nothing\npub fn has(b: &[u8]) -> bool { find(b).is_some() }\npub fn days(m: u8 /* holds: 1..=12 */) -> u8 { m }\n";
+    let below = "#[inline]\npub fn half(n: u8) -> u8 { n / 2 }\npub fn place(b: &[u8], is_it: impl Fn(u8) -> bool) -> Option<usize> { b.iter().position(|one| is_it(*one)) }\npub fn plain(n: u8) -> u8 { half(n) }\n";
+    let folder = Folder::with("extras", &[
+        ("Cargo.toml", "[package]\nname = \"extras\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbelow = { path = \"below\" }\n[[bench]]\nname = \"speed\"\nharness = false\n[workspace]\n"), ("src/lib.rs", own),
+        ("below/.cargo-checksum.json", "{}"), ("below/Cargo.toml", "[package]\nname = \"below\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), ("below/src/lib.rs", below),
+        ("examples/show.rs", "// holds: uses nothing\nfn main() { let _ = extras::days(13); let _ = below::half(below::plain(4)); }\n"),
+        ("tests/finds.rs", "fn pick() -> u8 { extras::days(4) }\n#[test]\nfn finds() { assert!(extras::has(b\"a:b\")); assert_eq!(pick(), below::half(8)); assert_eq!(below::place(b\"ab\", |one| one == b'b'), Some(1)); }\n"),
+        ("benches/speed.rs", "// holds: uses prints\nfn main() { let _ = extras::days(0); println!(\"{:?}\", extras::find(&[below::half(9); 9])); }\n"),
+    ]);
+    let check = || {
+        let out = folder.holds().args(["check", "--all", "--json"]).arg(&folder.0).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let first = check();
+    assert!(first.0 == Some(1) && !first.1.contains("\"error\"") && !first.1.contains("doesn't compile"), "{first:?}");
+    let about = |file: &str, what: &str| first.1.lines().any(|one| one.contains(&format!("\"file\": \"{file}\"")) && one.contains(what));
+    for (file, what) in [("examples/show.rs", "\"verdict\": \"mistake\""), ("examples/show.rs", "\"promise\": \"kept\""), ("tests/finds.rs", "\"verdict\": \"ok\""), ("benches/speed.rs", "\"verdict\": \"mistake\""), ("benches/speed.rs", "\"promise\": \"kept\""), ("src/lib.rs", "\"promise\": \"kept\"")] {
+        assert!(about(file, what), "{file} {what}: {}", first.1);
+    }
+    assert_eq!(check(), first);
+    std::fs::write(folder.0.join("src/lib.rs"), own.replace("{ find(b).is_some() }", "{ println!(); find(b).is_some() }")).unwrap();
+    let printing = check();
+    assert!(printing.1.contains("\"promise\": \"broken\"") && !printing.1.contains("\"error\""), "{printing:?}");
+    std::fs::write(folder.0.join("src/lib.rs"), own).unwrap();
+    assert_eq!(check(), first);
+}
+
+/// The text of the project's own crates stays, because the compiler takes it for the next build, but packed. After an edit in one of several files, the answers are those of somebody who begins without anything, and a damaged one is made again.
+#[test]
+fn what_is_kept_of_our_own_text_is_packed() {
+    let (one, other) = ("// holds: uses nothing\npub fn one() -> u8 { crate::other::two() }\n", "// holds: uses nothing\npub fn two() -> u8 { 2 }\npub fn three() -> u8 { 3 }\n");
+    let folder = Folder::with("folded", &[
+        ("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n"), ("src/lib.rs", "pub mod one;\npub mod other;\n"), ("src/one.rs", one), ("src/other.rs", other),
+    ]);
+    let cache = |name: &str| {
+        let cache = folder.0.join(name);
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("CACHEDIR.TAG"), "").unwrap();
+        cache
+    };
+    let check = |cache: &Path| {
+        let out = folder.holds().env("HOLDS_CACHE", cache).args(["check", "--json"]).arg(&folder.0).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let kept = cache("made");
+    let texts = || {
+        let all: Vec<PathBuf> = files(&kept).into_iter().filter(|one| ["ir", "inc"].iter().any(|part| one.iter().any(|name| name == *part))).collect();
+        (all.iter().filter(|one| one.extension().is_some_and(|one| one == "ll")).count(), all.into_iter().filter(|one| one.to_str().unwrap().ends_with(".ll.zst")).collect::<Vec<_>>())
+    };
+    let first = check(&kept);
+    assert!(first.0 == Some(0) && first.1.matches("\"kept\"").count() == 2, "{first:?}");
+    let (left, packed) = texts();
+    assert!(left == 0 && packed.iter().any(|one| one.iter().any(|one| one == "ir")) && packed.iter().any(|one| one.iter().any(|one| one == "inc")), "{left} {packed:?}");
+    assert_eq!(check(&kept), first);
+    // One file is new, and the compiler takes the text of the other one from what it has saved
+    for (at, text) in [other.replace("{ 2 }", "{ println!(); 2 }"), other.into(), other.replace("{ 3 }", "{ println!(); 3 }")].iter().enumerate() {
+        std::fs::write(folder.0.join("src/other.rs"), text).unwrap();
+        let now = check(&kept);
+        assert_eq!(now, check(&cache(&format!("fresh-{at}"))), "{at}");
+        assert_eq!(now.1.matches("\"broken\"").count(), if at == 0 { 2 } else { 0 }, "{at} {now:?}");
+        // If the date of a text has changed since the compiler wrote it, nothing gets packed in that run. That happens on GitHub's machines. The next one compiles the crate from nothing, with the same answers, and packs it
+        if texts().0 > 0 {
+            assert_eq!(check(&kept), now, "{at}");
+        }
+        assert_eq!(texts().0, 0, "{at} {now:?}");
+    }
+    let last = check(&kept);
+    for one in texts().1 {
+        let mut bytes = std::fs::read(&one).unwrap();
+        let at = bytes.len() / 2;
+        bytes[at] ^= 1;
+        std::fs::write(one, bytes).unwrap();
+    }
+    assert_eq!(check(&kept), last);
+    std::fs::write(folder.0.join("src/other.rs"), other).unwrap();
+    assert_eq!(check(&kept), first);
+}
+
+/// What the compiler has written for somebody else's crate is read once, and then only a packed form of it stays. The answers are the same with it, and also if somebody has damaged it.
+#[test]
+fn what_others_wrote_is_kept_packed() {
+    let below = "pub fn loud(x: u8) -> u8 { debug_assert!(x < 200); println!(\"{x}\"); x }\npub fn calm(x: u8) -> u8 { x / 2 }\n";
+    let own = "// holds: uses nothing\npub fn one() -> u8 { below::calm(7) }\n// holds: uses nothing\npub fn two() -> u8 { below::loud(7) }\n";
+    let folder = Folder::with("packed", &[
+        ("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbelow = { path = \"below\" }\n[workspace]\n"), ("src/lib.rs", own),
+        ("below/.cargo-checksum.json", "{}"), ("below/Cargo.toml", "[package]\nname = \"below\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), ("below/src/lib.rs", below),
+    ]);
+    let cache = folder.0.join("made");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("CACHEDIR.TAG"), "").unwrap();
+    let of_below = || {
+        let all: Vec<PathBuf> = files(&cache).into_iter().filter(|one| one.to_str().unwrap().contains("/ir/below-")).collect();
+        (all.iter().filter(|one| one.extension().is_some_and(|one| one == "ll")).count(), all.into_iter().filter(|one| one.ends_with("pieces")).collect::<Vec<_>>())
+    };
+    let check = || {
+        let out = folder.holds().env("HOLDS_CACHE", &cache).args(["check", "--json"]).arg(folder.0.join("src/lib.rs")).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let first = check();
+    assert!(first.1.contains("\"kept\"") && first.1.contains("\"broken\"") && first.0 == Some(1), "{first:?}");
+    let (left, packed) = of_below();
+    assert!(left == 0 && packed.len() == 2, "{left} {packed:?}");
+    assert_eq!(check(), first);
+    for one in &packed {
+        let mut bytes = std::fs::read(one).unwrap();
+        let at = bytes.len() / 2;
+        bytes[at] ^= 1;
+        std::fs::write(one, bytes).unwrap();
+    }
+    assert_eq!(check(), first);
+    std::fs::write(&packed[0], "").unwrap();
+    assert_eq!(check(), first);
+    assert_eq!(of_below().0, 0);
 }
 
 /// Some build scripts ask the compiler what it can do, and cargo hands them our program for that. With a wrong answer the project becomes another one, and with none
@@ -2675,6 +2793,39 @@ fn main() {
     let promised: Vec<(&str, &str)> = all.iter().filter_map(|one| Some((one["function"].as_str()?, one["promise"].as_str()?))).collect();
     assert_eq!(promised, [("good_text", "kept"), ("good_file", "kept"), ("bad_text", "kept"), ("bad_file", "kept"), ("told", "broken")], "{all:?}");
     assert!(all.iter().all(|one| !one["function"].is_null()), "{all:?}");
+}
+
+/// Some build scripts build something small with a cargo of their own, in a folder of their own, such as the one of `stdbuf` in uutils/coreutils. What we tell cargo about folders isn't meant for that one: it waited for the
+/// folder that ours had locked, so ours waited for itself, and after ten minutes nobody knew anything.
+#[test]
+fn a_build_script_may_run_a_cargo_of_its_own() {
+    let build = r#"fn main() {
+    println!("cargo:rustc-check-cfg=cfg(built)");
+    let out = format!("{}/inner-build", std::env::var("OUT_DIR").unwrap());
+    let done = std::process::Command::new(std::env::var("CARGO").unwrap()).args(["build", "--offline", "--release", "--target-dir", &out]).current_dir("inner").status().unwrap();
+    if done.success() && std::path::Path::new(&out).join("release/libinner.rlib").is_file() {
+        println!("cargo:rustc-cfg=built");
+    }
+}
+"#;
+    let own = |name: &str, when: &str| format!("// holds: uses nothing\npub fn {name}() {{\n    #[cfg({when})]\n    println!();\n}}\n");
+    let toml = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n");
+    let inner = "// holds: uses nothing\npub fn inner() { println!(); }\n";
+    let folder = Folder::with("cargo-in-cargo", &[("Cargo.toml", &toml("outer")), ("build.rs", build), ("src/lib.rs", &[own("built", "not(built)"), own("told", "built")].concat()), ("inner/Cargo.toml", &toml("inner")), ("inner/src/lib.rs", inner)]);
+    let mut child = folder.holds().args(["check", "--json"]).arg(folder.0.join("src/lib.rs")).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let begun = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if begun.elapsed() > std::time::Duration::from_secs(240) {
+            let _ = child.kill();
+            panic!("it waits for itself");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    let all: Vec<serde_json::Value> = said.lines().map(|one| serde_json::from_str(one).unwrap()).collect();
+    let promised: Vec<(&str, &str)> = all.iter().filter_map(|one| Some((one["function"].as_str()?, one["promise"].as_str()?))).collect();
+    // What the inner one has built isn't a part of this project
+    assert_eq!(promised, [("built", "kept"), ("told", "broken")], "{said}");
 }
 
 /// What the compiler has read the last time says nothing about now, if it doesn't get that far.
@@ -3341,7 +3492,8 @@ fn a_whole_project() {
     // Cargo would write one, and nothing may change in the project. How to tell it differs from version to version
     assert!(!folder.0.join("Cargo.lock").exists());
     let all = "src/lib.rs\n  WRONG  line 2: wrong calls days: that doesn't fit, for example with x = 0\n\ntests/loud.rs\n  WRONG  line 2: shout breaks its promise: it prints\n\n";
-    assert!(said.starts_with(all) && number == 1, "{said}{number}");
+    // If there's a list for this Rust, the kind stands behind the word
+    assert!(said.replace(" (prints(out))", "").starts_with(all) && number == 1, "{said}{number}");
     assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "--text"], ""), (said.clone(), 1));
     assert_eq!(run(&mut Command::new(env!("CARGO_BIN_EXE_cargo-holds")), &["holds", "check", "--text", "."], ""), (said, 1));
     // Only what's below, and the lines of one project don't name it

@@ -73,6 +73,16 @@ pub enum FloatOp {
     ToFloat,
 }
 
+impl FloatOp {
+    /// All of its inputs are decimals, and it makes no difference which `NaN` one of them is.
+    fn takes_decimals(self) -> bool {
+        match self {
+            FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div | FloatOp::Rem | FloatOp::Eq | FloatOp::Less | FloatOp::LessOrEq | FloatOp::Sqrt | FloatOp::Floor | FloatOp::Ceil | FloatOp::Trunc | FloatOp::Round | FloatOp::RoundEven | FloatOp::ToU | FloatOp::ToS | FloatOp::ToFloat => true,
+            FloatOp::FromU | FloatOp::FromS => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Node {
     pub op: Op,
@@ -139,14 +149,16 @@ fn nan(width: u8) -> u128 {
     if width == 32 { f32::NAN.to_bits() as u128 } else { f64::NAN.to_bits() as u128 }
 }
 
-/// With this on its right side, nothing changes.
-fn same_with(op: FloatOp, width: u8) -> u128 {
+/// With this on its right side, nothing changes. Not every operation has such a number.
+fn same_with(op: FloatOp, width: u8) -> Option<u128> {
     let one = match op {
         FloatOp::Add => -0.0,
         FloatOp::Sub => 0.0,
-        _ => 1.0f64,
+        FloatOp::Mul | FloatOp::Div => 1.0f64,
+        // any other: it has none, as far as anybody here knows
+        _ => return None,
     };
-    if width == 32 { (one as f32).to_bits() as u128 } else { one.to_bits() as u128 }
+    Some(if width == 32 { (one as f32).to_bits() as u128 } else { one.to_bits() as u128 })
 }
 
 fn is_nan(value: u128, width: u8) -> bool {
@@ -258,13 +270,10 @@ impl Terms {
         self.vars[var as usize]
     }
 
-    pub fn count(&self) -> usize {
-        self.nodes.len()
-    }
-
     pub fn value(&self, one: Term) -> Option<u128> {
         match self.node(one).op {
             Op::Const(value) => Some(value),
+            // any other: no plain number, so less is known
             _ => None,
         }
     }
@@ -326,6 +335,7 @@ impl Terms {
             match node.op {
                 Op::WiderU | Op::WiderS => one = node.args[0],
                 Op::Add if self.value(node.args[1]).is_some() => one = node.args[0],
+                // any other: stays as it is
                 _ => return one,
             }
         }
@@ -375,6 +385,7 @@ impl Terms {
         let only = match op {
             Op::Const(_) => Only::Nothing,
             Op::Var(var) => Only::One(var),
+            // any other: `count` has every kind by name
             _ => args[..op.count()].iter().fold(Only::Nothing, |all, one| match (all, self.only(*one)) {
                 (Only::Nothing, one) | (one, Only::Nothing) => one,
                 (one, other) if one == other => one,
@@ -414,12 +425,14 @@ impl Terms {
                 let (unsigned, with_sign) = match node.op {
                     Op::Add => ((a.low.checked_add(b.low), a.high.checked_add(b.high)), (a.low_s.checked_add(b.low_s), a.high_s.checked_add(b.high_s))),
                     Op::Sub => ((a.low.checked_sub(b.high), a.high.checked_sub(b.low)), (a.low_s.checked_sub(b.high_s), a.high_s.checked_sub(b.low_s))),
-                    _ => {
+                    Op::Mul => {
                         let corners = [a.low_s.checked_mul(b.low_s), a.low_s.checked_mul(b.high_s), a.high_s.checked_mul(b.low_s), a.high_s.checked_mul(b.high_s)];
                         let corners: Option<Vec<i128>> = corners.into_iter().collect();
                         let ends = corners.map(|all| (*all.iter().min().unwrap(), *all.iter().max().unwrap()));
                         ((a.low.checked_mul(b.low), a.high.checked_mul(b.high)), (ends.map(|one| one.0), ends.map(|one| one.1)))
                     }
+                    // any other: it can give anything
+                    _ => ((None, None), (None, None)),
                 };
                 let mut range = all;
                 match unsigned {
@@ -574,6 +587,7 @@ impl Terms {
                 let plain = [0.0, -0.0, 1.0, -1.0, 0.5, 2.5, 100.0, 1e9, -1e9, 1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY][next() as usize % 13];
                 if width == 32 { (plain as f32).to_bits() as u128 } else { plain.to_bits() as u128 }
             }
+            // any other: these are only numbers to try
             _ => match next() % 5 {
                 0 | 1 if !self.compared.is_empty() => {
                     let one = any(&self.compared, next());
@@ -646,6 +660,7 @@ impl Terms {
             Op::And | Op::Or | Op::Shl | Op::ShrU | Op::ShrS => by.is_some(),
             Op::Cut(_) | Op::Join | Op::WiderU | Op::WiderS => true,
             Op::If => self.is_set(first),
+            // any other: then it's only set if all of it is
             _ => false,
         };
         if is_part || !self.is_set(result) { result } else { self.add(op, width, all) }
@@ -654,7 +669,7 @@ impl Terms {
     fn made(&mut self, op: Op, width: u8, args: &[Term]) -> Term {
         let mut all = [NONE; 3];
         all[..args.len()].copy_from_slice(args);
-        if matches!(op, Op::Float(one) if !matches!(one, FloatOp::FromU | FloatOp::FromS)) {
+        if matches!(op, Op::Float(one) if one.takes_decimals()) {
             all = all.map(|one| if self.node(one).op == Op::AnyNan { self.node(one).args[0] } else { one });
         }
         let ([mut a, mut b, c], args) = (all, &all[..args.len()]);
@@ -732,7 +747,7 @@ impl Terms {
             }
             (Op::AnyNan, Op::Const(value), _) if !is_nan(value, width) => return a,
             // Nothing more, or once: only a `NaN` could come out as another one, and `float` knows that
-            (Op::Float(one @ (FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div)), _, Some(value)) if value == same_with(one, width) => return a,
+            (Op::Float(one), _, Some(value)) if same_with(one, width) == Some(value) => return a,
             // The other sign, or none
             (Op::Xor | Op::And, Op::AnyNan, Some(sign)) if sign == if op == Op::Xor { mask(width - 1) + 1 } else { mask(width - 1) } => {
                 let [one, any] = [0, 1].map(|at| self.make(op, width, &[left.args[at], b]));
@@ -838,6 +853,7 @@ impl Terms {
                     let (a, b) = (self.make(op, width, &[left.args[0]]), self.make(op, width, &[left.args[1]]));
                     return self.make(left.op, width, &[a, b]);
                 }
+                // any other: stays as it is
                 _ => {}
             },
             Op::Join if self.value(a) == Some(0) => return self.make(Op::WiderU, width, &[b]),
@@ -851,6 +867,7 @@ impl Terms {
                     return self.make(Op::Cut(lower), width, &[left.args[0]]);
                 }
             }
+            // any other: stays as it is
             _ => {}
         }
         let mut args = all;
@@ -882,6 +899,7 @@ impl Terms {
                 (same == value).then(|| all.number(less, width))
             }
             op if op == kind && all.width(one.args[0]) == width => Some(one.args[0]),
+            // any other: stays as it is
             _ => None,
         };
         let (a, b) = (back(self, left)?, back(self, right)?);
@@ -900,6 +918,7 @@ impl Terms {
             Op::Add | Op::Sub | Op::Or | Op::Xor => of(0).min(of(1)),
             Op::And => of(0).max(of(1)),
             Op::If => of(1).min(of(2)),
+            // any other: nothing is known about its zeros
             _ => 0,
         }
     }
@@ -914,6 +933,7 @@ impl Terms {
                 (Op::Add, Some(_)) => self.factor(node.args[0]),
                 _ => (one, 1),
             },
+            // any other: times one is always right
             _ => (one, 1),
         }
     }
@@ -929,6 +949,7 @@ impl Terms {
                 }
                 a
             }
+            // any other: `factor` is right for each kind
             _ => self.factor(one).1,
         }
     }
@@ -955,6 +976,7 @@ impl Terms {
                 Op::Add => todo.extend([(node.args[0], times), (node.args[1], times)]),
                 Op::Sub => todo.extend([(node.args[0], times), (node.args[1], times.wrapping_neg())]),
                 Op::Mul if let Some(by) = self.value(node.args[1]) => todo.push((node.args[0], times.wrapping_mul(by))),
+                // any other: a part of its own, whatever it is
                 _ => match parts.iter_mut().find(|one| one.0 == term) {
                     Some(part) => part.1 = part.1.wrapping_add(times),
                     None => parts.push((term, times)),
@@ -987,6 +1009,7 @@ impl Terms {
                 let first = self.divided(node.args[0], by)?;
                 Some(self.plus_number(first, more / by))
             }
+            // any other: then it isn't divided
             _ => None,
         }
     }
@@ -995,6 +1018,7 @@ impl Terms {
         match self.node(one).op {
             Op::Const(_) => true,
             Op::WiderU | Op::WiderS => self.width(self.node(one).args[0]) <= than,
+            // any other: less is known then
             _ => false,
         }
     }
@@ -1056,6 +1080,7 @@ impl Terms {
             match node.op {
                 Op::Const(value) => table.fill(value),
                 Op::Var(_) => (0..256).for_each(|at| table[at] = at as u128 & mask(node.width)),
+                // any other: `calculate` has every kind by name
                 _ => {
                     let args = &node.args[..node.op.count()];
                     args.iter().for_each(|&arg| _ = self.table(arg));
@@ -1081,6 +1106,7 @@ impl Terms {
         let value = match node.op {
             Op::Const(value) => return value,
             Op::Var(var) => vars(var) & mask(node.width),
+            // any other: `calculate` has every kind by name
             _ => {
                 let mut values = [0; 3];
                 for at in 0..node.op.count() {
@@ -1122,9 +1148,9 @@ impl Op {
             Op::If => 3,
             Op::Float(one) => match one {
                 FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div | FloatOp::Rem | FloatOp::Eq | FloatOp::Less | FloatOp::LessOrEq => 2,
-                _ => 1,
+                FloatOp::Sqrt | FloatOp::Floor | FloatOp::Ceil | FloatOp::Trunc | FloatOp::Round | FloatOp::RoundEven | FloatOp::FromU | FloatOp::FromS | FloatOp::ToU | FloatOp::ToS | FloatOp::ToFloat => 1,
             },
-            _ => 2,
+            Op::Add | Op::Sub | Op::Mul | Op::DivU | Op::DivS | Op::RemU | Op::RemS | Op::And | Op::Or | Op::Xor | Op::Shl | Op::ShrU | Op::ShrS | Op::Eq | Op::LessU | Op::LessS | Op::Join | Op::AnyNan => 2,
         }
     }
 }
@@ -1205,7 +1231,8 @@ fn in_floats(op: FloatOp, width: u8, from: u8, a: u128, b: u128) -> u128 {
         FloatOp::FromS if width == 32 => (signed(a, from) as f32).to_bits() as u128,
         FloatOp::FromS => (signed(a, from) as f64).to_bits() as u128,
         _ if from == 32 => with!(f32, u32),
-        _ => with!(f64, u64),
+        _ if from != 64 => unreachable!("a decimal with {from} bits"),
+        FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div | FloatOp::Rem | FloatOp::Eq | FloatOp::Less | FloatOp::LessOrEq | FloatOp::Sqrt | FloatOp::Floor | FloatOp::Ceil | FloatOp::Trunc | FloatOp::Round | FloatOp::RoundEven | FloatOp::ToU | FloatOp::ToS | FloatOp::ToFloat => with!(f64, u64),
     }
 }
 
@@ -1223,6 +1250,7 @@ pub mod tests {
         match node.op {
             Op::Const(value) => value.to_string(),
             _ if depth == 0 => "..".into(),
+            // any other: only for whoever reads it
             op => format!("({op:?}{})", (0..op.count()).map(|at| format!(" {}", inside(terms, node.args[at], depth - 1))).collect::<String>()),
         }
     }
@@ -1401,6 +1429,7 @@ pub mod tests {
             let args: Vec<Term> = args.iter().map(|one| one.0).collect();
             let made = match op {
                 Op::Float(one @ (Add | Sub | Mul | Div | Sqrt | Floor | Ceil | Trunc | Round | RoundEven | ToFloat)) => terms.float(one, out, &args),
+                // any other: `make` takes every kind
                 _ => terms.make(op, out, &args),
             };
             // If that's `NaN`, it's this one

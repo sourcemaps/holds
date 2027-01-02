@@ -9,15 +9,15 @@ use rustc_hash::FxHashMap;
 pub fn faults(unit: &Unit) -> Vec<String> {
     let mut found = vec![];
     for (at, one) in unit.functions.iter().enumerate() {
-        let name = unit.symbols.get(one.symbol as usize).map_or("?".into(), |one| one.name.to_string());
+        let name = unit.symbols.get(one.symbol.at()).map_or("?".into(), |one| one.name.to_string());
         let mut say = |what: String| found.push(format!("{name}: {what}"));
-        if unit.symbols.get(one.symbol as usize).map(|one| one.is) != Some(Is::Function(at as u32)) {
+        if unit.symbols.get(one.symbol.at()).map(|one| one.is) != Some(Is::Function(at as u32)) {
             say("its symbol doesn't lead to it".into());
         }
         of_function(unit, one, &mut say);
     }
     for (at, one) in unit.globals.iter().enumerate() {
-        if unit.symbols.get(one.symbol as usize).map(|one| one.is) != Some(Is::Global(at as u32)) {
+        if unit.symbols.get(one.symbol.at()).map(|one| one.is) != Some(Is::Global(at as u32)) {
             found.push(format!("global {at}: its symbol doesn't lead to it"));
         }
         if let Some(part) = one.parts.iter().find(|part| part.0 + part.2.size() > one.size) {
@@ -30,14 +30,14 @@ pub fn faults(unit: &Unit) -> Vec<String> {
             Type::Address { to: item, .. } | Type::List { item, .. } | Type::Array { item, .. } => vec![*item],
             Type::Struct { fields, .. } => fields.iter().map(|one| one.ty).collect(),
             Type::Choice { cases, .. } => cases.iter().flat_map(|one| &one.fields).map(|one| one.ty).collect(),
-            _ => vec![],
+            Type::Num { .. } | Type::Float { .. } | Type::Code | Type::Unknown { .. } => vec![],
         };
-        if below.iter().any(|one| *one as usize >= many) {
+        if below.iter().any(|one| one.at() >= many) {
             found.push(format!("type {at}: has a type inside that doesn't exist"));
         } else if let Type::Struct { size, fields, name } = one
             && let Some(field) = fields.iter().find(|one| one.at + unit.size_of(one.ty) > *size)
         {
-            found.push(format!("type {at}, `{name}` with {size} bytes: `{}` at {} lies behind its end, as {:?}", field.name, field.at, unit.types[field.ty as usize]));
+            found.push(format!("type {at}, `{name}` with {size} bytes: `{}` at {} lies behind its end, as {:?}", field.name, field.at, unit.types[field.ty.at()]));
         }
     }
     found
@@ -46,11 +46,11 @@ pub fn faults(unit: &Unit) -> Vec<String> {
 fn of_function(unit: &Unit, one: &Function, say: &mut impl FnMut(String)) {
     let mut kinds: FxHashMap<Reg, Kind> = FxHashMap::default();
     let mut writes = |reg: Reg, kind: Kind, say: &mut dyn FnMut(String)| {
-        if reg >= one.registers {
-            say(format!("register {reg} is higher than `registers` says"));
+        if reg >= Reg::after(one.registers) {
+            say(format!("register {reg:?} is higher than `registers` says"));
         }
         if kinds.insert(reg, kind).is_some() {
-            say(format!("register {reg} gets written in two places"));
+            say(format!("register {reg:?} gets written in two places"));
         }
     };
     one.params.iter().chain(one.blocks.iter().flat_map(|one| &one.params)).for_each(|(reg, kind)| writes(*reg, kind.clone(), say));
@@ -69,9 +69,9 @@ fn of_function(unit: &Unit, one: &Function, say: &mut impl FnMut(String)) {
     }
     for (number, block) in one.blocks.iter().enumerate() {
         let mut see = |val: &Val| {
-            names_in(val, &mut |name| if name as usize >= unit.symbols.len() { say(format!("block {number}: a name that doesn't exist")) });
+            names_in(val, &mut |name| if name.at() >= unit.symbols.len() { say(format!("block {number}: a name that doesn't exist")) });
             if let Val::Reg(reg) = val && !kinds.contains_key(reg) {
-                say(format!("block {number}: register {reg} never gets a value"));
+                say(format!("block {number}: register {reg:?} never gets a value"));
             }
         };
         block.steps.iter().for_each(|step| vals_of(&step.what, &mut see));
@@ -96,18 +96,18 @@ fn of_function(unit: &Unit, one: &Function, say: &mut impl FnMut(String)) {
                 say(format!("line {}: a value of another kind than the step says: {:?}", step.place.line, step.what));
             }
         }
-        let crashes = block.steps.iter().filter_map(|one| if let What::Call { if_crash, .. } = &one.what { if_crash.as_ref() } else { None });
+        let crashes = block.steps.iter().filter_map(|one| one.what.if_crash());
         let jumps: Vec<&Jump> = match &block.end {
             End::Goto(jump) => vec![jump],
             End::If { yes, no, .. } => vec![yes, no],
             End::Switch { cases, other, .. } => cases.iter().map(|one| &one.1).chain([other]).collect(),
-            _ => vec![],
+            End::Give(_) | End::Crash(..) | End::Never => vec![],
         };
         for jump in jumps.into_iter().chain(crashes) {
-            match one.blocks.get(jump.to as usize) {
+            match one.blocks.get(jump.to.at()) {
                 None => say(format!("block {number}: jumps to a block that doesn't exist")),
                 Some(to) if to.params.len() != jump.with.len() || std::iter::zip(&to.params, &jump.with).any(|(param, val)| !is(val, &param.1)) => {
-                    say(format!("block {number}: brings other values to block {} than that one wants", jump.to));
+                    say(format!("block {number}: brings other values to block {} than that one wants", jump.to.at()));
                 }
                 Some(_) => {}
             }

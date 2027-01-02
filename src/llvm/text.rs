@@ -3,7 +3,7 @@
 use super::Dialect;
 use super::debug::{Metadata, Places, Types};
 use crate::core::check::in_parallel;
-use crate::core::form::{Global, HIDDEN_CODE, Is, Kind, MORE_INPUTS, Outer, Place, SymId, Symbol, Text, Unit, Unread, Val, behind};
+use crate::core::form::{Global, HIDDEN_CODE, Is, Kind, MORE_INPUTS, Outer, Place, SymId, Symbol, Text, TypeId, Unit, Unread, Val, behind};
 use super::function::Raw;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
@@ -171,11 +171,13 @@ impl Ty {
 pub struct Cursor<'a> {
     pub text: &'a [u8],
     pub at: usize,
+    /// It reads the body of the function that begins here. What nobody knows in there is only missing in that one.
+    pub in_body_of: Option<usize>,
 }
 
 impl<'a> Cursor<'a> {
     pub fn new(text: &'a [u8], at: usize) -> Self {
-        Cursor { text, at }
+        Cursor { text, at, in_body_of: None }
     }
 
     pub fn space(&mut self) {
@@ -220,6 +222,35 @@ impl<'a> Cursor<'a> {
         let name = &self.text[self.at + 1..end];
         self.at = (end + 1).min(self.text.len());
         name
+    }
+
+    /// What's no number, since LLVM 23: `+inf`, `-qnan`, `+nan(0x3FFFFF)` and `-snan(0x1)`, with a sign in front each time. In the brackets stand the bits behind the one that says whether it's quiet.
+    /// `word`: what has been read of it, which is nothing if it begins with a `+`. Gives the bits. Nothing: it's something else, and then nothing more has been read.
+    fn odd_decimal(&mut self, word: &[u8], bits: u32) -> Option<u64> {
+        let mut next = self.clone();
+        let (is_below, word) = match word.strip_prefix(b"-") {
+            Some(word) => (true, word),
+            None if word.is_empty() && next.text.get(next.at) == Some(&b'+') => {
+                next.at += 1;
+                (false, next.word())
+            }
+            None => return None,
+        };
+        let (wide, far) = if bits == 32 { (8, 23) } else { (11, 52) };
+        let quiet = 1u64 << (far - 1);
+        let mut inside = || {
+            let hex = Some(next.eat("(")).filter(|one| *one).and_then(|_| std::str::from_utf8(next.word()).ok()?.strip_prefix("0x"))?;
+            u64::from_str_radix(hex, 16).ok().filter(|one| (1..quiet).contains(one) && next.eat(")"))
+        };
+        let rest = match word {
+            b"inf" => 0,
+            b"qnan" => quiet,
+            b"nan" => quiet | inside()?,
+            b"snan" => inside()?,
+            _ => return None,
+        };
+        self.at = next.at;
+        Some((is_below as u64) << (wide + far) | ((1 << wide) - 1) << far | rest)
     }
 
     pub fn line_end(&self) -> usize {
@@ -325,12 +356,14 @@ pub struct Module<'a> {
     pub is_rust: bool,
     /// The first place where nobody here knows what stands there. Then nothing in this file counts.
     unread: Mutex<Option<usize>>,
+    /// The same inside of a function, by where that one begins. Then only that one counts for nothing.
+    unread_bodies: Mutex<FxHashMap<usize, usize>>,
 }
 
 impl<'a> Module<'a> {
     pub fn new(source: &'a str) -> Self {
         let text = source.as_bytes();
-        let mut all = Module { text, metadata: vec![], named: FxHashMap::default(), symbols: FxHashMap::default(), unit: Unit::default(), functions: vec![], globals: vec![], declares: vec![], missing: Mutex::default(), never_return: vec![], returns_twice: vec![], tables: vec![], is_c: false, is_rust: false, unread: Mutex::default() };
+        let mut all = Module { text, metadata: vec![], named: FxHashMap::default(), symbols: FxHashMap::default(), unit: Unit::default(), functions: vec![], globals: vec![], declares: vec![], missing: Mutex::default(), never_return: vec![], returns_twice: vec![], tables: vec![], is_c: false, is_rust: false, unread: Mutex::default(), unread_bodies: Mutex::default() };
         let mut named = FxHashMap::default();
         let mut at = 0;
         while at < text.len() {
@@ -423,13 +456,42 @@ impl<'a> Module<'a> {
         *first = Some(first.map_or(at, |one| one.min(at)));
     }
 
+    /// The same where this one reads. In the body of a function, all others are still as good as before.
+    fn stuck_here(&self, cursor: &Cursor<'a>) {
+        match cursor.in_body_of {
+            Some(begin) => _ = self.unread_bodies.lock().unwrap().entry(begin).or_insert(cursor.at),
+            None => self.stuck(cursor.at),
+        }
+    }
+
+    /// What stands where nobody got any further in the function that begins here.
+    pub fn unread_in(&self, begin: usize) -> Option<String> {
+        self.unread_bodies.lock().unwrap().get(&begin).map(|at| self.line_from(*at))
+    }
+
+    /// Everything that the text of this function names: whoever can't read it only knows that it may do anything with these.
+    pub fn named_in(&self, begin: usize) -> Vec<SymId> {
+        let text = &self.text[begin..];
+        let text = &text[..memchr::memmem::find(text, b"\n}").unwrap_or(text.len())];
+        let all = memchr::memchr_iter(b'@', text).filter_map(|at| self.symbols.get(Cursor::new(text, at + 1).name()).copied());
+        let mut all: Vec<SymId> = all.skip(1).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    fn line_from(&self, at: usize) -> String {
+        let line = &self.text[at.min(self.text.len())..];
+        String::from_utf8_lossy(&line[..line.len().min(160)]).lines().next().unwrap_or_default().chars().take(40).collect()
+    }
+
     /// Is there more, before this sign closes the list? `before`: where the last one began. If nobody has read anything since, it would go on for ever.
     pub fn has_more(&self, cursor: &mut Cursor<'a>, close: &str, before: &mut Option<usize>) -> bool {
         if cursor.eat(close) {
             return false;
         }
         if cursor.peek() == 0 || before.replace(cursor.at) == Some(cursor.at) {
-            self.stuck(cursor.at);
+            self.stuck_here(cursor);
             return false;
         }
         true
@@ -439,10 +501,11 @@ impl<'a> Module<'a> {
     fn trouble(&self, dialect: &dyn Dialect) -> Option<Unread> {
         let at = self.unread.lock().unwrap().take()?;
         let from = memchr::memmem::find(self.text, b"source_filename = \"").map(|one| Cursor::new(self.text, one + "source_filename = ".len()).name());
-        let line = &self.text[at.min(self.text.len())..];
-        let line: String = String::from_utf8_lossy(&line[..line.len().min(160)]).lines().next().unwrap_or_default().chars().take(40).collect();
-        let file = from.and_then(|one| dialect.ours(std::str::from_utf8(one).ok()?)).unwrap_or_default();
-        Some(Unread { file, why: format!("nobody here can read what the compiler says about this file, from `{line}` on. It may be too old or too new").into() })
+        let from = from.and_then(|one| std::str::from_utf8(one).ok()).unwrap_or("");
+        let (file, line) = (dialect.ours(from), self.line_from(at));
+        // Whose is it? For Rust, that's the crate with the number of the piece, and nobody asks about that as about a file
+        let what = if file.is_some() || from.is_empty() { "this file".into() } else { format!("`{from}`") };
+        Some(Unread { file: file.unwrap_or_default(), why: format!("nobody here can read what the compiler says about {what}, from `{line}` on. It may be too old or too new").into() })
     }
 
     /// The unit, and the functions without a body that the project declares by itself, and no header of the system.
@@ -481,7 +544,7 @@ impl<'a> Module<'a> {
 
     /// Whoever has something with a closure in it as `Box<dyn Any>` may know the type and call it. Then its table names the function, behind its end.
     fn show_hidden(&mut self, types: &mut Types<'a, '_>) {
-        let mut by_type: FxHashMap<u32, Vec<SymId>> = FxHashMap::default();
+        let mut by_type: FxHashMap<TypeId, Vec<SymId>> = FxHashMap::default();
         for function in self.unit.functions.iter().filter(|_| !self.tables.is_empty()) {
             let Some(first) = function.inputs.as_ref().ok().and_then(|all| all.first()) else { continue };
             behind(&types.all, first.ty).into_iter().for_each(|one| by_type.entry(one).or_default().push(function.symbol));
@@ -524,14 +587,14 @@ impl<'a> Module<'a> {
     pub fn symbol(&self, name: &'a [u8]) -> SymId {
         self.symbols.get(name).copied().unwrap_or_else(|| {
             self.missing.lock().unwrap().push(name);
-            0
+            SymId::new(0)
         })
     }
 
     fn add_symbol(&mut self, name: &'a [u8]) {
         self.symbols.entry(name).or_insert_with(|| {
             self.unit.symbols.push(Symbol { name: String::from_utf8_lossy(name).into(), is: Is::Elsewhere, is_private: false });
-            self.unit.symbols.len() as SymId - 1
+            SymId::new(self.unit.symbols.len() - 1)
         });
     }
 
@@ -609,7 +672,7 @@ impl<'a> Module<'a> {
                 b"float" => Ty::Float(32),
                 b"double" => Ty::Float(64),
                 b"" => {
-                    self.stuck(cursor.at);
+                    self.stuck_here(cursor);
                     Ty::Void
                 }
                 word => match word.strip_prefix(b"i").and_then(|one| std::str::from_utf8(one).ok()?.parse().ok()) {
@@ -631,7 +694,7 @@ impl<'a> Module<'a> {
     /// A sum of addresses, or a question about them, if it's always the same.
     pub fn folded(&self, how: &[u8], a: Val, b: Val) -> Option<Val> {
         // One that's only declared weakly may be null
-        let is_there = |one: SymId| self.unit.symbols[one as usize].is != Is::Elsewhere || self.unit.outer.iter().any(|other| other.symbol == one);
+        let is_there = |one: SymId| self.unit.symbols[one.at()].is != Is::Elsewhere || self.unit.outer.iter().any(|other| other.symbol == one);
         Some(match (how, a, b) {
             (b"add", Val::Sym(name, far), Val::Num(more, 64)) => Val::Sym(name, far.wrapping_add(more as i64)),
             (b"sub", Val::Sym(name, far), Val::Num(less, 64)) => Val::Sym(name, far.wrapping_sub(less as i64)),
@@ -775,6 +838,9 @@ impl<'a> Module<'a> {
                     value.map_or_else(|_| odd(text), |value| Val::Num(value & mask, *bits as u8))
                 }
                 (Ty::Float(bits), text) => {
+                    if let Some(value) = cursor.odd_decimal(text.as_bytes(), *bits as u32) {
+                        return Val::Float(value, *bits as u8);
+                    }
                     let value = match text.strip_prefix("0x").or(text.strip_prefix("f0x")) {
                         Some(hex) => u64::from_str_radix(hex, 16).ok().map(|one| if text.starts_with('f') && *bits == 32 { f32::from_bits(one as u32) as f64 } else { f64::from_bits(one) }),
                         None => {
@@ -782,7 +848,8 @@ impl<'a> Module<'a> {
                             let end = cursor.text[cursor.at..].iter().position(|one| !(is_word(*one) || *one == b'+')).unwrap_or(0);
                             let more = std::str::from_utf8(&cursor.text[cursor.at..cursor.at + end]).unwrap_or("");
                             cursor.at += end;
-                            format!("{text}{more}").parse::<f64>().ok()
+                            // `+nan` without its bits says too little, and `odd_decimal` knows all others that are no numbers
+                            format!("{text}{more}").parse::<f64>().ok().filter(|one| one.is_finite())
                         }
                     };
                     let Some(value) = value else { return odd(text) };
@@ -807,7 +874,7 @@ impl<'a> Module<'a> {
         let is_constant = loop {
             let word = cursor.word();
             match word {
-                b"private" | b"internal" => self.unit.symbols[symbol as usize].is_private = true,
+                b"private" | b"internal" => self.unit.symbols[symbol.at()].is_private = true,
                 b"external" => (is_known, is_outer) = (false, true),
                 b"extern_weak" | b"available_externally" | b"alias" | b"ifunc" => is_known = false,
                 b"constant" | b"global" => break word == b"constant",

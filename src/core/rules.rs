@@ -5,7 +5,7 @@ use super::needs::{vals_at_end, vals_of};
 use super::program::{Fun, Glob, Names, Program, Target, function, names_in};
 use super::view::{Body, Content};
 use super::work;
-use crate::lang::{Does, Fits, Listed, On, Outside, Source};
+use super::look::{Does, Fits, Listed, On, Outside, Source};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
 
@@ -434,7 +434,7 @@ pub fn reached(names: &dyn Owners, from: Target) -> Vec<Fun> {
     while let Some(one) = todo.pop() {
         match one {
             Target::Fun(fun) if names.is_owned(fun) => found.push(fun),
-            _ => mentions(names, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
+            Target::Fun(_) | Target::Glob(_) | Target::Outside => mentions(names, one, &mut |_, _, below| if seen.insert(below) { todo.push(below) }),
         }
     }
     found.sort_unstable();
@@ -526,8 +526,8 @@ pub fn mentions<N: Names + ?Sized>(names: &N, one: Target, see: &mut impl FnMut(
                 let mut line = function.place.line;
                 for (step, at_line) in std::iter::zip(&block.steps, lines_of(&function, block)) {
                     line = at_line;
-                    if let What::Call { who: Who::Known(name), .. } = &step.what {
-                        name_in(at.0, line, true, *name);
+                    if let Some(name) = step.what.calls() {
+                        name_in(at.0, line, true, name);
                     }
                     vals_of(&step.what, &mut |val| names_in(val, &mut |name| name_in(at.0, line, false, name)));
                 }
@@ -541,8 +541,8 @@ pub fn mentions<N: Names + ?Sized>(names: &N, one: Target, see: &mut impl FnMut(
 pub fn names_of(function: &Function, see: &mut impl FnMut(SymId)) {
     for block in &function.blocks {
         for step in &block.steps {
-            if let What::Call { who: Who::Known(name), .. } = &step.what {
-                see(*name);
+            if let Some(name) = step.what.calls() {
+                see(name);
             }
             vals_of(&step.what, &mut |val| names_in(val, see));
         }
@@ -559,6 +559,7 @@ fn rules(program: &Program, listed: usize, one: &Listed, fun: Fun) -> Rules {
         let here = unit.symbols.iter().find(|one| one.name == *name && one.is != Is::Elsewhere);
         match here.map_or(program.named(name), |one| if let Is::Function(at) = one.is { Target::Fun(Fun(fun.0, at)) } else { Target::Outside }) {
             Target::Fun(one) => Test::Asks(one),
+            // any other: ends as unknown
             _ => Test::Unknown("the function that would check it is missing".into()),
         }
     };
@@ -568,7 +569,7 @@ fn rules(program: &Program, listed: usize, one: &Listed, fun: Fun) -> Rules {
             (On::Input(at), Ok(inputs)) => inputs.get(at).map(|one| one.ty),
             (On::Input(_), Err(_)) => None,
         };
-        let test = match (&one.fits, ty.map(|ty| &unit.types[ty as usize])) {
+        let test = match (&one.fits, ty.map(|ty| &unit.types[ty.at()])) {
             (Fits::Ranges(ranges), Some(Type::Num { signed, .. })) => Test::Ranges(ranges.clone(), *signed),
             (Fits::Ranges(_), _) => Test::Unknown("it isn't about a whole number".into()),
             (Fits::Asks(name), _) => helper(name),

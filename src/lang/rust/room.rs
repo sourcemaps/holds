@@ -4,6 +4,7 @@
 
 use super::library::{close_angle, is_number, path_of, shown, top_level};
 use crate::core::form::{Function, Input, Kind, Math, Part, Reg, Step, Text, Turn, Type, TypeId, Unit, Val, What, Who};
+use crate::core::packed::{Packed, Reader, Writer};
 use rustc_hash::FxHashMap;
 
 /// Any number at all.
@@ -16,6 +17,18 @@ const SMALL: u128 = 1 << 15;
 /// How many bytes the types have, at least and at most, by their path without what stands in angles: `Option<u8>` and `Option<String>` are the same one here.
 #[derive(Default, Clone, Debug)]
 pub struct Sizes(FxHashMap<Text, (u64, u64)>);
+
+impl Packed for Sizes {
+    fn put(&self, to: &mut Writer) {
+        let mut all: Vec<(Text, (u64, u64))> = self.0.iter().map(|one| (one.0.clone(), *one.1)).collect();
+        all.sort();
+        all.put(to);
+    }
+
+    fn get(from: &mut Reader) -> Option<Self> {
+        Some(Sizes(Vec::get(from)?.into_iter().collect()))
+    }
+}
 
 impl Sizes {
     /// What a piece says about them: `!7 = !DICompositeType(tag: DW_TAG_structure_type, name: "Row<u8>", scope: !3, .., size: 64, ..)`. If there's no size, it's 0.
@@ -47,18 +60,18 @@ impl Sizes {
                 (path, scope) = (format!("{name}::{path}"), above.clone());
             }
             let size = of(line, " size: ").and_then(|one| one.parse::<u64>().ok()).unwrap_or(0) / 8;
-            all.put(&path.into(), (size, size));
+            all.note(&path.into(), (size, size));
         }
         all
     }
 
-    fn put(&mut self, path: &Text, (least, most): (u64, u64)) {
+    fn note(&mut self, path: &Text, (least, most): (u64, u64)) {
         let known = self.0.entry(path.clone()).or_insert((least, most));
         *known = (known.0.min(least), known.1.max(most));
     }
 
     pub fn add(&mut self, others: &Sizes) {
-        others.0.iter().for_each(|one| self.put(one.0, *one.1));
+        others.0.iter().for_each(|one| self.note(one.0, *one.1));
     }
 
     /// The least and the most bytes that this one may have, with what the compiler puts in between. Nothing: nobody knows.
@@ -176,7 +189,7 @@ impl Sizes {
             let is_there = |one: &Input| {
                 one.parts.iter().any(|part| match part {
                     Part::Address(param) if Some(*param as usize) == place => is_count(unit, one.ty, plus as u64),
-                    Part::Loaded(param, 0) if Some(*param as usize) == place => matches!(&unit.types[one.ty as usize], Type::Address { to, .. } if is_count(unit, *to, plus as u64)),
+                    Part::Loaded(param, 0) if Some(*param as usize) == place => matches!(&unit.types[one.ty.at()], Type::Address { to, .. } if is_count(unit, *to, plus as u64)),
                     _ => false,
                 })
             };
@@ -326,7 +339,7 @@ fn kinds_in(whole: &str) -> Vec<&str> {
 /// What a type says about the number that lies there: is it how many there are of something that needs room?
 fn is_count(unit: &Unit, mut ty: TypeId, mut at: u64) -> bool {
     loop {
-        match &unit.types[ty as usize] {
+        match &unit.types[ty.at()] {
             Type::List { item, count_at, .. } => return at == *count_at && size_of(unit, *item) > 0,
             Type::Struct { fields, .. } => {
                 // There's only one, apart from those that have no bytes: any number of these can lie at the same place, with as many in each of them again
@@ -339,7 +352,7 @@ fn is_count(unit: &Unit, mut ty: TypeId, mut at: u64) -> bool {
 }
 
 fn size_of(unit: &Unit, ty: TypeId) -> u64 {
-    match &unit.types[ty as usize] {
+    match &unit.types[ty.at()] {
         Type::Num { bits, .. } | Type::Float { bits } => (*bits as u64).div_ceil(8),
         Type::Address { .. } | Type::Code => 8,
         Type::List { size, .. } | Type::Struct { size, .. } | Type::Choice { size, .. } | Type::Unknown { size, .. } => *size,

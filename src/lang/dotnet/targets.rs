@@ -4,19 +4,22 @@
 //! A program that only runs before the compiler is no such reason: the answers are for the sources as they lie here, and a note says so.
 
 use super::project::contents;
+use super::reach::{Leads, Reach};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What MSBuild gets asked for, so whatever a project says about these is in its answer.
 pub const ITEMS: [&str; 10] = ["Compile", "CompileBefore", "CompileAfter", "EmbeddedText", "EmbeddedResource", "Reference", "ProjectReference", "PackageReference", "FrameworkReference", "InternalsVisibleTo"];
 /// The last ones only decide whether there's a file with the beginning of a test program.
-pub const PROPERTIES: [&str; 18] = [
+pub const PROPERTIES: [&str; 21] = [
     "OutputType", "DefineConstants", "OtherFlags", "CheckForOverflowUnderflow", "LangVersion", "Nullable", "TargetFramework", "TargetFrameworks", "AssemblyName", "Language", "GeneratedProgramFile", "GenerateProgramFile",
-    "NuGetPackageRoot", "SuppressTfmSupportBuildErrors", "UseWinUI", "UseUwpTools", "RuntimeIdentifier", "PlatformTarget",
+    "NuGetPackageRoot", "SuppressTfmSupportBuildErrors", "UseWinUI", "UseUwpTools", "RuntimeIdentifier", "PlatformTarget", "ProjectAssetsFile", "DisableImplicitFrameworkDefines", "DisableDiagnosticTracing",
 ];
 
-/// .NET's own files ask for these too, and what the code means doesn't hang on them: they say what a package is called, which warnings there are, and where things get written.
-const HARMLESS: [&str; 105] = [
+/// These were let through before there was a trace (`Reach`), and they stay so, whatever it says: with the 49 files more that a web project has, it thinks that nearly everything gets to
+/// the compiler.
+const ALWAYS: [&str; 105] = [
     "AllowUnsafeBlocks", "AppendTargetFrameworkToOutputPath", "AssemblyOriginatorKeyFile", "AssemblyVersion", "Authors", "BaseOutputPath", "CentralPackageTransitivePinningEnabled", "Company", "ConcurrentGarbageCollection",
     "Configuration", "Configurations", "ContinuePackingAfterGeneratingNuspec", "ContinuousIntegrationBuild", "CopyLocalLockFileAssemblies", "Copyright", "DebugSymbols", "DebugType", "DefaultItemExcludes", "DelaySign", "Description", "Deterministic", "DisableImplicitFSharpCoreReference", "DisableImplicitSystemValueTupleReference",
     "DocumentationFile", "EmbedAllSources", "EmbedUntrackedSources", "EnableDefaultCompileItems", "ErrorReport", "FileVersion", "GenerateDocumentationFile", "GeneratePackageOnBuild", "ImplicitUsings", "IncludeBuildOutput",
@@ -28,9 +31,23 @@ const HARMLESS: [&str; 105] = [
     "SignAssembly", "SuppressTfmSupportBuildWarnings", "SymbolPackageFormat", "Tailcalls", "TieredPGO", "Title", "ToolCommandName", "TreatWarningsAsErrors", "UseAppHost", "UserSecretsId", "Version", "VersionPrefix",
     "VersionSuffix", "VSTestTestAdapterPath", "WarningLevel", "WarnOn",
 ];
-const HARMLESS_ITEMS: [&str; 14] = [
+const ALWAYS_ITEMS: [&str; 14] = [
     "AssemblyAttribute", "AssemblyMetadata", "Content", "DotNetCliToolReference", "FileWrites", "Folder", "GlobalPackageReference", "None", "PackageDownload", "PackageVersion", "ProjectCapability", "Service", "SourceRoot", "Using",
 ];
+
+/// Of what leads to the libraries (`Reach`), somebody has looked at these: they say where things get written, what lies beside the program, how it gets published, and what a check of C#'s says.
+/// Which libraries there are, `dotnet restore` has written down. `reach_real.py` sets each of them in real builds. A new one needs the same.
+const HARMLESS: [&str; 73] = [
+    "AppendPlatformToOutputPath", "AppendRuntimeIdentifierToOutputPath", "AppendTargetFrameworkToOutputPath", "ArtifactsPath", "ArtifactsProjectName", "AssemblyOriginatorKeyFile", "AutoGenerateBindingRedirects", "BaseIntermediateOutputPath", "BaseOutputPath",
+    "Configuration", "CopyDocumentationFilesFromPackages", "CopyLocalLockFileAssemblies", "CopyOutputSymbolsToPublishDirectory", "DebugSymbols", "DebugType", "DefaultItemExcludes", "DelaySign", "DocumentationFile", "EnableAotAnalyzer", "EnableCompressionInSingleFile",
+    "EnableDefaultContentItems", "EnableDefaultEmbeddedResourceItems", "EnableDefaultItems", "EnableDefaultNoneItems", "EnableDynamicLoading", "EnableSdkContainerSupport", "EnableSingleFileAnalyzer", "EnableTrimAnalyzer", "EnableWindowsTargeting", "GenerateBindingRedirectsOutputType",
+    "GenerateDependencyFile", "GenerateDocumentationFile", "GeneratePackageOnBuild", "GenerateResourceUsePreserializedResources", "GenerateRuntimeConfigurationFiles", "IncludeAllContentForSelfExtract", "IncludeNativeLibrariesForSelfExtract", "IncludeSymbolsInSingleFile", "IntermediateOutputPath", "IsAotCompatible", "IsPublishable", "IsTrimmable",
+    "MSBuildAllProjects", "MSBuildProjectExtensionsPath", "MSBuildSupportsHashing", "MSBuildTreatWarningsAsErrors", "MSBuildWarningsAsErrors", "MSBuildWarningsAsMessages", "MSBuildWarningsNotAsErrors", "NuGetPackageRoot", "OutDir", "OutputPath", "PackAsTool", "Platform", "PreserveCompilationContext",
+    "PublishAot", "PublishDir", "PublishDocumentationFile", "PublishDocumentationFiles", "PublishReadyToRun", "PublishReferencesDocumentationFiles", "PublishSelfContained", "PublishSingleFile", "PublishTrimmed", "RootNamespace", "RuntimeIdentifiers", "SatelliteResourceLanguages", "SelfContained", "SignAssembly",
+    "TargetLatestRuntimePatch", "ToolCommandName", "UseAppHost", "UseArtifactsOutput",
+];
+/// `NativeReference`: a native library only leads to one that somebody compiles against if it has types for COM in it, and `dotnet build` refuses those (MSB4803).
+const HARMLESS_ITEMS: [&str; 5] = ["Analyzer", "Content", "NativeReference", "None", "Resource"];
 
 /// Behind these, the program is finished and lies where it's meant to. Tried with real builds, for each of `Build`, `Rebuild`, `Pack` and `Publish`. `Clean` isn't among them: `Rebuild`
 /// begins with it. `VSTest` isn't either: it builds first, and only then it tests.
@@ -39,8 +56,12 @@ const AFTER: [&str; 10] = ["AfterBuild", "AfterRebuild", "Build", "ComputeFilesT
 const BEFORE: [&str; 6] = ["Build", "GenerateNuspec", "Pack", "PrepareForPublish", "Publish", "_GetPackageFiles"];
 /// Only a restore has these. It reads the project once more for itself, and what it leaves behind lies in `obj`.
 const RESTORE: [&str; 4] = ["CollectPackageReferences", "_GenerateDotnetCliToolReferenceSpecs", "_GenerateProjectRestoreGraphPerFramework", "_GenerateRestoreGraphWalkPerFramework"];
-/// .NET has these only so that a project can write its own.
-const HOOKS: [&str; 10] = ["AfterBuild", "AfterClean", "AfterCompile", "AfterPublish", "AfterRebuild", "BeforeBuild", "BeforeClean", "BeforeCompile", "BeforePublish", "BeforeRebuild"];
+/// What stands in front of these, or behind them except for the compiler itself, runs before there's a program. `Rebuild` begins with `Clean`.
+const FIRST: [&str; 18] = [
+    "BeforeClean", "Clean", "CoreClean", "AfterClean",
+    "CoreCompile", "BeforeCompile", "BeforeBuild", "PreBuildEvent", "PrepareForBuild", "BeforeResolveReferences", "ResolveReferences", "ResolveAssemblyReferences", "ResolveProjectReferences", "AssignTargetPaths", "GetAssemblyVersion", "GenerateAssemblyInfo",
+    "CoreGenerateAssemblyInfo", "InitializeSourceControlInformation",
+];
 
 /// The tasks of MSBuild that write a file, and which of their inputs say what it's called. The first one that's there counts.
 const WRITES: [(&str, &[&str]); 7] = [
@@ -76,14 +97,15 @@ pub struct More {
     pub adds: Vec<(String, PathBuf)>,
     /// What runs before the compiler, and nobody runs it here.
     pub runs: Vec<String>,
+    /// Something gets hold of the finished program. What the compiler has made isn't what runs then, and why.
+    pub woven: Option<String>,
     /// The files of the project and its packages. As long as none of them changes, MSBuild would say the same again. `None`: it may say something else even then, such as for a pattern.
     pub named: Option<Vec<PathBuf>>,
 }
 
 /// `whole`: what MSBuild writes with `-preprocess`, which reads a project and runs nothing. `dotnet`: where .NET lies. `Err`: why nobody knows what a build compiles.
 pub fn of(whole: &str, dotnet: &Path, given: &Given) -> Result<More, String> {
-    let files = files_in(whole).ok_or("nobody can tell which files belong to the project")?;
-    let (its, own): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|one| one.starts_with(dotnet));
+    let (its, own) = files_of(whole, dotnet).ok_or("nobody can tell which files belong to the project")?;
     let packages = PathBuf::from((given.value)("NuGetPackageRoot"));
     let packed = packages.canonicalize().ok().filter(|_| packages.is_absolute());
     let mut all = vec![];
@@ -94,7 +116,17 @@ pub fn of(whole: &str, dotnet: &Path, given: &Given) -> Result<More, String> {
         all.push((name, tag));
     }
     let is_lasting = own.iter().zip(&all).all(|(file, one)| is_lasting(&one.1, file, &packages));
-    Ok(More { named: is_lasting.then_some(own), ..judge(Asks::of(&its), &all, given)? })
+    Ok(More { named: is_lasting.then_some(own), ..judge(Reach::of(&its)?, &all, given)? })
+}
+
+/// The files of .NET itself, and all others.
+fn files_of(whole: &str, dotnet: &Path) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    Some(files_in(whole)?.into_iter().partition(|one| one.starts_with(dotnet)))
+}
+
+#[cfg(test)]
+pub fn its_own(whole: &str, dotnet: &Path) -> Vec<PathBuf> {
+    files_of(whole, dotnet).unwrap().0
 }
 
 /// Does a file say the same as long as it stays as it is? What's in a package stays, and so does whatever it looks for beside itself.
@@ -115,18 +147,14 @@ fn is_lasting(tag: &Tag, file: &Path, packages: &Path) -> bool {
     is_fine && tag.inside.iter().filter(|one| one.name != "Target").all(|one| is_lasting(one, file, packages))
 }
 
-fn judge(asks: Asks, all: &[(String, Tag)], given: &Given) -> Result<More, String> {
-    // MSBuild's own tasks stand in a file that no project names
-    if !asks.tasks.contains("exec") || !asks.targets.contains("corecompile") {
-        return Err("nobody can tell what .NET's own files do".into());
-    }
+fn judge(reach: Arc<Reach>, all: &[(String, Tag)], given: &Given) -> Result<More, String> {
     // .NET works it out from the `RuntimeIdentifier` if no project says it
     let platform = (given.value)("PlatformTarget");
     if !["", "AnyCPU", "x64", "ARM64"].iter().any(|one| one.eq_ignore_ascii_case(&platform)) {
         return Err(format!("the program is made for `{platform}`, where an address isn't as long as on this machine"));
     }
     let named = given.asked.iter().map(|one| one.to_lowercase()).collect();
-    let mut found = Found { asks, given, why: None, targets: vec![], named, first: FxHashSet::default(), values: FxHashMap::default(), items: FxHashMap::default(), outs: FxHashSet::default(), more: More::default() };
+    let mut found = Found { reach, given, why: None, targets: vec![], said: vec![], named, first: FxHashSet::default(), values: FxHashMap::default(), items: FxHashMap::default(), outs: FxHashSet::default(), more: More::default() };
     all.iter().for_each(|(file, one)| found.project(file, one));
     found.targets();
     found.why.map_or(Ok(found.more), Err)
@@ -165,51 +193,13 @@ fn files_in(whole: &str) -> Option<Vec<PathBuf>> {
     (!found.is_empty()).then_some(found)
 }
 
-/// The names that .NET's own files ask for, all in small letters.
-#[derive(Default)]
-struct Asks {
-    properties: FxHashSet<String>,
-    items: FxHashSet<String>,
-    targets: FxHashSet<String>,
-    tasks: FxHashSet<String>,
-}
-
-impl Asks {
-    fn of(files: &[PathBuf]) -> Asks {
-        let mut all = Asks::default();
-        // Beside this one lies what it takes its tasks from
-        let tasks = files.iter().filter(|one| one.file_name().is_some_and(|one| one == "Microsoft.Common.CurrentVersion.targets")).map(|one| one.with_file_name("Microsoft.Common.tasks"));
-        for text in files.iter().cloned().chain(tasks).filter_map(|one| contents(&one).ok()) {
-            all.read(&String::from_utf8_lossy(&text));
-        }
-        all
-    }
-
-    fn read(&mut self, text: &str) {
-        let names = |open: &str| -> Vec<String> { text.split(open).skip(1).map(|one| name_in(one.trim_start()).to_lowercase()).collect() };
-        self.properties.extend(names("$("));
-        // `%(Compile.Link)` asks for an item as well, and what has no dot behind it does no harm
-        self.items.extend(names("@(").into_iter().chain(names("%(")));
-        let named = |tag: &str, key: &str| -> Vec<String> {
-            let value = |one: &str| {
-                let head = one.split_once('>').map_or(one, |one| one.0);
-                let at = head.match_indices(key).map(|one| one.0).find(|at| head[..*at].ends_with(char::is_whitespace))?;
-                Some(head[at + key.len()..].trim_start().strip_prefix('=')?.trim_start().split(['"', '\'']).nth(1)?.trim().to_lowercase())
-            };
-            text.split(tag).skip(1).filter_map(value).collect()
-        };
-        self.targets.extend(named("<Target", "Name"));
-        self.tasks.extend(named("<UsingTask", "TaskName").iter().map(|one| last(one)));
-    }
-}
-
 /// The name that a text begins with.
-fn name_in(text: &str) -> &str {
+pub fn name_in(text: &str) -> &str {
     &text[..text.find(|one: char| !(one.is_ascii_alphanumeric() || matches!(one, '_' | '-'))).unwrap_or(text.len())]
 }
 
 /// `FSharp.Build.Fsc` and `Fsc` are the same one.
-fn last(name: &str) -> String {
+pub fn last(name: &str) -> String {
     name.rsplit('.').next().unwrap_or(name).trim().to_lowercase()
 }
 
@@ -222,10 +212,12 @@ const ANY: char = '\0';
 const MOST_VALUES: usize = 200;
 
 struct Found<'a> {
-    asks: Asks,
+    reach: Arc<Reach>,
     given: &'a Given<'a>,
     why: Option<String>,
     targets: Vec<(&'a str, &'a Tag)>,
+    /// Properties that .NET's own files ask for, with what the project says. What they name can only be looked at when all of it has been read.
+    said: Vec<(&'a str, &'a Tag)>,
     /// The targets that somebody names outside of all targets, and those of them that run before all others.
     named: FxHashSet<String>,
     first: FxHashSet<String>,
@@ -257,9 +249,10 @@ impl<'a> Found<'a> {
                 "PropertyGroup" => {
                     self.note(std::slice::from_ref(one));
                     for one in &one.inside {
-                        if !self.adds_targets(one) && !self.is_harmless(&one.name) && !is_in(&PROPERTIES, &one.name) && !is_its_own(one) {
+                        if !self.adds_targets(one) && !self.is_harmless(&one.name) && !is_in(&PROPERTIES, &one.name) {
                             self.is(file, &format!("the property {}", one.name));
                         }
+                        self.said.push((file, one));
                     }
                 }
                 "ItemGroup" | "ItemDefinitionGroup" => {
@@ -268,7 +261,7 @@ impl<'a> Found<'a> {
                         self.is(file, &format!("the item {}", one.name));
                     }
                 }
-                "UsingTask" if !self.asks.tasks.contains(&last(one.said("TaskName"))) || is_microsofts(one) => {}
+                "UsingTask" if !self.reach.tasks.contains(&last(one.said("TaskName"))) || is_microsofts(one) => {}
                 "Choose" | "When" | "Otherwise" | "ImportGroup" => todo.extend(&one.inside),
                 // MSBuild has read what they lead to, and it's among the files
                 "Import" | "Sdk" | "ProjectExtensions" => {}
@@ -292,8 +285,8 @@ impl<'a> Found<'a> {
 
     /// Does it only add to a list of targets? `$(CompileDependsOn);Mine` goes on with all that was there before.
     fn adds_targets(&mut self, one: &Tag) -> bool {
-        let (name, itself) = (one.name.to_lowercase(), format!("$({})", one.name).to_lowercase());
-        if !name.ends_with("dependson") && !name.starts_with("targetsfortfmspecific") {
+        let itself = format!("$({})", one.name).to_lowercase();
+        if !self.reach.is_order(&format!("${}", one.name.to_lowercase())) {
             return false;
         }
         let all: Vec<String> = names(&one.text).collect();
@@ -301,15 +294,17 @@ impl<'a> Found<'a> {
         all.contains(&itself)
     }
 
-    /// .NET's own files don't ask for it, or only to say something about the finished program.
+    /// Nothing that the compiler gets hangs on it, or only the libraries do, and somebody has looked at what it does there.
     fn is_harmless(&self, name: &str) -> bool {
+        let one = format!("${}", name.to_lowercase());
         // MSBuild itself asks for some that begin like this, and no file shows that
-        let is_asked = self.asks.properties.contains(&name.to_lowercase()) || name.to_lowercase().starts_with("msbuild");
-        !is_asked || is_in(&HARMLESS, name)
+        let leads = if one.starts_with("$msbuild") { Leads::ToLibraries } else { self.reach.leads(&one) };
+        is_in(&ALWAYS, name) || !self.reach.is_order(&one) && (leads == Leads::Nowhere || leads == Leads::ToLibraries && is_in(&HARMLESS, name))
     }
 
     fn is_harmless_item(&self, name: &str) -> bool {
-        !self.asks.items.contains(&name.to_lowercase()) || is_in(&HARMLESS_ITEMS, name)
+        let leads = self.reach.leads(&format!("@{}", name.to_lowercase()));
+        is_in(&ALWAYS_ITEMS, name) || leads == Leads::Nowhere || leads == Leads::ToLibraries && is_in(&HARMLESS_ITEMS, name)
     }
 
     /// The value of a property that MSBuild has been asked for. If a target changes one of them, nobody here knows the project, so it stays as it is.
@@ -331,7 +326,7 @@ impl<'a> Found<'a> {
         let mut early: FxHashSet<String> = FxHashSet::default();
         let own: FxHashSet<String> = all.iter().map(|one| one.1.said("Name").trim().to_lowercase()).collect();
         let is_done = |one: &str| ["afterbuild", "afterrebuild"].contains(&one);
-        let goes_by = |one: &String, late: &[&str], early: &FxHashSet<String>| if own.contains(one) && !self.asks.targets.contains(one) { early.contains(one) } else { !is_in(late, one) && !is_in(&RESTORE, one) };
+        let goes_by = |one: &String, late: &[&str], early: &FxHashSet<String>| if own.contains(one) && !self.reach.targets.contains(one) { early.contains(one) } else { !is_in(late, one) && !is_in(&RESTORE, one) };
         // Of `$(Mine)`, nobody here says what it stands for
         let mut named: Vec<String> = self.named.iter().flat_map(|one| self.filled(one)).flat_map(|one| names(&one).collect::<Vec<_>>()).collect();
         loop {
@@ -341,15 +336,9 @@ impl<'a> Found<'a> {
                 if early.contains(&name) || self.holds(one) == Some(false) {
                     continue;
                 }
-                let is_named = named.iter().any(|two| *two == name || two.contains(ANY)) || self.asks.targets.contains(&name) && !is_done(&name);
+                let is_named = named.iter().any(|two| *two == name || two.contains(ANY)) || self.reach.targets.contains(&name) && !is_done(&name);
                 if is_named || names(one.said("BeforeTargets")).any(|one| goes_by(&one, &BEFORE, &early)) || names(one.said("AfterTargets")).any(|one| goes_by(&one, &AFTER, &early)) {
-                    let mut calls = vec![one.said("DependsOnTargets")];
-                    let mut todo: Vec<&Tag> = one.inside.iter().collect();
-                    while let Some(one) = todo.pop() {
-                        calls.push(match &*last(&one.name) { "calltarget" | "msbuild" => one.input("Targets"), "onerror" => one.input("ExecuteTargets"), _ => "" });
-                        todo.extend(&one.inside);
-                    }
-                    named.extend(calls.into_iter().flat_map(|one| self.filled(one)).flat_map(|one| names(&one).collect::<Vec<_>>()));
+                    named.extend(calls_of(one).into_iter().flat_map(|one| self.filled(one)).flat_map(|one| names(&one).collect::<Vec<_>>()));
                     early.insert(name);
                 }
             }
@@ -364,15 +353,59 @@ impl<'a> Found<'a> {
         for (file, one) in &all {
             let name = one.said("Name").trim();
             // Whatever its condition says, .NET's own one is gone
-            if name.contains(['$', '@', '%']) || self.asks.targets.contains(&name.to_lowercase()) && !is_in(&HOOKS, name) {
+            if name.contains(['$', '@', '%']) || self.reach.is_needed(&name.to_lowercase()) {
                 self.is(file, &format!("a target of its own in the place of {name}"));
             }
         }
+        for (file, one) in std::mem::take(&mut self.said) {
+            self.property(file, one);
+        }
         let early = self.early(&all);
+        let called: FxHashSet<String> = all.iter().flat_map(|one| calls_of(one.1)).flat_map(|one| self.filled(one)).flat_map(|one| names(&one).collect::<Vec<_>>()).collect();
         for (file, one) in all {
             let name = one.said("Name").trim().to_lowercase();
-            if early.contains(&name) && self.holds(one) != Some(false) {
-                self.target(file, one, self.first.contains(&name) && self.holds(one) == Some(true));
+            if !early.contains(&name) || self.holds(one) == Some(false) {
+                continue;
+            }
+            self.target(file, one, self.first.contains(&name) && self.holds(one) == Some(true));
+            let (before, after): (Vec<String>, Vec<String>) = (names(one.said("BeforeTargets")).collect(), names(one.said("AfterTargets")).collect());
+            let is_first = !called.contains(&name) && before.len() + after.len() > 0 && before.iter().all(|one| is_in(&FIRST, one)) && after.iter().all(|one| is_in(&FIRST, one) && one != "corecompile");
+            if !is_first {
+                self.afterwards(file, one.said("Name"), &one.inside);
+            }
+        }
+    }
+
+    /// What a property says besides its value: a command, or the name of a source file. One of .NET's targets may write that one, or compile it as something that it has made itself.
+    fn property(&mut self, file: &str, one: &Tag) {
+        let what = format!("the property {}", one.name);
+        let is_source = || one.text.split(';').any(|one| [".fs", ".fsi"].iter().any(|end| one.trim().to_lowercase().ends_with(end))) || self.names_file(&one.text);
+        match &*one.name.to_lowercase() {
+            "prebuildevent" if self.names_file(&one.text) => self.is(file, &what),
+            "prebuildevent" if !one.text.trim().is_empty() => self.more.runs.push(format!("`{}` in {file}", one.name)),
+            _ if !is_in(&PROPERTIES, &one.name) && !is_in(&ALWAYS, &one.name) && self.reach.is_asked(&format!("${}", one.name.to_lowercase())) && is_source() => self.is(file, &what),
+            _ => {}
+        }
+    }
+
+    /// The compiler is done. Whoever gets the program in his hands before it lies where it's meant to can make another one out of it (weaving), and that one runs. Who changes it only then
+    /// isn't seen.
+    fn afterwards(&mut self, file: &str, whose: &str, all: &[Tag]) {
+        for one in all.iter().filter(|one| !matches!(&*one.name, "PropertyGroup" | "ItemGroup") && self.holds(one) != Some(false)).collect::<Vec<_>>() {
+            let kind = last(&one.name);
+            let changes = match &*kind {
+                "exec" => self.changes_program(one.input("Command")),
+                "copy" | "move" => {
+                    let to_it = self.names_program(one.input("DestinationFiles"));
+                    to_it || self.names_program(one.input("DestinationFolder")) && self.names_program(one.input("SourceFiles"))
+                }
+                _ if is_in(&QUIET, &kind) || kind == "msbuild" => false,
+                _ if let Some((_, keys)) = WRITES.iter().find(|one| one.0.eq_ignore_ascii_case(&kind)) => keys.iter().any(|key| self.names_program(one.input(key))),
+                // A task of somebody's own. Which of its inputs it writes to, nobody knows
+                _ => one.said.iter().any(|one| one.0 != "Condition" && self.names_program(&one.1)),
+            };
+            if changes {
+                self.more.woven.get_or_insert_with(|| format!("`{}` of the target {whose} in {file} gets the finished program, and may make another one out of it", one.name));
             }
         }
     }
@@ -469,11 +502,44 @@ impl<'a> Found<'a> {
         let is_plain = one.input("Properties").split(';').all(|one| one.trim().is_empty() || one.trim().to_lowercase().starts_with("targetframework="));
         let all: Vec<String> = self.filled(one.input("Targets")).iter().flat_map(|one| names(one).collect::<Vec<_>>()).collect();
         let is_absent = |name: &str| one.input("SkipNonexistentTargets").eq_ignore_ascii_case("true") && !name.contains(ANY);
-        is_plain && one.input("RemoveProperties").is_empty() && !all.is_empty() && all.iter().all(|one| self.asks.targets.contains(one) || is_absent(one))
+        is_plain && one.input("RemoveProperties").is_empty() && !all.is_empty() && all.iter().all(|one| self.reach.targets.contains(one) || is_absent(one))
+    }
+
+    /// Does this command do something to the finished program other than run it, read it or copy it somewhere else?
+    fn changes_program(&self, command: &str) -> bool {
+        const READ: [&str; 20] = ["cat", "cd", "chmod", "copy", "cp", "dir", "echo", "@echo", "if", "ls", "md5sum", "mkdir", "robocopy", "rsync", "scp", "sha256sum", "tar", "type", "xcopy", "zip"];
+        self.filled_with(command, &its_mark).iter().any(|all| all.split(['\n', '\r', ';', '&', '|']).any(|one| {
+            let words: Vec<&str> = one.split(|one: char| one.is_whitespace() || one == '"').filter(|one| !one.is_empty()).collect();
+            let has: Vec<bool> = words.iter().map(|one| self.is_program(one)).collect();
+            let first = words.first().map(|one| one.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase()).unwrap_or_default();
+            // `dotnet its.dll` and `its.exe` run it. Of what copies, the last one says where to
+            let is_run = has.first() == Some(&true) || first.trim_end_matches(".exe") == "dotnet" && has.get(1) == Some(&true);
+            let only_reads = is_in(&READ, &first) && (!["copy", "cp", "xcopy", "rsync"].contains(&&*first) || has.iter().filter(|one| **one).count() == 1 && has.last() != Some(&true));
+            has.contains(&true) && !is_run && !only_reads
+        }))
+    }
+
+    /// Does one of its parts name the finished program, or the folder with everything that it's made of?
+    fn names_program(&self, text: &str) -> bool {
+        self.filled_with(text, &its_mark).iter().any(|one| one.split(|one: char| one.is_whitespace() || ";,=<>|&()\"'`".contains(one)).any(|one| self.is_program(one)))
+    }
+
+    fn is_program(&self, word: &str) -> bool {
+        let word = unescaped(word).to_lowercase();
+        let name = (self.given.value)("AssemblyName").to_lowercase();
+        let is_file = |one: &str| one.strip_prefix(&*name).is_some_and(|one| [".dll", ".exe"].contains(&one) || one.starts_with(ANY));
+        // Behind a folder, whatever has a name of its own is something else that lies there
+        let behind = |mark: char| word.rfind(mark).map(|at| word[at + mark.len_utf8()..].trim_start_matches(['/', '\\', '.']));
+        word.contains(PROGRAM) || !name.is_empty() && is_file(word.rsplit(['/', '\\']).next().unwrap_or(""))
+            || behind(FOLDER).is_some_and(|one| one.is_empty() || one.starts_with(['*', ANY]) || is_file(one)) || behind(MADE_IN).is_some_and(|one| one.starts_with(['*', ANY]) || is_file(one))
     }
 
     /// With all values that its properties and items can have, and `ANY` for what nobody knows.
     fn filled(&self, text: &str) -> Vec<String> {
+        self.filled_with(text, &|_| ANY)
+    }
+
+    fn filled_with(&self, text: &str, unknown: &dyn Fn(&str) -> char) -> Vec<String> {
         let (mut todo, mut found, mut steps) = (vec![(text.to_string(), 0)], vec![], 0);
         while let Some((one, deep)) = todo.pop() {
             steps += 1;
@@ -489,13 +555,13 @@ impl<'a> Found<'a> {
             let said = match what.as_bytes()[0] {
                 _ if deep > 20 || name != name_in(&name) || self.outs.contains(&name) => None,
                 b'$' if self.known(what).is_some() => None,
-                b'$' if !self.asks.properties.contains(&name) && !name.starts_with("msbuild") => self.values.get(&name),
-                b'@' if !self.asks.items.contains(&name) => self.items.get(&name),
+                b'$' if !self.reach.is_asked(&format!("${name}")) && !name.starts_with("msbuild") => self.values.get(&name),
+                b'@' if !self.reach.is_asked(&format!("@{name}")) => self.items.get(&name),
                 _ => None,
             };
             match said {
                 Some(all) => todo.extend(all.iter().map(|one| (format!("{before}{one}{after}"), deep + 1))),
-                None => todo.push((format!("{before}{}{after}", self.known(what).filter(|one| next_in(one).is_none()).unwrap_or(ANY.into())), deep)),
+                None => todo.push((format!("{before}{}{after}", self.known(what).filter(|one| next_in(one).is_none()).unwrap_or_else(|| unknown(what).into())), deep)),
             }
         }
         found
@@ -515,6 +581,32 @@ impl<'a> Found<'a> {
     fn names_file(&self, text: &str) -> bool {
         let is_end = |one: char| one.is_whitespace() || one == ANY || "/\\;,=<>|&()\"'`".contains(one);
         self.filled(text).iter().any(|one| unescaped(one).split(is_end).any(|one| self.given.files.iter().any(|file| file.eq_ignore_ascii_case(one))))
+    }
+}
+
+/// What a target runs besides itself.
+fn calls_of(target: &Tag) -> Vec<&str> {
+    let mut calls = vec![target.said("DependsOnTargets")];
+    let mut todo: Vec<&Tag> = target.inside.iter().collect();
+    while let Some(one) = todo.pop() {
+        calls.push(match &*last(&one.name) { "calltarget" | "msbuild" => one.input("Targets"), "onerror" => one.input("ExecuteTargets"), _ => "" });
+        todo.extend(&one.inside);
+    }
+    calls
+}
+
+/// The finished program itself, the folder where it lies with all its libraries, and the one where it gets made.
+const PROGRAM: char = '\u{1}';
+const FOLDER: char = '\u{2}';
+const MADE_IN: char = '\u{3}';
+
+fn its_mark(what: &str) -> char {
+    let (kind, name) = (what.as_bytes()[0], name_in(what[2..].trim_start()).trim_end_matches('-').to_lowercase());
+    match (kind, &*name) {
+        (b'@' | b'%', "intermediateassembly") | (b'$', "targetpath" | "targetfilename" | "targetname") => PROGRAM,
+        (b'$', "outdir" | "outputpath" | "targetdir") => FOLDER,
+        (b'$', "intermediateoutputpath") => MADE_IN,
+        _ => ANY,
     }
 }
 
@@ -670,20 +762,20 @@ fn value<'a>(left: &mut &'a str) -> Option<&'a str> {
 
 /// One of a project file, with what's in it.
 #[derive(Default, Debug)]
-struct Tag {
-    name: String,
-    said: Vec<(String, String)>,
-    text: String,
-    inside: Vec<Tag>,
+pub struct Tag {
+    pub name: String,
+    pub said: Vec<(String, String)>,
+    pub text: String,
+    pub inside: Vec<Tag>,
 }
 
 impl Tag {
-    fn said(&self, key: &str) -> &str {
+    pub fn said(&self, key: &str) -> &str {
         self.said.iter().find(|one| one.0 == key).map_or("", |one| &one.1)
     }
 
     /// The inputs of a task count in any spelling, and everything else only in this one.
-    fn input(&self, key: &str) -> &str {
+    pub fn input(&self, key: &str) -> &str {
         self.said.iter().find(|one| one.0.eq_ignore_ascii_case(key)).map_or("", |one| &one.1)
     }
 }
@@ -692,7 +784,7 @@ impl Tag {
 const DEEPEST: usize = 50;
 
 /// The first tag of a file, with everything in it. `None`: it isn't written as XML has to be, or there's something in it that nobody here reads, such as a `<!DOCTYPE`.
-fn read(text: &str) -> Option<Tag> {
+pub fn read(text: &str) -> Option<Tag> {
     let mut left = text.trim_start_matches('\u{FEFF}');
     let (mut open, mut first): (Vec<Tag>, Option<Tag>) = (vec![], None);
     while let Some((before, rest)) = left.split_once('<') {
@@ -805,15 +897,23 @@ mod tests {
     }
 
     /// As .NET's own files would say it, in short.
-    const ITS: &str = "<UsingTask TaskName=\"Microsoft.Build.Tasks.Exec\" /><UsingTask TaskName=\"Microsoft.Build.Tasks.Copy\" /><Target Name=\"CoreCompile\" /><Target Name=\"BeforeBuild\" /><Target Name=\"AfterBuild\" /><Target Name=\"Clean\" /><Target Name=\"Build\" />
-        $(CompileDependsOn) $(FscToolPath) $(DefineConstants) $(Version) $(OutputPath) @(Compile) @(CompileAfter) @(FscCompilerTools) @(None)";
+    const ITS: &str = r#"<Project><UsingTask TaskName="Microsoft.Build.Tasks.Exec" /><UsingTask TaskName="Microsoft.Build.Tasks.Copy" />
+        <PropertyGroup><CompileDependsOn>PrepareForBuild;BeforeCompile;CoreCompile</CompileDependsOn><PackDependsOn>GenerateNuspec</PackDependsOn><Kind Condition="'$(Switch)' == 'true'">loud</Kind></PropertyGroup>
+        <Target Name="Build" DependsOnTargets="BeforeBuild;$(CompileDependsOn);CopyFilesToOutputDirectory;AfterBuild" /><Target Name="BeforeBuild" /><Target Name="AfterBuild" /><Target Name="Clean" /><Target Name="PrepareForBuild" /><Target Name="BeforeCompile" /><Target Name="AfterCompile" />
+        <Target Name="Pack" DependsOnTargets="$(PackDependsOn)" /><Target Name="GenerateNuspec"><Exec Command="$(PackageVersion) @(None)" /></Target>
+        <Target Name="GenerateTargetFrameworkDefineConstants" /><Target Name="GenerateNETCompatibleDefineConstants" />
+        <Target Name="AddImplicitDefineConstants" AfterTargets="PrepareForBuild"><PropertyGroup><DefineConstants Condition="'$(Kind)' != ''">$(DefineConstants);$(Kind)</DefineConstants></PropertyGroup></Target>
+        <Target Name="GenerateAssemblyInfo" BeforeTargets="BeforeCompile" Condition="'$(GenerateAssemblyInfo)' == 'true'"><Exec Command="$(Version)" /></Target>
+        <Target Name="FSharpSourceCodeCompileOrder"><ItemGroup><__Sources Include="@(Compile);@(CompileAfter)" /><Compile Include="@(__Sources)" /></ItemGroup></Target>
+        <Target Name="Resolve"><Find Files="@(Reference)" Where="$(SearchIn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)"><Output TaskParameter="Found" ItemName="ReferencePath" /></Find></Target>
+        <Target Name="CoreCompile" DependsOnTargets="FSharpSourceCodeCompileOrder;Resolve"><Fsc Sources="@(Compile)" DefineConstants="$(DefineConstants)" ToolPath="$(FscToolPath)" CompilerTools="@(FscCompilerTools)" References="@(ReferencePath)" WarningsAsErrors="$(WarningsAsErrors)" OutputAssembly="@(IntermediateAssembly)" /></Target>
+        <Target Name="CopyFilesToOutputDirectory"><Copy SourceFiles="@(IntermediateAssembly)" DestinationFolder="$(OutputPath)" /></Target></Project>"#;
 
     fn says(project: &str, rest: &[&str]) -> Result<More, String> {
-        let mut asks = Asks::default();
-        asks.read(ITS);
+        let reach = Arc::new(Reach::read(&[("its.targets".into(), read(ITS).unwrap())], &[]).unwrap());
         let all: Vec<(String, Tag)> = [project].iter().chain(rest).enumerate().map(|(at, one)| (["P.fsproj", "More.targets"][at].to_string(), read(one).unwrap())).collect();
         let value = |one: &str| match one { "Language" => "F#", "GeneratedProgramFile" => "/", "AssemblyName" => "P", _ => "" }.to_string();
-        judge(asks, &all, &Given { value: &value, compiles: &["src/A.fs".into()], files: &["A.fs".into()], asked: &["asked".into()], shown: &|one| one.display().to_string() })
+        judge(reach, &all, &Given { value: &value, compiles: &["src/A.fs".into()], files: &["A.fs".into()], asked: &["asked".into()], shown: &|one| one.display().to_string() })
     }
 
     #[test]
@@ -832,7 +932,7 @@ mod tests {
             early("<Exec Command='fantomas &quot;src/A.fs&quot;'/>"), early("<Exec Command='gen >$(Where)A.fs'/>"), early("<Fsc Sources='B.fs'/>"),
             "<Project><Target Name='Mine' BeforeTargets='CoreCompile' Outputs='$(Where)A.fs'><Exec Command='gen'/></Target></Project>".into(),
             // Whoever replaces one of .NET's own ones does it even where its condition says no
-            "<Project><Target Name='CoreCompile' Condition=\"'$(Language)' == 'C#'\"/></Project>".into(), "<Project><Target Name='Core%43ompile'/></Project>".into(),
+            "<Project><Target Name='CoreCompile' Condition=\"'$(Language)' == 'C#'\"/></Project>".into(), "<Project><Target Name='Core%43ompile'/></Project>".into(), "<Project><Target Name='AddImplicitDefineConstants'/></Project>".into(), "<Project><Target Name='Build'/></Project>".into(),
             // All the ways to get a turn
             set("Mine", "Other"), set("$(CompileDependsOn);Mine", "Mine"), set("$(CompileDependsOn);$(More)", "Mine"), set("$(CompileDependsOn);%4dine", "Mine"), set("$(CompileDependsOn)", "BeforeBuild"), set("$(CompileDependsOn)", "Asked"),
             early("<ItemGroup><Compile Include='B.fs'/></ItemGroup>").replace("CoreCompile", "Clean"), early("<ItemGroup><Compile Include='B.fs'/></ItemGroup>").replace("CoreCompile", "$(When)"), early("<CallTarget targets='Two'/>").replace("</Project>", "<Target Name='Two'><ItemGroup><Compile Include='B.fs'/></ItemGroup></Target></Project>"),
@@ -844,7 +944,7 @@ mod tests {
         }
         let own = "`Own` of the target Mine in P.fsproj";
         for (project, runs) in [
-            ("<Project/>".to_string(), &[][..]), (early("<Message Text='A.fs'/><Error/><PropertyGroup><Mine>1</Mine><Version>1</Version></PropertyGroup><ItemGroup><Mine Include='src/A.fs'/></ItemGroup>"), &[]),
+            ("<Project/>".to_string(), &[][..]), ("<Project><Target Name='GenerateNuspec'/><Target Name='GenerateAssemblyInfo'><PropertyGroup><Mine>1</Mine></PropertyGroup></Target></Project>".into(), &[]), (early("<Message Text='A.fs'/><Error/><PropertyGroup><Mine>1</Mine><Version>1</Version></PropertyGroup><ItemGroup><Mine Include='src/A.fs'/></ItemGroup>"), &[]),
             (early("<Own A='b'><Output TaskParameter='A' PropertyName='Version'/></Own>"), &[own]), (early("<Own A='$(Where)B.fs $(Which)'/><My.Own/><Own/>"), &[own, "`My.Own` of the target Mine in P.fsproj"]),
             (early("<WriteLinesToFile File='$(OutputPath)x_$(AssemblyName)'/>"), &["`WriteLinesToFile` of the target Mine in P.fsproj"]), (early("<Copy SourceFiles='@(Which)' DestinationFolder='src'/><ItemGroup><Which Include='a/**/*.so;b.txt'/></ItemGroup>"), &["`Copy` of the target Mine in P.fsproj"]),
             (early("<Fsc/>").replace("CoreCompile", "Build"), &[]), (early("<Fsc/>").replace("BeforeTargets='CoreCompile'", "AfterTargets='Publish;Build'"), &[]), (early("<Fsc/>").replace("BeforeTargets='CoreCompile'", ""), &[]), (early("<Fsc/>").replace("CoreCompile", "CollectPackageReferences"), &[]),
@@ -856,6 +956,51 @@ mod tests {
             assert_eq!(found.as_ref().map(|one| one.runs.iter().map(String::as_str).collect()), Ok(runs.to_vec()), "{project}");
         }
         assert!(says("<Project/>", &["<Project><Target Name='BeforeBuild'><Fsc/></Target></Project>"]).is_err_and(|one| one == "`Fsc` of the target BeforeBuild in More.targets may change what gets compiled"));
+    }
+
+    /// Weaving: the compiler is done, and then somebody makes another program out of its one. Each of the first ones had `kept` once, and the others look nearly the same.
+    #[test]
+    fn who_gets_the_finished_program() {
+        let after = |inside: &str| format!("<Project><Target Name='W' AfterTargets='Compile'>{inside}</Target></Project>");
+        for project in [
+            after("<My.Weave AssemblyFile='@(IntermediateAssembly)'/>").replace("'Compile'", "'CoreCompile'"), after("<Exec Command='weave &quot;obj/Debug/net10.0/P.dll&quot;'/>"), after("<Exec Command='weave $(TargetPath)'/>"), after("<Exec Command='cd x &amp;&amp; weave --in $(OutDir)P.dll'/>"),
+            after("<Exec Command='weave $(OutputPath)'/>"), after("<Exec Command='weave $(TargetDir)*.dll'/>"), after("<My.Own In='$(Where)'/>").replace("<Target ", "<PropertyGroup><Where>$(TargetDir)$(TargetFileName)</Where></PropertyGroup><Target "),
+            after("<My.Own In='@(All)'/>").replace("<Target ", "<ItemGroup><All Include='$(IntermediateOutputPath)$(AssemblyName).dll'/></ItemGroup><Target "), after("<Exec Command='dotnet weaver.dll $(TargetPath)'/>"), after("<Exec Command='cp other.dll $(TargetPath)'/>"),
+            "<Project><Target Name='W' BeforeTargets='CopyFilesToOutputDirectory'><Exec Command='weave @(IntermediateAssembly)'/></Target></Project>".into(), after("<CallTarget Targets='Two'/>").replace("</Project>", "<Target Name='Two'><Exec Command='weave $(TargetPath)'/></Target></Project>"),
+            "<Project><PropertyGroup><CompileDependsOn>$(CompileDependsOn);W</CompileDependsOn></PropertyGroup><Target Name='W'><My.Own In='@(IntermediateAssembly)'/></Target></Project>".into(), "<Project><Target Name='AfterCompile'><Exec Command='weave $(TargetPath)'/></Target></Project>".into(),
+        ] {
+            let found = says(&project, &[]);
+            assert!(found.as_ref().is_ok_and(|one| one.woven.as_ref().is_some_and(|one| one.contains("in P.fsproj gets the finished program"))), "{project}: {found:?}");
+        }
+        // One that puts a file in its place stops it earlier
+        assert!(says(&after("<Copy SourceFiles='other.dll' DestinationFiles='@(IntermediateAssembly)'/>"), &[]).is_err());
+        for project in [
+            after("<Exec Command='dotnet &quot;$(TargetPath)&quot; --test'/>"), after("<Exec Command='$(OutDir)P.exe'/>"), after("<Exec Command='cp $(TargetPath) ../plugins/'/>"), after("<Exec Command='npm run build -- --out $(OutDir)wwwroot'/>"), after("<My.Own In='$(OutDir)P.runtimeconfig.json' Out='README.md'/>"),
+            after("<Exec Command='weave $(TargetPath)'/>").replace("'Compile'", "'Publish;Pack'"), after("<Exec Command='weave $(TargetPath)'/>").replace("<Target ", "<Target Condition=\"'$(Language)' == 'C#'\" "), "<Project><Target Name='ByHand'><Exec Command='weave $(TargetPath)'/></Target></Project>".into(),
+            after("<Exec Command='rm $(TargetPath)'/>").replace("'Compile'", "'Clean'"), after("<Message Text='$(TargetPath)'/><Delete Files='$(OutDir)P.xml'/>"),
+            // There's none yet
+            "<Project><Target Name='W' BeforeTargets='CoreCompile'><Exec Command='make -C native DEST=$(OutDir)'/></Target></Project>".into(),
+        ] {
+            let found = says(&project, &[]);
+            assert!(found.as_ref().is_ok_and(|one| one.woven.is_none()), "{project}: {found:?}");
+        }
+    }
+
+    /// The value of a property counts by where it leads, and by what it names.
+    #[test]
+    fn what_a_property_can_do() {
+        let set = |name: &str, value: &str| format!("<Project><PropertyGroup><{name}>{value}</{name}></PropertyGroup></Project>");
+        for (name, value) in [("WarningsAsErrors", "FS0025"), ("TreatWarningsAsErrors", "true"), ("GenerateAssemblyInfo", "false"), ("PackageVersion", "1.0"), ("Version", "obj/Made.fs"), ("Mine", "src/A.fs"), ("PackDependsOn", "Mine"), ("PostBuildEvent", "copy $(TargetPath) x"), ("PostBuildEvent", ""), ("CompileDependsOn", "$(CompileDependsOn);Nobody")] {
+            let found = says(&set(name, value), &[]);
+            assert!(found.as_ref().is_ok_and(|one| one.runs.is_empty() && one.woven.is_none()), "{name} {value}: {found:?}");
+        }
+        for (name, value) in [("Switch", "true"), ("Kind", "x"), ("FscToolPath", "x"), ("SearchIn", "x"), ("CompileDependsOn", "CoreCompile"), ("WarningsAsErrors", "src/A.fs"), ("WarningsAsErrors", "obj/Made.fs"), ("PreBuildEvent", "gen > src/A.fs"), ("MSBuildNovel", "1")] {
+            let found = says(&set(name, value), &[]);
+            assert!(found.as_ref().is_err_and(|one| *one == format!("the property {name} in P.fsproj may change what gets compiled")), "{name} {value}: {found:?}");
+        }
+        assert_eq!(says(&set("PreBuildEvent", "npm ci"), &[]).map(|one| one.runs), Ok(vec!["`PreBuildEvent` in P.fsproj".to_string()]));
+        assert!(says("<Project><ItemGroup><IntermediateAssembly Include='woven.dll'/></ItemGroup></Project>", &[]).is_err());
+        assert!(says("<Project><Target Name='W' AfterTargets='CoreCompile'><ItemGroup><IntermediateAssembly Include='woven.dll'/></ItemGroup></Target></Project>", &[]).is_err());
     }
 
     /// What `Microsoft.NET.Test.Sdk` does: one more file, unless the project has one of that name.

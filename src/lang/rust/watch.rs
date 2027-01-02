@@ -10,6 +10,7 @@ use std::io::{Error, ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -75,12 +76,14 @@ pub struct Watched<'a> {
     waits: u32,
     at_pipe: u32,
     looks: u32,
+    /// See `until`.
+    is_over: Option<&'a AtomicBool>,
 }
 
 impl Default for Watched<'_> {
     fn default() -> Self {
         let limits = Limits { memory: USUAL.memory.max(of_machine() / 3), together: of_machine() / 4 * 3, ..USUAL };
-        Watched { limits, to: &[], reads: &|| 0, work: 0, waits: 0, at_pipe: 0, looks: 0 }
+        Watched { limits, to: &[], reads: &|| 0, work: 0, waits: 0, at_pipe: 0, looks: 0, is_over: None }
     }
 }
 
@@ -90,7 +93,7 @@ fn kilobytes(text: &str, name: &str) -> Option<u64> {
 }
 
 /// How much there is in these. A file with two names counts once: the compiler gives some of its files another one, to have them the next time.
-fn size_of(all: &[&Path]) -> u64 {
+pub fn size_of(all: &[&Path]) -> u64 {
     let (mut size, mut todo, mut seen) = (0, all.iter().map(|one| one.to_path_buf()).collect::<Vec<_>>(), HashSet::new());
     while let Some(one) = todo.pop() {
         let Ok(about) = one.symlink_metadata() else { continue };
@@ -188,6 +191,11 @@ impl<'a> Watched<'a> {
         Watched { to, reads, ..Self::default() }
     }
 
+    /// It also ends as soon as somebody says there that nobody needs it any more.
+    pub fn until(self, is_over: &'a AtomicBool) -> Self {
+        Watched { is_over: Some(is_over), ..self }
+    }
+
     /// Nothing, too, if this system can't say it.
     fn strange(&mut self, all: &[u32]) -> Option<String> {
         let read = |what: &str| std::fs::read_to_string(format!("/proc/{what}")).unwrap_or_default();
@@ -254,6 +262,7 @@ impl<'a> Watched<'a> {
     /// As `Command::output`. But it's over when the program is: what that one has started may go on for ever, and hold on to what both print into.
     pub fn output(mut self, command: &mut Command) -> std::io::Result<Output> {
         adopt();
+        let _timed = crate::times::Timed::program(command);
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let _listed = Listed(child.id());
         // Nobody sends anything, but both are gone as soon as there's nothing more to read
@@ -275,7 +284,8 @@ impl<'a> Watched<'a> {
             } else if looked.elapsed() >= STEP {
                 looked = Instant::now();
                 let all = with_others(child.id());
-                if let Some(why) = self.strange(&all) {
+                let is_over = self.is_over.is_some_and(|one| one.load(Ordering::Relaxed)).then(|| "it was stopped, because nobody needs it any more".into());
+                if let Some(why) = is_over.or_else(|| self.strange(&all)) {
                     stop(&mut child);
                     return Err(Error::other(why));
                 }

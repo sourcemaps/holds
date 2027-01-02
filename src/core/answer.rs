@@ -2,7 +2,7 @@
 
 use super::ask::Verdict;
 use super::words::Needs;
-use crate::lang::{Loose, Trouble};
+use super::look::{Loose, Trouble};
 
 #[derive(Clone, Debug)]
 pub struct Question {
@@ -51,7 +51,7 @@ impl Answer {
     pub fn not_allowed(&self, needs: Needs) -> Needs {
         let Some(allowed) = self.allowed else { return Needs::NOTHING };
         // Whoever may use files may also use what is open already
-        needs.without(allowed).without(if allowed.0 & Needs::OPENS.0 != 0 { Needs::OPEN } else { Needs::NOTHING })
+        needs.without(allowed).without(if allowed.meets(Needs::OPENS) { Needs::OPEN } else { Needs::NOTHING })
     }
 
     /// What speaks against its promise, as far as anybody can say: something in there needs what its line doesn't allow. That has to be said whether it's `open` besides or not.
@@ -109,8 +109,8 @@ impl Answer {
             Some("broken") => WRONG,
             _ if is(|one| matches!(one, Verdict::Mistake(_))) => WRONG,
             Some("open") => OPEN,
-            _ if is(|one| matches!(one, Verdict::Unsure(_))) => OPEN,
-            _ => FINE,
+            None | Some("kept") if self.types.iter().all(|one| one.verdict == Verdict::Ok) => FINE,
+            _ => OPEN,
         }
     }
 
@@ -121,8 +121,11 @@ impl Answer {
     fn json(&self) -> String {
         let needs: Vec<String> = self.needs.words().map(text).collect();
         let open = self.open.as_deref().map_or("null".into(), text);
+        // Only if a list has said something about them. A word in there without a kind: nobody knows which one
+        let kinds: Vec<String> = self.needs.kinds().into_iter().map(text).collect();
+        let kinds = if kinds.is_empty() { String::new() } else { format!(r#", "kinds": [{}]"#, kinds.join(", ")) };
         let mut said = format!(
-            r#"{{"file": {}, "function": {}, "first": {}, "last": {}, "needs": [{}], "open": {open}"#,
+            r#"{{"file": {}, "function": {}, "first": {}, "last": {}, "needs": [{}]{kinds}, "open": {open}"#,
             text(&self.file), text(&self.function), self.first, self.last, needs.join(", ")
         );
         if let Some(promise) = self.promise() {
@@ -175,6 +178,25 @@ fn what_speaks_against_a_promise_is_said_next_to_open() {
     assert_eq!(why(both, true, Some(Verdict::Mistake("x = 0".into()))), ("broken", open, None));
 }
 
+/// A list knows more than today's words. That's shown beside them, and decides nothing.
+#[test]
+fn kinds_are_shown_and_decide_nothing() {
+    let word = |one: &str| Needs::word(one).unwrap();
+    let change = Needs::kind("environment(change)", word("process")).unwrap();
+    let said = |needs, allowed: &str| {
+        let one = Answer { needs, allowed: Some(word(allowed)), ..Answer::default() };
+        let line: serde_json::Value = serde_json::from_str(&one.json()).unwrap();
+        (line["needs"].to_string(), line.get("kinds").map(|one| one.to_string()), one.promise().unwrap(), one.exit_number())
+    };
+    assert_eq!(said(word("process"), "process"), (r#"["process"]"#.into(), None, "kept", FINE));
+    assert_eq!(said(change, "process"), (r#"["process"]"#.into(), Some(r#"["environment(change)"]"#.into()), "kept", FINE));
+    // `uses environment` means today what it has always meant, and doesn't allow that
+    assert_eq!(said(change, "environment"), (r#"["process"]"#.into(), Some(r#"["environment(change)"]"#.into()), "open", OPEN));
+    assert_eq!(said(change | word("files"), "process").1, Some(r#"["environment(change)","files"]"#.into()));
+    // A handle is today's `open`, and whoever may use files may have one
+    assert_eq!(said(Needs::kind("handle(read)", Needs::OPEN).unwrap(), "files").2, "kept");
+}
+
 /// For what's kept until the next call.
 pub fn verdict_json(one: &Verdict) -> serde_json::Value {
     match one {
@@ -189,6 +211,7 @@ pub fn verdict_from(one: &serde_json::Value) -> Option<Verdict> {
         serde_json::Value::Bool(true) => Some(Verdict::Ok),
         serde_json::Value::Array(why) => Some(Verdict::Unsure(why.first()?.as_str()?.into())),
         serde_json::Value::String(at) => Some(Verdict::Mistake(at.clone())),
+        // any other: none of ours, so there's no verdict
         _ => None,
     }
 }

@@ -1,0 +1,23 @@
+java, the kit `db436e7`: NOT DONE YET, step 4, 243 left of 283, so the long run notices at least this much
+  what it's chosen from, because the language's own tests get there: 1916 of 2520 checks in the language's part, 2282 of 4493 in the core, and 1441 lines of the tables. 1012 of these checks came with a repair after a review
+  1. faults that `holds` has had: 15 of 29 (51 %), and 15 (51 %) in a short run
+  2. checks taken out by chance: 24 of 47 (51 %), and 24 (51 %) in a short run
+  both together, with those that are in both counted once: 39 of 71 (54 %), and 39 (54 %) in a short run
+     (125 more only give no answer any more, and 334 make no difference that anybody has a program for)
+     in the part of the language: 11 of 21 (52 %), and 11 (52 %) in a short run, out of 120 tried
+     in the core: 13 of 18 (72 %), and 13 (72 %) in a short run, out of 120 tried
+     in the tables about the library: 0 of 8 (0 %), and 0 (0 %) in a short run, out of 50 tried
+  Lines of the tables about the library that the language's own tests get to: 1441. The kit has got to 229 of them so far
+  What it misses, by file:
+    8 the tables about the library, 7 of them never reached
+    5 src/core/needs.rs, 0 of them never reached
+    4 src/lang/java/world.rs, 3 of them never reached
+    3 src/lang/java/objects.rs, 0 of them never reached
+    3 src/lang/java/code.rs, 0 of them never reached
+    2 src/lang/java/calls.rs, 1 of them never reached
+    2 src/lang/java/replaced.rs, 0 of them never reached
+    1 src/lang/java/emit.rs, 1 of them never reached
+    1 src/core/ask.rs, 1 of them never reached
+    1 src/lang/java/containers.rs, 1 of them never reached
+    1 src/lang/java/trust.rs, 1 of them never reached
+    1 src/core/memory.rs, 0 of them never reached

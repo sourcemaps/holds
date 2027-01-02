@@ -165,11 +165,21 @@ mod tests {
             "define dso_local void @calls() {\n  call void @f(i32* noundef null)\n  ret void\n}\n",
             "@table = internal constant [2 x i32 (i32)*] [i32 (i32)* @a, i32 (i32)* @b], align 16\n",
             "%twice = type { %twice, %twice }\n",
-            "define void @odd() {\n  switch i32 0, label %1 [\n    & i32\n  ]\n}\n",
             "!99999999999999 = !{}\n",
         ];
         for one in in_time(&all.map(|one| format!("{head}{one}"))) {
             assert!(one.unread.is_some() && one.functions.is_empty(), "{one:?}");
+        }
+        // In the middle of a function, it's only about that one: whoever calls it is open and hears why, and the others keep their answers
+        let odd = "@held = global i32 5, align 4\ndefine void @odd() {\n  store i32 7, ptr @held, align 4\n  switch i32 0, label %1 [\n    & i32\n  ]\n}\ndefine i32 @plain() {\n  ret i32 7\n}\n".to_string();
+        for one in in_time(&[odd]) {
+            use crate::core::form::{End, Val, What, Who};
+            let body = |name: &str| one.functions.iter().find(|each| &**one.name(each.symbol) == name).unwrap();
+            assert!(one.unread.is_none() && matches!(body("plain").blocks[0].end, End::Give(Some(Val::Num(7, 32)))), "{one:?}");
+            let steps = &body("odd").blocks[0].steps;
+            let is_handed = |args: &[(Val, _)]| args.iter().any(|arg| matches!(arg.0, Val::Sym(name, 0) if &**one.name(name) == "held"));
+            assert!(matches!(&steps[0].what, What::Unknown { is_harmless: false, why, .. } if why.contains("from `& i32` on")), "{steps:?}");
+            assert!(matches!(&steps[1].what, What::Call { who: Who::Value(Val::Unknown(..)), args, .. } if is_handed(args)), "{steps:?}");
         }
     }
 
@@ -248,6 +258,75 @@ mod tests {
         let parts: Vec<(u64, u64, bool)> = unit.globals[0].parts.iter().map(|(at, val, kind)| (*at, kind.size(), matches!(val, Val::Unknown(..)))).collect();
         assert_eq!(parts, [(0, 32, true), (32, 4, false), (48, 16, true), (72, 4, false), (80, 1, false)]);
         assert!(matches!(unit.globals[0].parts[0].2, Kind::Many(..)) && unit.globals[1].size == 41 * 4);
+    }
+
+    /// `extern "sysv64"` is the usual way on most machines, and yet LLVM writes a word for it. One call like that took away all answers of a project that uses `psm`.
+    #[test]
+    fn calls_in_the_way_of_some_system() {
+        check("ways", &[
+            ("sysv", 3..=3, "Ok", "(x: u8) -> u8 { extern \"sysv64\" fn less(a: u8, b: u32) -> u8 { a - b as u8 } if x > 0 { less(5, 2) } else { 3 } }"),
+            ("windows", 3..=3, "Ok", "(x: u8) -> u8 { extern \"win64\" fn less(a: u8, b: u32) -> u8 { a - b as u8 } if x > 0 { less(5, 2) } else { 3 } }"),
+            ("other", 3..=3, "Mistake", "(x: u8) -> u8 { extern \"sysv64\" fn less(a: u8, b: u32) -> u8 { a - b as u8 } if x > 0 { less(2, 5u32.min(1)) } else { 3 } }"),
+        ], &Plain);
+    }
+
+    /// What's kept for later comes back as it was, and whatever has happened to it on the disk, nobody breaks down over it.
+    #[test]
+    fn packed_units_come_back() {
+        use crate::core::packed::{pack, unpack};
+        let source = "use std::collections::HashMap; pub struct S { a: [u16; 3], b: Option<Box<S>>, c: f32 } pub enum E { A(i8), B { x: u128, y: &'static str }, C } pub static T: [fn(&S, usize) -> u32; 2] = [f, f]; pub static N: [i64; 3] = [-1, i64::MIN, 7];
+            pub fn f(s: &S, n: usize) -> u32 { match n { 1 => 4, 7 => s.b.as_ref().map_or(3, |one| f(one, n / 2)), _ => s.a.iter().map(|one| *one as u32).sum() } } pub fn g(e: E) -> i128 { match e { E::A(x) => x as i128 - 300, E::B { x, y } => x as i128 + y.len() as i128, E::C => -1 } }
+            pub fn h(all: &mut HashMap<String, Vec<E>>, by: &dyn Fn(f64) -> bool) -> bool { all.insert(format!(\"{}\", 1.5), vec![]); std::panic::catch_unwind(|| 1).is_ok() && by(-0.0) }";
+        let units = [compiled(source, &Plain), compiled("pub fn one() -> u8 { 1 }", &Held)];
+        let bytes = pack(&units.iter().collect::<Vec<_>>());
+        let again: Vec<Unit> = unpack(bytes.clone(), false).unwrap();
+        // The places of the names get worked out again when somebody needs them
+        let shown = |one: &Unit| format!("{:?}", Unit { index: Default::default(), ..one.clone() });
+        assert_eq!(again.iter().map(shown).collect::<Vec<_>>(), units.iter().map(shown).collect::<Vec<_>>());
+        assert!(bytes.len() * 10 < compile(source).len(), "{}", bytes.len());
+        // The same if it's only opened later on, and until then nobody can look at it by mistake
+        let mut later: Vec<Unit> = unpack(bytes.clone(), true).unwrap();
+        assert!(later.iter().flat_map(|one| &one.functions).all(|one| one.blocks.is_packed()));
+        assert!(std::panic::catch_unwind(|| later[1].functions[0].blocks.len()).is_err());
+        assert_eq!(later.iter().map(shown).collect::<Vec<_>>(), units.iter().map(shown).collect::<Vec<_>>());
+        assert_eq!(pack(&later.iter().collect::<Vec<_>>()), bytes);
+        later.iter_mut().flat_map(|one| &mut one.functions).for_each(|one| _ = one.blocks.open());
+        assert_eq!(later.iter().map(shown).collect::<Vec<_>>(), units.iter().map(shown).collect::<Vec<_>>());
+        for at in 0..3000 {
+            let mut bytes = bytes.clone();
+            let place = at * 7919 % bytes.len();
+            if at % 3 == 0 { bytes.truncate(place) } else { bytes[place] ^= 1 << (at % 8) }
+            drop(unpack::<Vec<Unit>>(bytes, false));
+        }
+    }
+
+    /// LLVM 23 has words of its own for decimals that are no numbers, and the reader stopped at the bracket in one of them. So nobody got an answer about a whole project that uses `glam`.
+    #[test]
+    fn decimals_that_are_no_numbers() {
+        use crate::core::form::Val;
+        // These pairs are what rustc 1.101 writes for `f32::from_bits(..)` and `f64::from_bits(..)`
+        let all = [
+            ("float +nan(0x3FFFFF)", 0x7fff_ffff), ("float -nan(0x3FFFFF)", 0xffff_ffff), ("float +qnan", 0x7fc0_0000), ("float -qnan", 0xffc0_0000), ("float +snan(0x1)", 0x7f80_0001),
+            ("float +inf", 0x7f80_0000), ("float -inf", 0xff80_0000), ("float f0x4B000000", 0x4b00_0000), ("float 1.000000e-01", 0x3dcc_cccd), ("float 1.401300e-45", 1),
+            ("double +nan(0x1)", 0x7ff8_0000_0000_0001), ("double -snan(0x1)", 0xfff0_0000_0000_0001), ("double +nan(0x7FFFFFFFFFFFF)", 0x7fff_ffff_ffff_ffff), ("double -inf", 0xfff0_0000_0000_0000),
+            ("double 1.000000e-01", 0x3fb9_9999_9999_999a), ("double -1.5e+00", 0xbff8_0000_0000_0000),
+        ];
+        for (text, bits) in all {
+            let (ty, value) = text.split_once(' ').unwrap();
+            let unit = read(&format!("@a = constant {{ {ty}, i32 }} {{ {text}, i32 7 }}, align 8\n@b = constant <2 x {ty}> splat ({text}), align 8\n"), &Plain);
+            let parts = |at: usize| unit.globals[at].parts.iter().map(|one| one.1.clone()).collect::<Vec<_>>();
+            let wide = if ty == "float" { 32 } else { 64 };
+            assert!(unit.unread.is_none() && parts(0) == [Val::Float(bits, wide), Val::Num(7, 32)] && parts(1) == [Val::Float(bits, wide), Val::Float(bits, wide)], "{value}: {unit:?}");
+        }
+        // What nobody has ever seen there is still nothing that anybody can read
+        for text in ["+nan(0x0)", "+nan(0x400000)", "+nan(7)", "+nan(0x1", "+snan", "+nan"] {
+            let unit = read(&format!("@a = constant {{ float, i32 }} {{ float {text}, i32 7 }}, align 8\n"), &Plain);
+            assert!(unit.unread.is_some() || unit.globals.iter().all(|one| !one.parts.iter().any(|one| matches!(one.1, Val::Float(..)))), "{text}: {unit:?}");
+        }
+        check("no_numbers", &[
+            ("whole", 0x7fff_ffff..=0x7fff_ffff, "Ok", "() -> u32 { const A: f32 = f32::from_bits(0x7fff_ffff); A.to_bits() }"),
+            ("not_quiet", 0x7fc0_0000..=0x7fc0_0000, "Mistake", "() -> u32 { const A: f32 = f32::from_bits(0x7fff_ffff); A.to_bits() }"),
+        ], &Plain);
     }
 
     /// Each function has its name, what it may give, what comes out, and the rest of its text.
@@ -344,7 +423,7 @@ mod tests {
         use crate::lang::{Fits, Limit, Listed, Look, On};
         let mut unit = read(&format!("define i32 @f({inputs}) {{\n{body}\n}}\n"), &Plain);
         unit.types.push(Type::Num { bits: 32, signed: true, shown: Shown::Number, only: None });
-        let number = unit.types.len() as u32 - 1;
+        let number = TypeId::new(unit.types.len() - 1);
         let input = |(at, name): (usize, &str)| Input { name: name.into(), ty: number, parts: vec![Part::Loaded(at as u32, 0)] };
         let inputs = inputs.split(", ").filter_map(|one| one.strip_prefix("i32 %")).enumerate().map(input).collect();
         (unit.functions[0].answer, unit.functions[0].is_ours, unit.functions[0].inputs) = (Some(number), true, Ok(inputs));
@@ -495,7 +574,7 @@ done:\n  %far = getelementptr inbounds i32, ptr %a, i64 {read}\n  %x = load i32,
             for (at, one) in unit.functions.iter().enumerate() {
                 let What::Call { who: Who::Known(who), args, .. } = &one.blocks[0].steps[0].what else { panic!("no call") };
                 assert_eq!((&*unit.name(one.symbol).clone(), &**unit.name(*who)), (&*format!("f{at}"), &*format!("g{}", at % 7)));
-                assert!(unit.symbols[one.symbol as usize].is_private && matches!(args[0].0, Val::Sym(t, 0) if **unit.name(t) == *"t"));
+                assert!(unit.symbols[one.symbol.at()].is_private && matches!(args[0].0, Val::Sym(t, 0) if **unit.name(t) == *"t"));
             }
             assert!(matches!(&unit.globals[0].parts[0].1, Val::Sym(h, 0) if **unit.name(*h) == *"h"));
             assert!(unit.functions.len() == many && !unit.symbols.iter().any(|one| one.name.ends_with("personality")));

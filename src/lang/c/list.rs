@@ -113,7 +113,7 @@ impl<'a> Lister<'a> {
             for at in declared {
                 let all = by_name.get(&*self.head((file, at)).name).map_or(&[][..], |all| all);
                 let sees_it = |one: &&Made| self.compiled[one.0].files.contains(&self.reads[file].0);
-                let is_public = |one: &&Made| !self.compiled[one.0].unit.symbols[self.function(**one).symbol as usize].is_private;
+                let is_public = |one: &&Made| !self.compiled[one.0].unit.symbols[self.function(**one).symbol.at()].is_private;
                 let all: Vec<Made> = if all.iter().any(|one| sees_it(&one)) { all.iter().filter(sees_it).copied().collect() } else { all.iter().filter(is_public).copied().collect() };
                 if all.is_empty() && self.head((file, at)).is_typed {
                     let head = self.head((file, at));

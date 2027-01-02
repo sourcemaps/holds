@@ -15,6 +15,7 @@
 use super::*;
 use crate::core::form::{Access, Big, Block, BlockId, Compare, End, Function, Global, Input, Jump, Kind, Math, Part, Place, Reg, Shown, Step, Thrown, Turn, Type, TypeId, Val, What, Who};
 
+#[expect(dead_code, reason = "a language only for the tests, which hand its texts over by themselves, and the example in ADAPTERS.md")]
 pub struct Toy;
 
 impl Language for Toy {
@@ -39,6 +40,7 @@ impl Language for Toy {
     }
 }
 
+#[expect(dead_code, reason = "a language only for the tests, which hand its texts over by themselves, and the example in ADAPTERS.md")]
 struct ToyProject(PathBuf);
 
 impl Project for ToyProject {
@@ -60,7 +62,7 @@ pub fn look(file: &str, source: &str) -> Look {
     let mut words = vec![];
     let mut kept = vec![];
     for (line, text) in std::iter::zip(1.., source.lines()).filter(|one| !one.1.trim().is_empty()) {
-        let mut reader = Reader { tokens: tokens(text), at: 0, line, unit: &mut unit, names: vec![], count: 0, blocks: vec![], now: 0, new: vec![], kept: &mut kept };
+        let mut reader = Reader { tokens: tokens(text), at: 0, line, unit: &mut unit, names: vec![], count: 0, blocks: vec![], now: BlockId::new(0), new: vec![], kept: &mut kept };
         match if reader.eat("keep") { reader.keep(file) } else { reader.function(file) } {
             Ok(listed) => look.functions.push(listed),
             // Nobody may think that this line is fine
@@ -93,7 +95,7 @@ struct Reader<'a> {
     unit: &'a mut Unit,
     /// The inputs: name, type, and the first register.
     names: Vec<(&'a str, &'a str, Reg)>,
-    count: Reg,
+    count: u32,
     blocks: Vec<Block>,
     now: BlockId,
     /// The boxes that this function makes.
@@ -167,7 +169,7 @@ impl<'a> Reader<'a> {
             let (input, on) = (self.next(), On::Input(self.names.len()));
             self.need(":")?;
             let kind = self.next();
-            self.names.push((input, kind, self.count));
+            self.names.push((input, kind, Reg::after(self.count)));
             self.count += if kind == "text" { 2 } else { 1 };
             self.limit(on, &format!("{input} is"), &mut listed.limits, &mut asks)?;
             self.eat(",");
@@ -242,28 +244,28 @@ impl<'a> Reader<'a> {
     /// Writes one function with the inputs that stand in `names`. `value`: what it gives, with so many bits.
     fn body(&mut self, name: &str, is_ours: bool, bits: u8, value: impl FnOnce(&mut Self) -> Result<Val, String>) -> Result<(), String> {
         self.blocks = vec![Block { params: vec![], steps: vec![], end: End::Never }];
-        self.now = 0;
+        self.now = BlockId::new(0);
         let (mut params, mut inputs) = (vec![], vec![]);
         for (name, kind, first) in self.names.clone() {
             let at = params.len() as u32;
             let (ty, kinds) = self.kind(kind)?;
             // Each register holds what lies so many bytes from the beginning of the value
             inputs.push(Input { name: name.into(), ty, parts: (0..kinds.len()).map(|part| Part::Loaded(at + part as u32, 8 * part as u64)).collect() });
-            params.extend(std::iter::zip(first.., kinds));
+            params.extend(std::iter::zip((first.at()..).map(Reg::new), kinds));
         }
         let given = value(self)?;
         self.end(End::Give(Some(given)));
         let answer = self.add_type(Type::Num { bits, signed: false, only: None, shown: Shown::Number });
         let symbol = self.unit.symbol(name);
         let (blocks, registers) = (std::mem::take(&mut self.blocks), self.count);
-        self.unit.add_function(Function { symbol, place: Place { file: 0, line: self.line }, is_ours, params, inputs: Ok(inputs), answer: Some(answer), registers, blocks, looks: vec![] });
+        self.unit.add_function(Function { symbol, place: Place { file: 0, line: self.line }, is_ours, params, inputs: Ok(inputs), answer: Some(answer), registers, blocks: blocks.into(), looks: vec![] });
         Ok(())
     }
 
     /// The same type always gets the same number. That's how the core sees that two addresses can be the same.
     fn add_type(&mut self, ty: Type) -> TypeId {
         let known = self.unit.types.iter().position(|one| *one == ty);
-        known.map_or_else(|| self.unit.add_type(ty), |one| one as TypeId)
+        known.map_or_else(|| self.unit.add_type(ty), TypeId::new)
     }
 
     fn kind(&mut self, name: &str) -> Result<(TypeId, Vec<Kind>), String> {
@@ -285,21 +287,21 @@ impl<'a> Reader<'a> {
 
     fn step(&mut self, what: What) {
         let place = Place { file: 0, line: self.line };
-        self.blocks[self.now as usize].steps.push(Step { place, what });
+        self.blocks[self.now.at()].steps.push(Step { place, what });
     }
 
     fn end(&mut self, end: End) {
-        self.blocks[self.now as usize].end = end;
+        self.blocks[self.now.at()].end = end;
     }
 
     fn register(&mut self) -> Reg {
         self.count += 1;
-        self.count - 1
+        Reg::after(self.count - 1)
     }
 
     fn block(&mut self, params: Vec<(Reg, Kind)>) -> BlockId {
         self.blocks.push(Block { params, steps: vec![], end: End::Never });
-        self.blocks.len() as BlockId - 1
+        BlockId::new(self.blocks.len() - 1)
     }
 
     fn call(&mut self, who: Who, args: Vec<(Val, Kind)>) -> Val {
@@ -315,7 +317,7 @@ impl<'a> Reader<'a> {
     fn same_inputs(&mut self) -> Result<Vec<(Val, Kind)>, String> {
         let mut found = vec![];
         for (_, kind, first) in self.names.clone() {
-            found.extend(std::iter::zip((first..).map(Val::Reg), self.kind(kind)?.1));
+            found.extend(std::iter::zip((first.at()..).map(Reg::new).map(Val::Reg), self.kind(kind)?.1));
         }
         Ok(found)
     }
@@ -475,10 +477,10 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Big, Calls, Compare, Does, End, Function, Global, Has, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Thrown, Turn, Type, Unit, Val, What, Who, Writes};
+    use super::{Big, BlockId, Calls, Compare, Does, End, Function, Global, Has, Kind, Listed, Look, Math, NUMBER, Outside, Place, Reg, Step, Thrown, Turn, Type, TypeId, Unit, Val, What, Who, Writes};
     use crate::core::answer::Answer;
     use crate::core::check::{answers, answers_with};
-    use crate::core::form::Is;
+    use crate::core::form::{Is, SymId};
     use crate::core::saved::Saved;
     use crate::lang::Source;
     use std::sync::Arc;
@@ -518,7 +520,7 @@ mod tests {
     fn with_steps_in(mut look: Look, make: impl FnOnce(&Function, Reg) -> (Vec<What>, Option<Val>)) -> String {
         let unit = Arc::get_mut(&mut look.units[0]).unwrap();
         let function = unit.functions.last_mut().unwrap();
-        let (steps, given) = make(function, function.registers);
+        let (steps, given) = make(function, Reg::after(function.registers));
         function.registers += 20;
         let place = function.place;
         let last = function.blocks.last_mut().unwrap();
@@ -772,7 +774,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             Arc::get_mut(&mut look.outside).unwrap().insert("grows".into(), grows);
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             unit.shows_unset = shows_unset;
-            assert_eq!(unit.symbol("grows"), 1);
+            assert_eq!(unit.symbol("grows"), SymId::new(1));
             with_steps_in(look, |function, new| {
                 let mut steps = vec![
                     What::Room { to: new, size: Val::Num(400, 64), align: 4, is_local: false, is_zero },
@@ -799,8 +801,8 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             // So much of another room that nobody has set
             (true, 40, NEVER_SET, |room, n, _, new| vec![What::Room { to: new, size: Val::Num(100, 64), align: 4, is_local: true, is_zero: false }, What::Copy { to: room, from: Val::Reg(new), size: n, is_apart: true }]),
             // It gets more room, which is unset as well
-            (true, 396, "Ok", |room, _, _, new| vec![What::Call { to: Some(new), kind: Kind::Address, who: Who::Known(1), args: vec![(room, Kind::Address), (Val::Num(500, 64), Kind::Num(64))], if_crash: None }]),
-            (true, 400, NEVER_SET, |room, _, _, new| vec![What::Call { to: Some(new), kind: Kind::Address, who: Who::Known(1), args: vec![(room, Kind::Address), (Val::Num(500, 64), Kind::Num(64))], if_crash: None }]),
+            (true, 396, "Ok", |room, _, _, new| vec![What::Call { to: Some(new), kind: Kind::Address, who: Who::Known(SymId::new(1)), args: vec![(room, Kind::Address), (Val::Num(500, 64), Kind::Num(64))], if_crash: None }]),
+            (true, 400, NEVER_SET, |room, _, _, new| vec![What::Call { to: Some(new), kind: Kind::Address, who: Who::Known(SymId::new(1)), args: vec![(room, Kind::Address), (Val::Num(500, 64), Kind::Num(64))], if_crash: None }]),
         ];
         for (number, (is_zero, at, right, make)) in all.into_iter().enumerate() {
             assert_eq!(verdict(true, is_zero, at, make), right, "{number}");
@@ -816,10 +818,10 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         let unit = Arc::get_mut(&mut look.units[0]).unwrap();
         unit.globals_stay = true;
         let starts = unit.begins.clone();
-        let names: Vec<(Reg, Reg)> = starts.iter().map(|one| (unit.symbol(unit.name(*one).to_string().trim_start_matches("the start of ")), *one)).collect();
+        let names: Vec<(SymId, SymId)> = starts.iter().map(|one| (unit.symbol(unit.name(*one).to_string().trim_start_matches("the start of ")), *one)).collect();
         let last = unit.functions.len() - 1;
         for (at, function) in unit.functions.iter_mut().enumerate().filter(|one| !starts.contains(&one.1.symbol)) {
-            let to = function.blocks.len() as u32;
+            let to = BlockId::new(function.blocks.len());
             let if_crash = (at == last).then(|| Jump { to, with: vec![] });
             for block in &mut function.blocks {
                 for step in std::mem::take(&mut block.steps) {
@@ -827,7 +829,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                         What::Load { at: Val::Sym(name, _), .. } | What::Store { at: Val::Sym(name, _), .. } => names.iter().find(|one| one.0 == *name),
                         _ => None,
                     };
-                    let call = |start: &(Reg, Reg)| What::Call { to: None, kind: Kind::Nothing, who: Who::Known(start.1), args: vec![], if_crash: if_crash.clone() };
+                    let call = |start: &(SymId, SymId)| What::Call { to: None, kind: Kind::Nothing, who: Who::Known(start.1), args: vec![], if_crash: if_crash.clone() };
                     block.steps.extend(global.map(|one| Step { place: step.place, what: call(one) }));
                     block.steps.push(step);
                 }
@@ -905,12 +907,12 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let at = unit.functions.iter().position(|one| one.symbol == caught).unwrap();
             let function = unit.functions[at].clone();
             let value = value(unit, &function);
-            let (function, new) = (&mut unit.functions[at], function.registers);
+            let (function, new) = (&mut unit.functions[at], Reg::after(function.registers));
             function.registers += 2;
             let place = function.place;
             for step in &mut function.blocks[0].steps {
                 if let What::Call { if_crash, .. } = &mut step.what {
-                    *if_crash = Some(Jump { to: 1, with: vec![value.clone()] });
+                    *if_crash = Some(Jump { to: BlockId::new(1), with: vec![value.clone()] });
                 }
             }
             function.blocks.insert(1, Block { params: vec![(new, Kind::Address)], steps: vec![Step { place, what: then(new) }], end: End::Give(Some(Val::Num(0, 32))) });
@@ -918,7 +920,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let said = answers(&look).pop().unwrap();
             said.types.first().map(|one| format!("{:?}", one.verdict)).or(said.promise().map(String::from)).unwrap()
         };
-        let calls = |new| What::Call { to: Some(new + 1), kind: Kind::Num(32), who: Who::Value(Val::Reg(new)), args: vec![], if_crash: None };
+        let calls = |new: Reg| What::Call { to: Some(new + 1), kind: Kind::Num(32), who: Who::Value(Val::Reg(new)), args: vec![], if_crash: None };
         let writes = |new| What::Store { kind: Kind::Num(32), val: Val::Num(7, 32), at: Val::Reg(new), null_crashes: false, is_head: false };
         assert_eq!(said("fn caught(by: code, x: number) uses nothing = may(x)", |_, function| Val::Reg(function.params[0].0), calls), "open");
         assert_eq!(said("fn quiet() = 3\nfn caught(x: number) uses nothing = may(x)", |unit, _| Val::Sym(unit.symbol("quiet"), 0), calls), "kept");
@@ -944,7 +946,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             }
             look.functions.retain(|one| one.name != "inner");
             let function = unit.functions.iter_mut().find(|one| one.symbol == own).unwrap();
-            let (to, new) = (function.blocks.len() as u32, function.registers);
+            let (to, new) = (BlockId::new(function.blocks.len()), Reg::after(function.registers));
             function.registers += 1;
             let place = Place { line, ..function.place };
             for step in function.blocks.iter_mut().flat_map(|one| &mut one.steps) {
@@ -977,11 +979,11 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         for (source, name) in [("fn f() -> 0..9 = clock() % 10", "f"), ("fn g() = clock()\nfn f() -> 0..9 = g() % 10", "f"), ("fn h() = clock()\nfn g() = h()\nfn f() -> 0..9 = g() % 10", "f")] {
             let mut look = super::look("main.toy", source);
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
-            let own = unit.symbols.iter().position(|one| one.name.ends_with(name)).unwrap() as u32;
+            let own = unit.symbols.iter().position(|one| one.name.ends_with(name)).map(SymId::new).unwrap();
             let function = unit.functions.iter_mut().find(|one| one.symbol == own).unwrap();
             let handler = Block { end: End::Give(Some(Val::Num(100, 32))), params: vec![], steps: vec![] };
             function.blocks.push(handler);
-            let to = function.blocks.len() as u32 - 1;
+            let to = BlockId::new(function.blocks.len() - 1);
             let calls = function.blocks.iter_mut().flat_map(|one| &mut one.steps).filter_map(|one| if let What::Call { if_crash, .. } = &mut one.what { Some(if_crash) } else { None });
             calls.for_each(|one| *one = Some(Jump { to, with: vec![] }));
             let said = answers(&look);
@@ -1122,7 +1124,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         for (null_crashes, verdict) in [(true, "Ok"), (false, "Unsure")] {
             let mut look = super::look("main.toy", "fn f(a: number) -> 0..9 = a % 10");
             let function = Arc::get_mut(&mut look.units[0]).unwrap().functions.iter_mut().find(|one| one.is_ours).unwrap();
-            let (first, place) = (function.registers, function.place);
+            let (first, place) = (Reg::after(function.registers), function.place);
             function.registers += 2;
             let steps = [What::Unknown { to: Some(first), kind: Kind::Address, why: "".into(), is_harmless: true }, What::Load { to: first + 1, kind: Kind::Num(32), at: Val::Reg(first), null_crashes, is_head: false }];
             function.blocks[0].steps.splice(0..0, steps.map(|what| Step { place, what }));
@@ -1186,7 +1188,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             let at = unit.symbols.iter().position(|one| &*one.name == "f").unwrap();
             unit.symbols[at].name = "good::{closure#0}".into();
-            unit.functions.iter_mut().filter(|one| one.symbol as usize == at).for_each(|one| {
+            unit.functions.iter_mut().filter(|one| one.symbol.at() == at).for_each(|one| {
                 one.place.line = 2;
                 one.blocks.iter_mut().flat_map(|one| &mut one.steps).for_each(|one| one.place.line = 2);
             });
@@ -1342,7 +1344,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
                 unit.raw_addresses = raw;
                 let other = &mut unit.functions[0];
                 if who == "another" {
-                    let what = asks(other, other.registers);
+                    let what = asks(other, Reg::after(other.registers));
                     other.registers += 1;
                     other.blocks[0].steps.insert(0, Step { place: other.place, what });
                 }
@@ -1428,7 +1430,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         Arc::get_mut(&mut library.units[0]).unwrap().functions.iter_mut().for_each(|one| one.is_ours = false);
         let mut look = super::look("main.toy", &format!("fn now(n: number) = clock()\nfn same(n: number) = n * 2\n{source}"));
         look.troubles.iter().chain(&library.troubles).for_each(|one| panic!("{}: {}", one.line, one.what));
-        look.own = Some(Arc::new(crate::lang::Own { units: library.units, outside: rustc_hash::FxHashMap::default() }));
+        look.own = Some(Arc::new(crate::lang::Own { units: library.units, outside: rustc_hash::FxHashMap::default(), told: rustc_hash::FxHashSet::default(), goes_in: rustc_hash::FxHashSet::default() }));
         Arc::make_mut(&mut look.outside).extend(words.iter().map(|one| (one.0.into(), one.1.clone())));
         look
     }
@@ -1560,7 +1562,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             unit.globals.iter_mut().for_each(|one| one.may_get_code = false);
             let clock = unit.symbol("clock");
             for function in &mut unit.functions {
-                let to = function.blocks.len() as u32;
+                let to = BlockId::new(function.blocks.len());
                 for step in function.blocks.iter_mut().flat_map(|one| &mut one.steps) {
                     if let What::Call { who: Who::Known(name), if_crash, kind, .. } = &mut step.what && *name == clock {
                         (*if_crash, *kind) = (is_caught.then(|| Jump { to, with: vec![] }), gives.clone());
@@ -1642,7 +1644,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         // A call
         let calls = |one| { let said = answers(&with("fn f() uses nothing = clock()", one)).pop().unwrap(); (said.promise().unwrap_or("-").to_string(), said.open.map_or(String::new(), |one| one.to_string())) };
         assert_eq!(calls(quiet()).0, "kept");
-        assert_eq!(calls(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::lang::UNASKED)));
+        assert_eq!(calls(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::core::look::UNASKED)));
         assert_eq!(calls(None).0, "open");
         // A proof. What's in `n` may have changed
         let proves = |one| format!("{:?}", answers(&with("keep n = 3\nfn sets() = do keep n = 4 then 0\nfn f() -> 1..1 = do keep n = 1 then do clock() then n", one)).last().unwrap().types[0].verdict);
@@ -1664,7 +1666,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             (said.promise().unwrap_or("-").to_string(), said.open.map_or(String::new(), |one| one.to_string()))
         };
         assert_eq!(reads(quiet()).0, "kept");
-        assert_eq!(reads(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::lang::UNASKED)));
+        assert_eq!(reads(Some(Outside::unasked())), ("open".into(), format!("works with `clock`, and {}", crate::core::look::UNASKED)));
     }
 
     /// Whoever says `Answers` doesn't want anybody to look into the body, and hasn't prepared anything for that. So it stays unseen if it may do more, too.
@@ -1711,7 +1713,7 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let mut look = super::look("main.toy", &format!("fn f(a: box, b: box) -> 5..5 = {body}"));
             let unit = Arc::get_mut(&mut look.units[0]).unwrap();
             let at = unit.types.iter().position(|one| matches!(one, Type::Address { .. })).unwrap();
-            let to = unit.types.len() as u32;
+            let to = TypeId::new(unit.types.len());
             let Type::Address { to: number, .. } = std::mem::replace(&mut unit.types[at], Type::Address { to, may_be_null: false, access: crate::core::form::Access::Many }) else { unreachable!() };
             let case = |name: &str, tag| Case { name: name.into(), tag: Some(tag), fields: vec![Field { name: "0".into(), at: 0, ty: number }] };
             unit.add_type(Type::Choice { name: "Thing".into(), size: 8, tag_at: 4, tag_bits: 32, cases: vec![case("One", 0), case("Other", 1)] });
@@ -1924,11 +1926,11 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
             let mut look = super::look("main.toy", "fn f() -> 0..0 = 1");
             let function = Arc::get_mut(&mut look.units[0]).unwrap().functions.last_mut().unwrap();
             let steps = [
-                What::Room { to: 0, size: Val::Num(4, 64), align, is_local: false, is_zero: true },
-                What::Math { to: 1, op: Math::And, bits: 64, a: Val::Reg(0), b: Val::Num(2, 64), big: Big::Wraps },
-                What::Turn { to: 2, how: Turn::Cut, from: Kind::Num(64), into: Kind::Num(32), a: Val::Reg(1) },
+                What::Room { to: Reg::new(0), size: Val::Num(4, 64), align, is_local: false, is_zero: true },
+                What::Math { to: Reg::new(1), op: Math::And, bits: 64, a: Val::Reg(Reg::new(0)), b: Val::Num(2, 64), big: Big::Wraps },
+                What::Turn { to: Reg::new(2), how: Turn::Cut, from: Kind::Num(64), into: Kind::Num(32), a: Val::Reg(Reg::new(1)) },
             ];
-            (function.registers, function.blocks[0].end) = (3, End::Give(Some(Val::Reg(2))));
+            (function.registers, function.blocks[0].end) = (3, End::Give(Some(Val::Reg(Reg::new(2)))));
             function.blocks[0].steps.extend(steps.map(|what| Step { place: Place::default(), what }));
             assert_eq!(answers(&look)[0].types[0].verdict == crate::core::ask::Verdict::Ok, is_fine, "{align}");
         }
@@ -1980,14 +1982,14 @@ fn d(n: number) = days(a(n)) + days(b(n)) + days(c(n))");
         let symbol = unit.symbol("half");
         let place = Place { file: 0, line: 1 };
         // register 0 is n, and register 1 gets n / 2
-        let step = What::Math { to: 1, op: Math::DivU, bits: 32, a: Val::Reg(0), b: Val::Num(2, 32), big: Big::Wraps };
+        let step = What::Math { to: Reg::new(1), op: Math::DivU, bits: 32, a: Val::Reg(Reg::new(0)), b: Val::Num(2, 32), big: Big::Wraps };
         unit.add_function(Function {
             symbol, place, is_ours: true, looks: vec![],
-            params: vec![(0, Kind::Num(32))],
+            params: vec![(Reg::new(0), Kind::Num(32))],
             inputs: Ok(vec![Input { name: "n".into(), ty: number, parts: vec![Part::Loaded(0, 0)] }]),
             answer: Some(number),
             registers: 2,
-            blocks: vec![Block { params: vec![], steps: vec![Step { place, what: step }], end: End::Give(Some(Val::Reg(1))) }],
+            blocks: vec![Block { params: vec![], steps: vec![Step { place, what: step }], end: End::Give(Some(Val::Reg(Reg::new(1)))) }].into(),
         });
         let limit = Limit { line: 1, on: On::Answer, what: "gives 0..=100".into(), fits: Fits::Ranges(vec![(0, 100)]) };
         let half = Listed { file: "a.x".into(), name: "half".into(), first: 1, last: 1, bodies: vec!["half".into()], limits: vec![limit], ..Listed::default() };

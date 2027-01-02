@@ -1,0 +1,1418 @@
+# holds list 1
+# runtime	Rust	std	1.85.0
+# today	environment(change)	process
+# today	files(look)	files
+# today	folder(change)	folder
+# today	network(look)	network
+# today	prints(log)	prints
+# today	process(look)	computer
+# today	process(signals)	programs
+# today	programs(look)	computer
+# today	terminal(change)	terminal
+# today	threads(settings)	process
+# today	user(change)	process
+# today	waits(others)	waits
+# left out	19967	a variable, and who looks into it says what it needs
+# left out	199	handed
+# left out	28963	nothing
+# left out	178	outside
+# left out	2	several functions have this name, and the project has the body of each
+# left out	10338	the language's own
+# left out	threads(settings) of std::sys::pal::unix::thread::Thread::set_name	how a thread gets ready: nobody outside notices any of that (`kind_of` in library.rs)
+# left out	threads(settings) of std::thread::Builder::spawn_unchecked_::{closure#1}	how a thread gets ready: nobody outside notices any of that (`kind_of` in library.rs)
+# left out	environment(read) of std::thread::Builder::spawn_unchecked_::{closure#0}	how a thread gets ready: nobody outside notices any of that (`kind_of` in library.rs)
+# left out	random of std::hash::random::RandomState::new::KEYS::__init	the same seed, where each thread keeps it
+# left out	random of std::hash::random::RandomState::new::KEYS::{constant#0}::{closure#0}	the same seed, where each thread keeps it
+# left out	random of std::hash::random::RandomState::new::KEYS::{constant#0}::{closure#1}	the same seed, where each thread keeps it
+# left out	random of std::sys::random::linux::hashmap_random_keys	the seed of a hash table: whoever makes one has that word from the compiled code
+# left out	prints(err) of std::panic::catch_unwind	only if something in there crashes, and `add_caught` in library.rs looks for that
+# left out	computer(read) of core::core_arch::x86::cpuid::__cpuid	sha2 and rand ask the processor by these, and only pick a faster way by that. So these three are as they were without a list: the first two open, since they have assembly in them, and the last one needs nothing (core-found 227)
+# left out	computer(read) of core::core_arch::x86::cpuid::__cpuid_count	sha2 and rand ask the processor by these, and only pick a faster way by that. So these three are as they were without a list: the first two open, since they have assembly in them, and the last one needs nothing (core-found 227)
+# left out	computer(read) of core::core_arch::x86::xsave::_xgetbv	sha2 and rand ask the processor by these, and only pick a faster way by that. So these three are as they were without a list: the first two open, since they have assembly in them, and the last one needs nothing (core-found 227)
+<&core::str::pattern::str as Pattern>::is_contained_in	open
+<&std::fs::File as CopyRead>::properties	files(look) handle(look) handle(read) handle(write)
+<&std::fs::File as CopyWrite>::properties	files(look) handle(look) handle(read) handle(write)
+<&std::fs::File as Read>::read	files(read)
+<&std::fs::File as Read>::read_buf	files(read)
+<&std::fs::File as Read>::read_to_end	files(read)
+<&std::fs::File as Read>::read_to_string	files(read)
+<&std::fs::File as Read>::read_vectored	files(read)
+<&std::fs::File as Seek>::seek	files(look)
+<&std::fs::File as Write>::write	files(write)
+<&std::fs::File as Write>::write_vectored	files(write)
+<&std::io::stdio::Stderr as Write>::write	prints(err)
+<&std::io::stdio::Stderr as Write>::write_all	prints(err)
+<&std::io::stdio::Stderr as Write>::write_all_vectored	prints(err)
+<&std::io::stdio::Stderr as Write>::write_fmt	prints(err)
+<&std::io::stdio::Stderr as Write>::write_vectored	prints(err)
+<&std::io::stdio::Stdin as Read>::read	keyboard
+<&std::io::stdio::Stdin as Read>::read_buf	keyboard
+<&std::io::stdio::Stdin as Read>::read_buf_exact	keyboard
+<&std::io::stdio::Stdin as Read>::read_exact	keyboard
+<&std::io::stdio::Stdin as Read>::read_to_end	keyboard
+<&std::io::stdio::Stdin as Read>::read_to_string	keyboard
+<&std::io::stdio::Stdin as Read>::read_vectored	keyboard
+<&std::io::stdio::Stdout as Write>::flush	prints(out)
+<&std::io::stdio::Stdout as Write>::is_write_vectored	prints(out)
+<&std::io::stdio::Stdout as Write>::write	prints(out)
+<&std::io::stdio::Stdout as Write>::write_all	prints(out)
+<&std::io::stdio::Stdout as Write>::write_all_vectored	prints(out)
+<&std::io::stdio::Stdout as Write>::write_fmt	prints(out)
+<&std::io::stdio::Stdout as Write>::write_vectored	prints(out)
+<&std::net::tcp::TcpStream as Read>::read	network(receive)
+<&std::net::tcp::TcpStream as Read>::read_buf	network(receive)
+<&std::net::tcp::TcpStream as Read>::read_vectored	network(receive)
+<&std::net::tcp::TcpStream as Write>::write	network(send)
+<&std::net::tcp::TcpStream as Write>::write_vectored	network(send)
+<&std::os::unix::net::stream::UnixStream as Read>::read	network(receive)
+<&std::os::unix::net::stream::UnixStream as Read>::read_buf	network(receive)
+<&std::os::unix::net::stream::UnixStream as Read>::read_vectored	network(receive)
+<&std::os::unix::net::stream::UnixStream as Write>::write	network(send)
+<&std::os::unix::net::stream::UnixStream as Write>::write_vectored	network(send)
+<&std::pipe::PipeReader as Read>::read	handle(read)
+<&std::pipe::PipeReader as Read>::read_buf	handle(read)
+<&std::pipe::PipeReader as Read>::read_to_end	handle(read)
+<&std::pipe::PipeReader as Read>::read_vectored	handle(read)
+<&std::pipe::PipeWriter as Write>::write	handle(write)
+<&std::pipe::PipeWriter as Write>::write_vectored	handle(write)
+<&std::process::ChildStdin as Write>::flush	programs(talk)
+<&std::process::ChildStdin as Write>::is_write_vectored	programs(talk)
+<&std::process::ChildStdin as Write>::write	programs(talk)
+<&std::process::ChildStdin as Write>::write_vectored	programs(talk)
+<&std::sys::pal::unix::fd::FileDesc as Read>::read	handle(read)
+<&std::sys::pal::unix::fd::FileDesc as Read>::read_buf	handle(read)
+<&std::sys::pal::unix::fd::FileDesc as Read>::read_vectored	handle(read)
+<alloc::collections::vec_deque::into_iter::IntoIter as Iterator>::next_chunk	open
+<alloc::ffi::c_str::CString as Debug>::fmt	open
+<alloc::ffi::c_str::IntoStringError as Debug>::fmt	open
+<alloc::string::String as Pattern>::is_contained_in	open
+<alloc::string::String as ToSocketAddrs>::to_socket_addrs	network(look)
+<alloc::sync::Arc as Read>::read	files(read)
+<alloc::sync::Arc as Read>::read_buf	files(read)
+<alloc::sync::Arc as Read>::read_to_end	files(read)
+<alloc::sync::Arc as Read>::read_to_string	files(read)
+<alloc::sync::Arc as Read>::read_vectored	files(read)
+<alloc::sync::Arc as Seek>::seek	files(look)
+<alloc::sync::Arc as Write>::write	files(write)
+<alloc::sync::Arc as Write>::write_vectored	files(write)
+<alloc::vec::into_iter::IntoIter as Iterator>::next_chunk	open
+<core::ascii::EscapeDefault as Clone>::clone	open
+<core::char::EscapeDebug as Clone>::clone	open
+<core::char::EscapeDebugInner as Clone>::clone	open
+<core::char::EscapeDefault as Clone>::clone	open
+<core::char::EscapeUnicode as Clone>::clone	open
+<core::escape::EscapeIterInner as Clone>::clone	open
+<core::ffi::c_str::CStr as Debug>::fmt	open
+<core::iter::traits::collect::Iter as ?>::extend	open
+<core::num::dec2flt::decimal::Decimal as Clone>::clone	open
+<core::result::Result as Termination>::report	prints(err)
+<core::slice::ascii::EscapeAscii as Clone>::clone	open
+<core::slice::ascii::EscapeAscii as Display>::fmt	open
+<core::str::iter::EscapeDebug as Clone>::clone	open
+<core::str::iter::EscapeDebug as Display>::fmt	open
+<core::str::iter::EscapeDefault as Clone>::clone	open
+<core::str::iter::EscapeDefault as Display>::fmt	open
+<core::str::iter::EscapeUnicode as Clone>::clone	open
+<core::str::iter::EscapeUnicode as Display>::fmt	open
+<core::str::iter::Lines as Clone>::clone	open
+<core::str::iter::LinesAny as Clone>::clone	open
+<core::str::pattern::CharPredicateSearcher as ReverseSearcher>::next_match_back	open
+<core::str::pattern::CharPredicateSearcher as ReverseSearcher>::next_reject_back	open
+<core::str::pattern::CharPredicateSearcher as Searcher>::next_match	open
+<core::str::pattern::CharPredicateSearcher as Searcher>::next_reject	open
+<core::str::pattern::CharSearcher as Clone>::clone	open
+<core::str::pattern::char as Pattern>::is_contained_in	open
+<core::str::pattern::str as Pattern>::is_contained_in	open
+<gimli::read::abbrev::Abbreviation as Clone>::clone	open
+<gimli::read::abbrev::Abbreviations as Clone>::clone	open
+<gimli::read::abbrev::Attributes as Clone>::clone	open
+<gimli::read::index::UnitIndex as Clone>::clone	open
+<gimli::read::line::CompleteLineProgram as Clone>::clone	open
+<gimli::read::line::FileEntry as Clone>::clone	open
+<gimli::read::line::IncompleteLineProgram as Clone>::clone	open
+<gimli::read::line::LineInstruction as Clone>::clone	open
+<gimli::read::line::LineProgramHeader as Clone>::clone	open
+<gimli::read::lookup::PubStuffParser as LookupParser>::parse_entry	open
+<gimli::read::unit::AttrsIter as Clone>::clone	open
+<gimli::read::unit::DebuggingInformationEntry as Clone>::clone	open
+<gimli::read::unit::EntriesCursor as Clone>::clone	open
+<gimli::read::unit::EntriesRaw as Clone>::clone	open
+<gimli::read::unit::EntriesTree as Clone>::clone	open
+<memchr::memchr::Memchr as DoubleEndedIterator>::next_back	open
+<memchr::memchr::Memchr as DoubleEndedIterator>::next_back::{closure#0}	open
+<memchr::memchr::Memchr as Iterator>::count	open
+<memchr::memchr::Memchr as Iterator>::count::{closure#0}	open
+<memchr::memchr::Memchr as Iterator>::next	open
+<memchr::memchr::Memchr as Iterator>::next::{closure#0}	open
+<memchr::memchr::Memchr2 as DoubleEndedIterator>::next_back	open
+<memchr::memchr::Memchr2 as DoubleEndedIterator>::next_back::{closure#0}	open
+<memchr::memchr::Memchr2 as Iterator>::next	open
+<memchr::memchr::Memchr2 as Iterator>::next::{closure#0}	open
+<memchr::memchr::Memchr3 as DoubleEndedIterator>::next_back	open
+<memchr::memchr::Memchr3 as DoubleEndedIterator>::next_back::{closure#0}	open
+<memchr::memchr::Memchr3 as Iterator>::next	open
+<memchr::memchr::Memchr3 as Iterator>::next::{closure#0}	open
+<memchr::memmem::FindIter as Iterator>::next	open
+<memchr::memmem::FindRevIter as Iterator>::next	open
+<object::elf::CompressionHeader32 as Clone>::clone	open
+<object::elf::CompressionHeader64 as Clone>::clone	open
+<object::elf::Dyn32 as Clone>::clone	open
+<object::elf::Dyn64 as Clone>::clone	open
+<object::elf::FileHeader32 as Clone>::clone	open
+<object::elf::FileHeader64 as Clone>::clone	open
+<object::elf::GnuHashHeader as Clone>::clone	open
+<object::elf::HashHeader as Clone>::clone	open
+<object::elf::NoteHeader32 as Clone>::clone	open
+<object::elf::NoteHeader64 as Clone>::clone	open
+<object::elf::ProgramHeader32 as Clone>::clone	open
+<object::elf::ProgramHeader64 as Clone>::clone	open
+<object::elf::Rel32 as Clone>::clone	open
+<object::elf::Rel64 as Clone>::clone	open
+<object::elf::Rela32 as Clone>::clone	open
+<object::elf::Rela64 as Clone>::clone	open
+<object::elf::Relr32 as Clone>::clone	open
+<object::elf::Relr64 as Clone>::clone	open
+<object::elf::SectionHeader32 as Clone>::clone	open
+<object::elf::SectionHeader64 as Clone>::clone	open
+<object::elf::Sym32 as Clone>::clone	open
+<object::elf::Sym64 as Clone>::clone	open
+<object::elf::Syminfo32 as Clone>::clone	open
+<object::elf::Syminfo64 as Clone>::clone	open
+<object::elf::Verdaux as Clone>::clone	open
+<object::elf::Verdef as Clone>::clone	open
+<object::elf::Vernaux as Clone>::clone	open
+<object::elf::Verneed as Clone>::clone	open
+<object::elf::Versym as Clone>::clone	open
+<object::endian::I16Bytes as Clone>::clone	open
+<object::endian::I32Bytes as Clone>::clone	open
+<object::endian::I64Bytes as Clone>::clone	open
+<object::endian::U16Bytes as Clone>::clone	open
+<object::endian::U32Bytes as Clone>::clone	open
+<object::endian::U64Bytes as Clone>::clone	open
+<object::macho::BuildToolVersion as Clone>::clone	open
+<object::macho::BuildVersionCommand as Clone>::clone	open
+<object::macho::DataInCodeEntry as Clone>::clone	open
+<object::macho::DyldCacheHeader as Clone>::clone	open
+<object::macho::DyldCacheImageInfo as Clone>::clone	open
+<object::macho::DyldCacheMappingInfo as Clone>::clone	open
+<object::macho::DyldInfoCommand as Clone>::clone	open
+<object::macho::DyldSubCacheEntryV1 as Clone>::clone	open
+<object::macho::DyldSubCacheEntryV2 as Clone>::clone	open
+<object::macho::Dylib as Clone>::clone	open
+<object::macho::DylibCommand as Clone>::clone	open
+<object::macho::DylibModule32 as Clone>::clone	open
+<object::macho::DylibModule64 as Clone>::clone	open
+<object::macho::DylibReference as Clone>::clone	open
+<object::macho::DylibTableOfContents as Clone>::clone	open
+<object::macho::DylinkerCommand as Clone>::clone	open
+<object::macho::DysymtabCommand as Clone>::clone	open
+<object::macho::EncryptionInfoCommand32 as Clone>::clone	open
+<object::macho::EncryptionInfoCommand64 as Clone>::clone	open
+<object::macho::EntryPointCommand as Clone>::clone	open
+<object::macho::FilesetEntryCommand as Clone>::clone	open
+<object::macho::FvmfileCommand as Clone>::clone	open
+<object::macho::Fvmlib as Clone>::clone	open
+<object::macho::FvmlibCommand as Clone>::clone	open
+<object::macho::IdentCommand as Clone>::clone	open
+<object::macho::LcStr as Clone>::clone	open
+<object::macho::LinkeditDataCommand as Clone>::clone	open
+<object::macho::LinkerOptionCommand as Clone>::clone	open
+<object::macho::LoadCommand as Clone>::clone	open
+<object::macho::MachHeader32 as Clone>::clone	open
+<object::macho::MachHeader64 as Clone>::clone	open
+<object::macho::Nlist32 as Clone>::clone	open
+<object::macho::Nlist64 as Clone>::clone	open
+<object::macho::NoteCommand as Clone>::clone	open
+<object::macho::PrebindCksumCommand as Clone>::clone	open
+<object::macho::PreboundDylibCommand as Clone>::clone	open
+<object::macho::Relocation as Clone>::clone	open
+<object::macho::RoutinesCommand32 as Clone>::clone	open
+<object::macho::RoutinesCommand64 as Clone>::clone	open
+<object::macho::RpathCommand as Clone>::clone	open
+<object::macho::Section32 as Clone>::clone	open
+<object::macho::Section64 as Clone>::clone	open
+<object::macho::SegmentCommand32 as Clone>::clone	open
+<object::macho::SegmentCommand64 as Clone>::clone	open
+<object::macho::SourceVersionCommand as Clone>::clone	open
+<object::macho::SubClientCommand as Clone>::clone	open
+<object::macho::SubFrameworkCommand as Clone>::clone	open
+<object::macho::SubLibraryCommand as Clone>::clone	open
+<object::macho::SubUmbrellaCommand as Clone>::clone	open
+<object::macho::SymsegCommand as Clone>::clone	open
+<object::macho::SymtabCommand as Clone>::clone	open
+<object::macho::ThreadCommand as Clone>::clone	open
+<object::macho::TwolevelHint as Clone>::clone	open
+<object::macho::TwolevelHintsCommand as Clone>::clone	open
+<object::macho::UuidCommand as Clone>::clone	open
+<object::macho::VersionMinCommand as Clone>::clone	open
+<object::read::any::ComdatIterator as Iterator>::next	open
+<object::read::any::DynamicRelocationIterator as Iterator>::next	open
+<object::read::any::File as Object>::build_id	open
+<object::read::any::File as Object>::gnu_debugaltlink	open
+<object::read::any::File as Object>::gnu_debuglink	open
+<object::read::any::File as Object>::has_debug_symbols	open
+<object::read::any::File as Object>::imports	open
+<object::read::any::File as Object>::section_by_name_bytes	open
+<object::read::any::File as Object>::symbol_map	open
+<object::read::any::Section as Debug>::fmt	open
+<object::read::any::Section as ObjectSection>::compressed_data	open
+<object::read::any::Section as ObjectSection>::compressed_file_range	open
+<object::read::any::Section as ObjectSection>::data	open
+<object::read::any::Section as ObjectSection>::data_range	open
+<object::read::any::Section as ObjectSection>::file_range	open
+<object::read::any::Section as ObjectSection>::name	open
+<object::read::any::Section as ObjectSection>::name_bytes	open
+<object::read::any::Section as ObjectSection>::relocation_map	open
+<object::read::any::SectionRelocationIterator as Iterator>::next	open
+<object::read::any::Symbol as Debug>::fmt	open
+<object::read::any::Symbol as ObjectSymbol>::name	open
+<object::read::any::Symbol as ObjectSymbol>::name_bytes	open
+<object::read::coff::section::CoffSection as ObjectSection>::relocation_map	open
+<object::read::elf::section::ElfSection as ObjectSection>::relocation_map	open
+<object::read::macho::load_command::LoadCommandVariant as Clone>::clone	open
+<object::read::macho::section::MachOSection as ObjectSection>::relocation_map	open
+<object::read::pe::section::PeSection as ObjectSection>::relocation_map	open
+<object::read::read_cache::ReadCache as ReadRef>::read_bytes_at	open
+<object::read::read_cache::ReadCache as ReadRef>::read_bytes_at_until	open
+<object::read::read_cache::ReadCacheRange as ReadRef>::read_bytes_at	open
+<object::read::read_cache::ReadCacheRange as ReadRef>::read_bytes_at_until	open
+<object::read::read_ref::[] as ReadRef>::read_bytes_at_until	open
+<object::read::xcoff::section::XcoffSection as ObjectSection>::relocation_map	open
+<object::xcoff::Symbol32 as Symbol>::name	open
+<proc_macro::SourceFile as Debug>::fmt	open
+<proc_macro::bridge::? as DecodeMut>::decode	open
+<proc_macro::bridge::? as Mark>::mark	open
+<proc_macro::bridge::DelimSpan as Encode>::encode	open
+<proc_macro::bridge::ExpnGlobals as Encode>::encode	open
+<proc_macro::bridge::Group as Encode>::encode	open
+<proc_macro::bridge::Ident as Encode>::encode	open
+<proc_macro::bridge::Punct as Encode>::encode	open
+<proc_macro::bridge::TokenTree as Encode>::encode	open
+<proc_macro::bridge::api_tags::? as DecodeMut>::decode	open
+<proc_macro::bridge::buffer::Buffer as Drop>::drop	open
+<proc_macro::bridge::client::? as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::NonZero as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::PanicMessage as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::String as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::Vec as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::[] as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::char as DecodeMut>::decode	open
+<proc_macro::bridge::rpc::str as DecodeMut>::decode	open
+<proc_macro::bridge::server::CrossThread as ExecutionStrategy>::run_bridge_and_client	open threads(start) waits(others)
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#0}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#10}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#11}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#12}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#13}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#14}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#15}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#16}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#17}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#18}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#19}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#1}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#20}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#21}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#22}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#23}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#24}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#25}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#26}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#27}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#28}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#29}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#2}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#30}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#31}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#32}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#33}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#34}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#35}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#36}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#3}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#4}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#5}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#6}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#7}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#8}	open
+<proc_macro::bridge::server::Dispatcher as DispatcherTrait>::dispatch::{closure#9}	open
+<proc_macro::bridge::server::Marked as Decode>::decode	open
+<proc_macro::bridge::server::Marked as DecodeMut>::decode	open
+<proc_macro::bridge::server::MarkedTypes as ?>::byte_range	open
+<proc_macro::bridge::server::MarkedTypes as ?>::column	open
+<proc_macro::bridge::server::MarkedTypes as ?>::debug	open
+<proc_macro::bridge::server::MarkedTypes as ?>::drop	open
+<proc_macro::bridge::server::MarkedTypes as ?>::emit_diagnostic	open
+<proc_macro::bridge::server::MarkedTypes as ?>::eq	open
+<proc_macro::bridge::server::MarkedTypes as ?>::expand_expr	open
+<proc_macro::bridge::server::MarkedTypes as ?>::injected_env_var	open
+<proc_macro::bridge::server::MarkedTypes as ?>::into_trees	open
+<proc_macro::bridge::server::MarkedTypes as ?>::is_empty	open
+<proc_macro::bridge::server::MarkedTypes as ?>::is_real	open
+<proc_macro::bridge::server::MarkedTypes as ?>::join	open
+<proc_macro::bridge::server::MarkedTypes as ?>::line	open
+<proc_macro::bridge::server::MarkedTypes as ?>::literal_from_str	open
+<proc_macro::bridge::server::MarkedTypes as ?>::normalize_and_validate_ident	open
+<proc_macro::bridge::server::MarkedTypes as ?>::parent	open
+<proc_macro::bridge::server::MarkedTypes as ?>::path	open
+<proc_macro::bridge::server::MarkedTypes as ?>::save_span	open
+<proc_macro::bridge::server::MarkedTypes as ?>::source_text	open
+<proc_macro::bridge::server::MarkedTypes as ?>::subspan	open
+<proc_macro::bridge::server::MarkedTypes as ?>::to_string	open
+<proc_macro::bridge::server::MarkedTypes as ?>::track_env_var	open
+<proc_macro::bridge::server::MarkedTypes as ?>::track_path	open
+<proc_macro::bridge::server::MarkedTypes as Server>::globals	open
+<proc_macro::bridge::server::MaybeCrossThread as ExecutionStrategy>::run_bridge_and_client	open threads(start) waits(others)
+<proc_macro::bridge::symbol::Marked as DecodeMut>::decode	open
+<proc_macro::bridge::symbol::Symbol as DecodeMut>::decode	open
+<proc_macro::to_tokens::bool as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::char as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::f32 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::f64 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::i128 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::i16 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::i32 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::i64 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::i8 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::isize as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::str as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::u128 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::u16 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::u32 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::u64 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::u8 as ToTokens>::to_tokens	open
+<proc_macro::to_tokens::usize as ToTokens>::to_tokens	open
+<std::backtrace::BacktraceFrame as Debug>::fmt	folder(read)
+<std::backtrace::BacktraceSymbol as Debug>::fmt	folder(read)
+<std::backtrace::BytesOrWide as Debug>::fmt	folder(read)
+<std::collections::hash::map::Drain as Debug>::fmt	random
+<std::collections::hash::map::Drain as Iterator>::fold	random
+<std::collections::hash::map::Drain as Iterator>::next	random
+<std::collections::hash::map::ExtractIf as Iterator>::next	random
+<std::collections::hash::map::HashMap as Debug>::fmt	random
+<std::collections::hash::map::IntoIter as Debug>::fmt	random
+<std::collections::hash::map::IntoIter as Iterator>::fold	random
+<std::collections::hash::map::IntoIter as Iterator>::next	random
+<std::collections::hash::map::IntoKeys as Debug>::fmt	random
+<std::collections::hash::map::IntoKeys as Iterator>::fold	random
+<std::collections::hash::map::IntoKeys as Iterator>::next	random
+<std::collections::hash::map::IntoValues as Debug>::fmt	random
+<std::collections::hash::map::IntoValues as Iterator>::fold	random
+<std::collections::hash::map::IntoValues as Iterator>::next	random
+<std::collections::hash::map::Iter as Debug>::fmt	random
+<std::collections::hash::map::Iter as Iterator>::fold	random
+<std::collections::hash::map::Iter as Iterator>::next	random
+<std::collections::hash::map::IterMut as Debug>::fmt	random
+<std::collections::hash::map::IterMut as Iterator>::fold	random
+<std::collections::hash::map::IterMut as Iterator>::next	random
+<std::collections::hash::map::Keys as Debug>::fmt	random
+<std::collections::hash::map::Keys as Iterator>::fold	random
+<std::collections::hash::map::Keys as Iterator>::next	random
+<std::collections::hash::map::Values as Debug>::fmt	random
+<std::collections::hash::map::Values as Iterator>::fold	random
+<std::collections::hash::map::Values as Iterator>::next	random
+<std::collections::hash::map::ValuesMut as Debug>::fmt	random
+<std::collections::hash::map::ValuesMut as Iterator>::fold	random
+<std::collections::hash::map::ValuesMut as Iterator>::next	random
+<std::collections::hash::set::Difference as Debug>::fmt	random
+<std::collections::hash::set::Difference as Iterator>::fold	random
+<std::collections::hash::set::Difference as Iterator>::next	random
+<std::collections::hash::set::Drain as Debug>::fmt	random
+<std::collections::hash::set::Drain as Iterator>::fold	random
+<std::collections::hash::set::Drain as Iterator>::next	random
+<std::collections::hash::set::ExtractIf as Iterator>::next	random
+<std::collections::hash::set::HashSet as Debug>::fmt	random
+<std::collections::hash::set::Intersection as Debug>::fmt	random
+<std::collections::hash::set::Intersection as Iterator>::fold	random
+<std::collections::hash::set::Intersection as Iterator>::next	random
+<std::collections::hash::set::IntoIter as Debug>::fmt	random
+<std::collections::hash::set::IntoIter as Iterator>::fold	random
+<std::collections::hash::set::IntoIter as Iterator>::next	random
+<std::collections::hash::set::Iter as Debug>::fmt	random
+<std::collections::hash::set::Iter as Iterator>::fold	random
+<std::collections::hash::set::Iter as Iterator>::next	random
+<std::collections::hash::set::SymmetricDifference as Debug>::fmt	random
+<std::collections::hash::set::SymmetricDifference as Iterator>::fold	random
+<std::collections::hash::set::SymmetricDifference as Iterator>::next	random
+<std::collections::hash::set::Union as Debug>::fmt	random
+<std::collections::hash::set::Union as Iterator>::fold	random
+<std::collections::hash::set::Union as Iterator>::next	random
+<std::ffi::CStr as ToTokens>::to_tokens	open
+<std::ffi::CString as ToTokens>::to_tokens	open
+<std::fs::File as CopyRead>::properties	files(look) handle(look) handle(read) handle(write)
+<std::fs::File as CopyWrite>::properties	files(look) handle(look) handle(read) handle(write)
+<std::fs::File as Debug>::fmt	files(look) handle(look)
+<std::fs::File as FileExt>::read_at	files(read)
+<std::fs::File as FileExt>::read_vectored_at	files(read)
+<std::fs::File as FileExt>::write_at	files(write)
+<std::fs::File as FileExt>::write_vectored_at	files(write)
+<std::fs::File as IsTerminal>::is_terminal	terminal(look)
+<std::fs::File as Read>::read	files(read)
+<std::fs::File as Read>::read_buf	files(read)
+<std::fs::File as Read>::read_to_end	files(read)
+<std::fs::File as Read>::read_to_string	files(read)
+<std::fs::File as Read>::read_vectored	files(read)
+<std::fs::File as Seek>::seek	files(look)
+<std::fs::File as Write>::write	files(write)
+<std::fs::File as Write>::write_vectored	files(write)
+<std::fs::ReadDir as Iterator>::next	files(look)
+<std::hash::random::RandomState as BuildHasher>::build_hasher	random
+<std::io::stdio::Stderr as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::Stderr as Write>::write	prints(err)
+<std::io::stdio::Stderr as Write>::write_all	prints(err)
+<std::io::stdio::Stderr as Write>::write_all_vectored	prints(err)
+<std::io::stdio::Stderr as Write>::write_fmt	prints(err)
+<std::io::stdio::Stderr as Write>::write_vectored	prints(err)
+<std::io::stdio::StderrLock as CopyWrite>::properties	files(look) handle(look) handle(read) handle(write)
+<std::io::stdio::StderrLock as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::StderrLock as Write>::write	prints(err)
+<std::io::stdio::StderrLock as Write>::write_all	prints(err)
+<std::io::stdio::StderrLock as Write>::write_all_vectored	prints(err)
+<std::io::stdio::StderrLock as Write>::write_vectored	prints(err)
+<std::io::stdio::StderrRaw as Write>::write	prints(err)
+<std::io::stdio::StderrRaw as Write>::write_all	prints(err)
+<std::io::stdio::StderrRaw as Write>::write_all_vectored	prints(err)
+<std::io::stdio::StderrRaw as Write>::write_fmt	prints(err)
+<std::io::stdio::StderrRaw as Write>::write_vectored	prints(err)
+<std::io::stdio::Stdin as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::Stdin as Read>::read	keyboard
+<std::io::stdio::Stdin as Read>::read_buf	keyboard
+<std::io::stdio::Stdin as Read>::read_buf_exact	keyboard
+<std::io::stdio::Stdin as Read>::read_exact	keyboard
+<std::io::stdio::Stdin as Read>::read_to_end	keyboard
+<std::io::stdio::Stdin as Read>::read_to_string	keyboard
+<std::io::stdio::Stdin as Read>::read_vectored	keyboard
+<std::io::stdio::StdinLock as BufRead>::fill_buf	keyboard
+<std::io::stdio::StdinLock as BufRead>::read_line	keyboard
+<std::io::stdio::StdinLock as BufRead>::read_until	keyboard
+<std::io::stdio::StdinLock as CopyRead>::properties	files(look) handle(look) handle(read) handle(write)
+<std::io::stdio::StdinLock as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::StdinLock as Read>::read	keyboard
+<std::io::stdio::StdinLock as Read>::read_buf	keyboard
+<std::io::stdio::StdinLock as Read>::read_buf_exact	keyboard
+<std::io::stdio::StdinLock as Read>::read_exact	keyboard
+<std::io::stdio::StdinLock as Read>::read_to_end	keyboard
+<std::io::stdio::StdinLock as Read>::read_to_string	keyboard
+<std::io::stdio::StdinLock as Read>::read_vectored	keyboard
+<std::io::stdio::StdinLock as SpecReadByte>::spec_read_byte	keyboard
+<std::io::stdio::StdinRaw as Read>::read	keyboard
+<std::io::stdio::StdinRaw as Read>::read_buf	keyboard
+<std::io::stdio::StdinRaw as Read>::read_to_end	keyboard
+<std::io::stdio::StdinRaw as Read>::read_to_string	keyboard
+<std::io::stdio::StdinRaw as Read>::read_vectored	keyboard
+<std::io::stdio::Stdout as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::Stdout as Write>::flush	prints(out)
+<std::io::stdio::Stdout as Write>::is_write_vectored	prints(out)
+<std::io::stdio::Stdout as Write>::write	prints(out)
+<std::io::stdio::Stdout as Write>::write_all	prints(out)
+<std::io::stdio::Stdout as Write>::write_all_vectored	prints(out)
+<std::io::stdio::Stdout as Write>::write_fmt	prints(out)
+<std::io::stdio::Stdout as Write>::write_vectored	prints(out)
+<std::io::stdio::StdoutLock as CopyWrite>::properties	files(look) handle(look) handle(read) handle(write)
+<std::io::stdio::StdoutLock as IsTerminal>::is_terminal	terminal(look)
+<std::io::stdio::StdoutLock as Write>::flush	prints(out)
+<std::io::stdio::StdoutLock as Write>::is_write_vectored	prints(out)
+<std::io::stdio::StdoutLock as Write>::write	prints(out)
+<std::io::stdio::StdoutLock as Write>::write_all	prints(out)
+<std::io::stdio::StdoutLock as Write>::write_all_vectored	prints(out)
+<std::io::stdio::StdoutLock as Write>::write_vectored	prints(out)
+<std::io::stdio::StdoutRaw as Write>::write	prints(out)
+<std::io::stdio::StdoutRaw as Write>::write_all	prints(out)
+<std::io::stdio::StdoutRaw as Write>::write_all_vectored	prints(out)
+<std::io::stdio::StdoutRaw as Write>::write_fmt	prints(out)
+<std::io::stdio::StdoutRaw as Write>::write_vectored	prints(out)
+<std::net::socket_addr::() as ToSocketAddrs>::to_socket_addrs	network(look)
+<std::net::socket_addr::str as ToSocketAddrs>::to_socket_addrs	network(look)
+<std::net::tcp::Incoming as Debug>::fmt	network(look)
+<std::net::tcp::Incoming as Iterator>::next	network(listen)
+<std::net::tcp::IntoIncoming as Debug>::fmt	network(look)
+<std::net::tcp::IntoIncoming as Iterator>::next	network(listen)
+<std::net::tcp::TcpListener as Debug>::fmt	network(look)
+<std::net::tcp::TcpStream as Debug>::fmt	network(look)
+<std::net::tcp::TcpStream as Read>::read	network(receive)
+<std::net::tcp::TcpStream as Read>::read_buf	network(receive)
+<std::net::tcp::TcpStream as Read>::read_vectored	network(receive)
+<std::net::tcp::TcpStream as TcpStreamExt>::deferaccept	network(look)
+<std::net::tcp::TcpStream as TcpStreamExt>::quickack	network(look)
+<std::net::tcp::TcpStream as Write>::write	network(send)
+<std::net::tcp::TcpStream as Write>::write_vectored	network(send)
+<std::net::udp::UdpSocket as Debug>::fmt	network(look)
+<std::os::fd::owned::BorrowedFd as IsTerminal>::is_terminal	terminal(look)
+<std::os::fd::owned::File as From>::from	handle(look) handle(read) handle(write)
+<std::os::fd::owned::OwnedFd as IsTerminal>::is_terminal	terminal(look)
+<std::os::fd::raw::File as FromRawFd>::from_raw_fd	handle(look) handle(read) handle(write)
+<std::os::linux::raw::arch::stat as Clone>::clone	open
+<std::os::unix::net::addr::SocketAddr as Debug>::fmt	open
+<std::os::unix::net::datagram::UnixDatagram as Debug>::fmt	network(look) open
+<std::os::unix::net::datagram::UnixDatagram as UnixSocketExt>::passcred	network(look)
+<std::os::unix::net::listener::Incoming as Debug>::fmt	network(look) open
+<std::os::unix::net::listener::Incoming as Iterator>::next	network(listen)
+<std::os::unix::net::listener::UnixListener as Debug>::fmt	network(look) open
+<std::os::unix::net::stream::UnixStream as Debug>::fmt	network(look) open
+<std::os::unix::net::stream::UnixStream as Read>::read	network(receive)
+<std::os::unix::net::stream::UnixStream as Read>::read_buf	network(receive)
+<std::os::unix::net::stream::UnixStream as Read>::read_vectored	network(receive)
+<std::os::unix::net::stream::UnixStream as UnixSocketExt>::passcred	network(look)
+<std::os::unix::net::stream::UnixStream as Write>::write	network(send)
+<std::os::unix::net::stream::UnixStream as Write>::write_vectored	network(send)
+<std::pipe::PipeReader as Read>::read	handle(read)
+<std::pipe::PipeReader as Read>::read_buf	handle(read)
+<std::pipe::PipeReader as Read>::read_to_end	handle(read)
+<std::pipe::PipeReader as Read>::read_vectored	handle(read)
+<std::pipe::PipeWriter as Write>::write	handle(write)
+<std::pipe::PipeWriter as Write>::write_vectored	handle(write)
+<std::process::ChildStderr as Read>::is_read_vectored	programs(talk)
+<std::process::ChildStderr as Read>::read	programs(talk)
+<std::process::ChildStderr as Read>::read_buf	programs(talk)
+<std::process::ChildStderr as Read>::read_to_end	programs(talk)
+<std::process::ChildStderr as Read>::read_vectored	programs(talk)
+<std::process::ChildStdin as Write>::flush	programs(talk)
+<std::process::ChildStdin as Write>::is_write_vectored	programs(talk)
+<std::process::ChildStdin as Write>::write	programs(talk)
+<std::process::ChildStdin as Write>::write_vectored	programs(talk)
+<std::process::ChildStdout as Read>::is_read_vectored	programs(talk)
+<std::process::ChildStdout as Read>::read	programs(talk)
+<std::process::ChildStdout as Read>::read_buf	programs(talk)
+<std::process::ChildStdout as Read>::read_to_end	programs(talk)
+<std::process::ChildStdout as Read>::read_vectored	programs(talk)
+<std::process::Command as CommandExt>::exec	exit programs(start)
+<std::process::Command as Debug>::fmt	open
+<std::process::CommandArgs as Debug>::fmt	open
+<std::random::DefaultRandomSource as RandomSource>::fill_bytes	random
+<std::string::String as ToTokens>::to_tokens	open
+<std::sync::mpmc::IntoIter as Iterator>::next	waits(others)
+<std::sync::mpmc::Iter as Iterator>::next	waits(others)
+<std::sync::mpsc::IntoIter as Iterator>::next	waits(others)
+<std::sync::mpsc::Iter as Iterator>::next	waits(others)
+<std::sys::pal::unix::fs::File as Debug>::fmt	files(look) handle(look)
+<std::sys::pal::unix::fs::File as Debug>::fmt::get_mode	handle(look)
+<std::sys::pal::unix::fs::File as Debug>::fmt::get_path	files(look)
+<std::sys::pal::unix::fs::ReadDir as Iterator>::next	files(look)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Read>::read	files(read)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Read>::read_buf	files(read)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Read>::read_to_end	files(read)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Read>::read_to_string	files(read)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Read>::read_vectored	files(read)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Write>::write	files(write)
+<std::sys::pal::unix::fs::cfm::CachedFileMetadata as Write>::write_vectored	files(write)
+<std::sys::pal::unix::process::process_common::Command as Debug>::fmt	open
+<std::sys::pal::unix::process::process_common::CommandArgs as Debug>::fmt	open
+<std::sys::pal::unix::process::process_inner::{impl}::do_exec::Reset as Drop>::drop	environment(read)
+<std::sys::pal::unix::stdio::Stderr as Write>::write	prints(err)
+<std::sys::pal::unix::stdio::Stderr as Write>::write_vectored	prints(err)
+<std::sys::pal::unix::stdio::Stdin as Read>::read	keyboard
+<std::sys::pal::unix::stdio::Stdin as Read>::read_buf	keyboard
+<std::sys::pal::unix::stdio::Stdin as Read>::read_vectored	keyboard
+<std::sys::pal::unix::stdio::Stdout as Write>::write	prints(out)
+<std::sys::pal::unix::stdio::Stdout as Write>::write_vectored	prints(out)
+<std::sys_common::net::LookupHost as TryFrom>::try_from	network(look)
+<std::sys_common::net::LookupHost as TryFrom>::try_from::{closure#0}	network(look)
+<std::sys_common::net::TcpListener as Debug>::fmt	network(look)
+<std::sys_common::net::TcpStream as Debug>::fmt	network(look)
+<std::sys_common::net::UdpSocket as Debug>::fmt	network(look)
+<test::formatters::junit::JunitFormatter as OutputFormatter>::write_run_finish	open
+<test::formatters::junit::JunitFormatter as OutputFormatter>::write_run_start	open
+<test::term::terminfo::TermInfo as Debug>::fmt	random
+alloc::string::String::from_utf16be	open
+alloc::string::String::from_utf16be_lossy	open
+alloc::string::String::from_utf16le	open
+alloc::string::String::from_utf16le_lossy	open
+core::core_arch::x86::cpuid::__cpuid	-
+core::core_arch::x86::cpuid::__cpuid_count	-
+core::core_arch::x86::cpuid::__get_cpuid_max	computer(read)
+core::core_arch::x86::rdrand::_rdrand16_step	random
+core::core_arch::x86::rdrand::_rdrand32_step	random
+core::core_arch::x86::rdrand::_rdseed16_step	random
+core::core_arch::x86::rdrand::_rdseed32_step	random
+core::core_arch::x86::rdtsc::__rdtscp	clock(time)
+core::core_arch::x86::rdtsc::_rdtsc	clock(time)
+core::core_arch::x86::sse2::_mm_pause	waits(others)
+core::core_arch::x86::xsave::_xgetbv	-
+core::core_arch::x86_64::rdrand::_rdrand64_step	random
+core::core_arch::x86_64::rdrand::_rdseed64_step	random
+core::ptr::non_null::NonNull::from_raw_parts	open
+core::str::pattern::simd_contains	open
+core::str::pattern::simd_contains::{closure#3}	open
+getopts::Options::usage	open
+getopts::Options::usage_with_format	open
+memchr::arch::all::packedpair::Finder::find_prefilter	open
+memchr::arch::all::twoway::Finder::find	open
+memchr::arch::all::twoway::Finder::find_large_imp	open
+memchr::arch::all::twoway::Finder::find_small_imp	open
+memchr::arch::all::twoway::Finder::find_with_prefilter	open
+memchr::arch::x86_64::memchr::count_raw	open
+memchr::arch::x86_64::memchr::count_raw::detect	open
+memchr::arch::x86_64::memchr::memchr2_raw	open
+memchr::arch::x86_64::memchr::memchr2_raw::detect	open
+memchr::arch::x86_64::memchr::memchr3_raw	open
+memchr::arch::x86_64::memchr::memchr3_raw::detect	open
+memchr::arch::x86_64::memchr::memchr_raw	open
+memchr::arch::x86_64::memchr::memchr_raw::detect	open
+memchr::arch::x86_64::memchr::memrchr2_raw	open
+memchr::arch::x86_64::memchr::memrchr2_raw::detect	open
+memchr::arch::x86_64::memchr::memrchr3_raw	open
+memchr::arch::x86_64::memchr::memrchr3_raw::detect	open
+memchr::arch::x86_64::memchr::memrchr_raw	open
+memchr::arch::x86_64::memchr::memrchr_raw::detect	open
+memchr::memchr::count_raw	open
+memchr::memchr::memchr	open
+memchr::memchr::memchr2	open
+memchr::memchr::memchr2::{closure#0}	open
+memchr::memchr::memchr2_raw	open
+memchr::memchr::memchr3	open
+memchr::memchr::memchr3::{closure#0}	open
+memchr::memchr::memchr3_raw	open
+memchr::memchr::memchr::{closure#0}	open
+memchr::memchr::memchr_raw	open
+memchr::memchr::memrchr	open
+memchr::memchr::memrchr2	open
+memchr::memchr::memrchr2::{closure#0}	open
+memchr::memchr::memrchr2_raw	open
+memchr::memchr::memrchr3	open
+memchr::memchr::memrchr3::{closure#0}	open
+memchr::memchr::memrchr3_raw	open
+memchr::memchr::memrchr::{closure#0}	open
+memchr::memchr::memrchr_raw	open
+memchr::memmem::Finder::find	open
+memchr::memmem::Finder::new	open
+memchr::memmem::FinderBuilder::build_forward	open
+memchr::memmem::FinderBuilder::build_forward_with_ranker	open
+memchr::memmem::FinderRev::rfind	open
+memchr::memmem::find	open
+memchr::memmem::find_iter	open
+memchr::memmem::rfind	open
+memchr::memmem::searcher::Pre::find	open
+memchr::memmem::searcher::Prefilter::fallback	open
+memchr::memmem::searcher::Prefilter::find	open
+memchr::memmem::searcher::Searcher::find	open
+memchr::memmem::searcher::Searcher::new	open
+memchr::memmem::searcher::Searcher::twoway	open
+memchr::memmem::searcher::SearcherRev::rfind	open
+memchr::memmem::searcher::prefilter_kind_fallback	open
+memchr::memmem::searcher::searcher_kind_one_byte	open
+memchr::memmem::searcher::searcher_kind_two_way	open
+memchr::memmem::searcher::searcher_kind_two_way_with_prefilter	open
+panic_unwind::__rust_start_panic	open
+panic_unwind::imp::panic	open
+std::alloc::default_alloc_error_hook	prints(err)
+std::backtrace::Backtrace::enabled	environment(read)
+std::backtrace::helper::lazy_resolve::{closure#0}	files(look) files(read) files(write) folder(read) process(look) programs(talk)
+std::backtrace_rs::symbolize::gimli::Cache::mapping_for_lib	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::Cache::new	files(read) process(look)
+std::backtrace_rs::symbolize::gimli::Cache::with_global	files(read) process(look)
+std::backtrace_rs::symbolize::gimli::Context::find_frames	files(look) files(read) files(write) open programs(talk)
+std::backtrace_rs::symbolize::gimli::Context::new	open
+std::backtrace_rs::symbolize::gimli::Context::new::{closure#0}	open
+std::backtrace_rs::symbolize::gimli::Context::new::{closure#1}	open
+std::backtrace_rs::symbolize::gimli::Context::new::{closure#2}	open
+std::backtrace_rs::symbolize::gimli::Context::new::{closure#2}::{closure#0}	open
+std::backtrace_rs::symbolize::gimli::clear_symbol_cache	files(read) process(look)
+std::backtrace_rs::symbolize::gimli::create_mapping	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Mapping::load_dwarf_package	files(look) files(read) files(write) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Mapping::new	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Mapping::new::{closure#0}	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Mapping::new_debug	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Mapping::new_debug::{closure#0}	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::Object::gnu_debugaltlink_path	files(look) folder(read)
+std::backtrace_rs::symbolize::gimli::elf::Object::gnu_debuglink_path	files(look) folder(read)
+std::backtrace_rs::symbolize::gimli::elf::Object::parse	open
+std::backtrace_rs::symbolize::gimli::elf::Object::section	open
+std::backtrace_rs::symbolize::gimli::elf::Object::section::{closure#0}	open
+std::backtrace_rs::symbolize::gimli::elf::debug_path_exists	files(look)
+std::backtrace_rs::symbolize::gimli::elf::handle_split_dwarf	files(look) files(read) files(write) open programs(talk)
+std::backtrace_rs::symbolize::gimli::elf::handle_split_dwarf::{closure#0}	open
+std::backtrace_rs::symbolize::gimli::elf::handle_split_dwarf::{closure#0}::{closure#0}	open
+std::backtrace_rs::symbolize::gimli::elf::locate_build_id	files(look)
+std::backtrace_rs::symbolize::gimli::elf::locate_debugaltlink	files(look) folder(read)
+std::backtrace_rs::symbolize::gimli::elf::locate_debuglink	files(look) folder(read)
+std::backtrace_rs::symbolize::gimli::libs_dl_iterate_phdr::callback	process(look)
+std::backtrace_rs::symbolize::gimli::libs_dl_iterate_phdr::infer_current_exe	process(look)
+std::backtrace_rs::symbolize::gimli::libs_dl_iterate_phdr::native_libraries	files(read) process(look)
+std::backtrace_rs::symbolize::gimli::mmap	files(look) files(read) files(write) programs(talk)
+std::backtrace_rs::symbolize::gimli::mmap::Mmap::map	files(read) files(write) programs(talk)
+std::backtrace_rs::symbolize::gimli::parse_running_mmaps::parse_maps	files(read)
+std::backtrace_rs::symbolize::gimli::resolve	files(look) files(read) files(write) folder(read) open process(look) programs(talk)
+std::backtrace_rs::symbolize::gimli::resolve::{closure#1}	files(look) files(read) files(write) folder(read) open programs(talk)
+std::backtrace_rs::symbolize::resolve_frame_unsynchronized	files(look) files(read) files(write) folder(read) open process(look) programs(talk)
+std::backtrace_rs::symbolize::resolve_unsynchronized	files(look) files(read) files(write) folder(read) open process(look) programs(talk)
+std::collections::hash::map::HashMap::capacity	random
+std::collections::hash::map::HashMap::hasher	random
+std::collections::hash::map::HashMap::retain	random
+std::collections::hash::set::Entry::insert	open
+std::collections::hash::set::Entry::or_insert	open
+std::collections::hash::set::HashSet::capacity	random
+std::collections::hash::set::HashSet::hasher	random
+std::collections::hash::set::HashSet::retain	random
+std::collections::hash::set::VacantEntry::insert	open
+std::collections::hash::set::VacantEntry::insert_entry	open
+std::env::_var	environment(read)
+std::env::_var_os	environment(read)
+std::env::args	arguments
+std::env::args_os	arguments
+std::env::current_dir	folder(read)
+std::env::current_exe	process(look)
+std::env::home_dir	environment(read) user(read)
+std::env::remove_var	environment(change)
+std::env::set_current_dir	folder(change)
+std::env::set_var	environment(change)
+std::env::temp_dir	environment(read)
+std::env::var	environment(read)
+std::env::var_os	environment(read)
+std::env::vars	environment(read)
+std::env::vars_os	environment(read)
+std::fs::DirBuilder::_create	files(look) files(write)
+std::fs::DirBuilder::create	files(write)
+std::fs::DirBuilder::create_dir_all	files(look) files(write)
+std::fs::DirEntry::file_type	files(look)
+std::fs::DirEntry::metadata	files(look)
+std::fs::File::create	files(write)
+std::fs::File::create_buffered	files(write)
+std::fs::File::create_new	files(read) files(write)
+std::fs::File::lock	files(lock) waits(others)
+std::fs::File::lock_shared	files(lock) waits(others)
+std::fs::File::metadata	files(look)
+std::fs::File::open	files(read)
+std::fs::File::open_buffered	files(read)
+std::fs::File::set_len	files(write)
+std::fs::File::set_modified	files(write)
+std::fs::File::set_permissions	files(write)
+std::fs::File::set_times	files(write)
+std::fs::File::sync_all	files(write)
+std::fs::File::sync_data	files(write)
+std::fs::File::try_lock	files(lock)
+std::fs::File::try_lock_shared	files(lock)
+std::fs::File::unlock	files(lock)
+std::fs::OpenOptions::_open	files(look) files(read) files(write)
+std::fs::OpenOptions::open	files(look) files(read) files(write)
+std::fs::buffer_capacity_required	files(look)
+std::fs::canonicalize	files(look) folder(read)
+std::fs::copy	files(read) files(write)
+std::fs::create_dir	files(write)
+std::fs::create_dir_all	files(write)
+std::fs::exists	files(look)
+std::fs::hard_link	files(write)
+std::fs::metadata	files(look)
+std::fs::read	files(read)
+std::fs::read::inner	files(look) files(read)
+std::fs::read_dir	files(look)
+std::fs::read_link	files(look)
+std::fs::read_to_string	files(read)
+std::fs::read_to_string::inner	files(look) files(read)
+std::fs::remove_dir	files(delete)
+std::fs::remove_dir_all	files(delete)
+std::fs::remove_file	files(delete)
+std::fs::rename	files(write)
+std::fs::set_permissions	files(write)
+std::fs::soft_link	files(write)
+std::fs::symlink_metadata	files(look)
+std::fs::write	files(write)
+std::fs::write::inner	files(write)
+std::hash::random::RandomState::new::KEYS::__init	-
+std::hash::random::RandomState::new::KEYS::{constant#0}::{closure#0}	open
+std::hash::random::RandomState::new::KEYS::{constant#0}::{closure#1}	open
+std::io::stdio::OUTPUT_CAPTURE::{constant#0}::{closure#0}	open
+std::io::stdio::OUTPUT_CAPTURE::{constant#0}::{closure#1}	open
+std::io::stdio::Stdin::read_line	keyboard
+std::io::stdio::_eprint	prints(err)
+std::io::stdio::_print	prints(out)
+std::io::stdio::attempt_print_to_stderr	prints(err)
+std::io::stdio::cleanup	prints(out)
+std::net::socket_addr::resolve_socket_addr	network(look)
+std::net::tcp::TcpListener::accept	network(listen)
+std::net::tcp::TcpListener::bind	network(listen)
+std::net::tcp::TcpListener::local_addr	network(look)
+std::net::tcp::TcpListener::only_v6	network(look)
+std::net::tcp::TcpListener::take_error	network(look)
+std::net::tcp::TcpListener::ttl	network(look)
+std::net::tcp::TcpStream::connect	network(connect)
+std::net::tcp::TcpStream::connect_timeout	network(connect) waits(others) waits(time)
+std::net::tcp::TcpStream::linger	network(look)
+std::net::tcp::TcpStream::local_addr	network(look)
+std::net::tcp::TcpStream::nodelay	network(look)
+std::net::tcp::TcpStream::peek	network(receive)
+std::net::tcp::TcpStream::peer_addr	network(look)
+std::net::tcp::TcpStream::read_timeout	network(look)
+std::net::tcp::TcpStream::shutdown	network(send)
+std::net::tcp::TcpStream::take_error	network(look)
+std::net::tcp::TcpStream::ttl	network(look)
+std::net::tcp::TcpStream::write_timeout	network(look)
+std::net::udp::UdpSocket::bind	network(listen)
+std::net::udp::UdpSocket::broadcast	network(look)
+std::net::udp::UdpSocket::connect	network(connect)
+std::net::udp::UdpSocket::connect::{closure#0}	network(connect)
+std::net::udp::UdpSocket::join_multicast_v4	network(listen)
+std::net::udp::UdpSocket::join_multicast_v6	network(listen)
+std::net::udp::UdpSocket::leave_multicast_v4	network(listen)
+std::net::udp::UdpSocket::leave_multicast_v6	network(listen)
+std::net::udp::UdpSocket::local_addr	network(look)
+std::net::udp::UdpSocket::multicast_loop_v4	network(look)
+std::net::udp::UdpSocket::multicast_loop_v6	network(look)
+std::net::udp::UdpSocket::multicast_ttl_v4	network(look)
+std::net::udp::UdpSocket::peek	network(receive)
+std::net::udp::UdpSocket::peek_from	network(receive)
+std::net::udp::UdpSocket::peer_addr	network(look)
+std::net::udp::UdpSocket::read_timeout	network(look)
+std::net::udp::UdpSocket::recv	network(receive)
+std::net::udp::UdpSocket::recv_from	network(receive)
+std::net::udp::UdpSocket::send	network(send)
+std::net::udp::UdpSocket::send_to	network(send)
+std::net::udp::UdpSocket::take_error	network(look)
+std::net::udp::UdpSocket::ttl	network(look)
+std::net::udp::UdpSocket::write_timeout	network(look)
+std::os::linux::process::PidFd::kill	programs(stop)
+std::os::linux::process::PidFd::try_wait	programs(talk)
+std::os::linux::process::PidFd::wait	programs(talk) waits(others)
+std::os::unix::fs::chown	files(write)
+std::os::unix::fs::chroot	folder(change)
+std::os::unix::fs::fchown	files(write)
+std::os::unix::fs::lchown	files(write)
+std::os::unix::fs::symlink	files(write)
+std::os::unix::net::ancillary::recv_vectored_with_ancillary_from	network(receive)
+std::os::unix::net::ancillary::send_vectored_with_ancillary_to	network(send)
+std::os::unix::net::datagram::UnixDatagram::bind	network(listen)
+std::os::unix::net::datagram::UnixDatagram::bind_addr	network(listen)
+std::os::unix::net::datagram::UnixDatagram::connect	network(connect)
+std::os::unix::net::datagram::UnixDatagram::connect_addr	network(connect)
+std::os::unix::net::datagram::UnixDatagram::local_addr	network(look)
+std::os::unix::net::datagram::UnixDatagram::local_addr::{closure#0}	network(look)
+std::os::unix::net::datagram::UnixDatagram::peek	network(receive)
+std::os::unix::net::datagram::UnixDatagram::peek_from	network(receive)
+std::os::unix::net::datagram::UnixDatagram::peer_addr	network(look)
+std::os::unix::net::datagram::UnixDatagram::peer_addr::{closure#0}	network(look)
+std::os::unix::net::datagram::UnixDatagram::read_timeout	network(look)
+std::os::unix::net::datagram::UnixDatagram::recv	network(receive)
+std::os::unix::net::datagram::UnixDatagram::recv_from	network(receive)
+std::os::unix::net::datagram::UnixDatagram::recv_from_flags	network(receive)
+std::os::unix::net::datagram::UnixDatagram::recv_from_flags::{closure#0}	network(receive)
+std::os::unix::net::datagram::UnixDatagram::recv_vectored_with_ancillary	network(receive)
+std::os::unix::net::datagram::UnixDatagram::recv_vectored_with_ancillary_from	network(receive)
+std::os::unix::net::datagram::UnixDatagram::send	network(send)
+std::os::unix::net::datagram::UnixDatagram::send_to	network(send)
+std::os::unix::net::datagram::UnixDatagram::send_to_addr	network(send)
+std::os::unix::net::datagram::UnixDatagram::send_vectored_with_ancillary	network(send)
+std::os::unix::net::datagram::UnixDatagram::send_vectored_with_ancillary_to	network(send)
+std::os::unix::net::datagram::UnixDatagram::shutdown	network(send)
+std::os::unix::net::datagram::UnixDatagram::take_error	network(look)
+std::os::unix::net::datagram::UnixDatagram::write_timeout	network(look)
+std::os::unix::net::listener::UnixListener::accept	network(listen)
+std::os::unix::net::listener::UnixListener::bind	network(listen)
+std::os::unix::net::listener::UnixListener::bind_addr	network(listen)
+std::os::unix::net::listener::UnixListener::local_addr	network(look)
+std::os::unix::net::listener::UnixListener::local_addr::{closure#0}	network(look)
+std::os::unix::net::listener::UnixListener::take_error	network(look)
+std::os::unix::net::stream::UnixStream::connect	network(connect)
+std::os::unix::net::stream::UnixStream::connect_addr	network(connect)
+std::os::unix::net::stream::UnixStream::local_addr	network(look)
+std::os::unix::net::stream::UnixStream::local_addr::{closure#0}	network(look)
+std::os::unix::net::stream::UnixStream::peek	network(receive)
+std::os::unix::net::stream::UnixStream::peer_addr	network(look)
+std::os::unix::net::stream::UnixStream::peer_addr::{closure#0}	network(look)
+std::os::unix::net::stream::UnixStream::peer_cred	network(look)
+std::os::unix::net::stream::UnixStream::read_timeout	network(look)
+std::os::unix::net::stream::UnixStream::recv_vectored_with_ancillary	network(receive)
+std::os::unix::net::stream::UnixStream::send_vectored_with_ancillary	network(send)
+std::os::unix::net::stream::UnixStream::shutdown	network(send)
+std::os::unix::net::stream::UnixStream::take_error	network(look)
+std::os::unix::net::stream::UnixStream::write_timeout	network(look)
+std::os::unix::net::ucred::impl_linux::peer_cred	network(look)
+std::os::unix::process::parent_id	programs(look)
+std::panic::catch_unwind	-
+std::panic::get_backtrace_style	environment(read)
+std::panicking::default_hook	environment(read) prints(err)
+std::panicking::set_hook	process(settings)
+std::panicking::take_hook	process(settings)
+std::path::Path::canonicalize	files(look) folder(read)
+std::path::Path::exists	files(look)
+std::path::Path::is_dir	files(look)
+std::path::Path::is_file	files(look)
+std::path::Path::is_symlink	files(look)
+std::path::Path::metadata	files(look)
+std::path::Path::read_dir	files(look)
+std::path::Path::read_link	files(look)
+std::path::Path::symlink_metadata	files(look)
+std::path::Path::try_exists	files(look)
+std::path::absolute	folder(read)
+std::process::Child::kill	programs(stop)
+std::process::Child::try_wait	programs(talk)
+std::process::Child::wait	programs(talk) waits(others)
+std::process::Child::wait_with_output	programs(talk) waits(others)
+std::process::Command::output	programs(start) programs(talk) waits(others)
+std::process::Command::spawn	programs(start)
+std::process::Command::status	programs(start) programs(talk) waits(others)
+std::process::Command::status::{closure#0}	programs(talk) waits(others)
+std::process::ExitCode::exit_process	exit
+std::process::abort	exit
+std::process::exit	exit
+std::process::id	computer(read)
+std::rt::cleanup	prints(out)
+std::rt::cleanup::{closure#0}	prints(out)
+std::rt::init	process(signals) threads(settings)
+std::rt::lang_start	prints(out) process(signals) threads(settings) waits(others)
+std::rt::lang_start_internal	prints(out) process(signals) threads(settings) waits(others)
+std::rt::lang_start_internal::{closure#0}	process(signals) threads(settings)
+std::sync::barrier::Barrier::wait	waits(others)
+std::sync::mpmc::Receiver::recv	waits(others)
+std::sync::mpmc::Receiver::recv_deadline	waits(others) waits(time)
+std::sync::mpmc::Receiver::recv_timeout	waits(others) waits(time)
+std::sync::mpmc::Sender::send	waits(others)
+std::sync::mpmc::Sender::send_deadline	clock(time) waits(others)
+std::sync::mpmc::Sender::send_timeout	clock(time) waits(others)
+std::sync::mpmc::array::Channel::recv	clock(time) waits(others)
+std::sync::mpmc::array::Channel::recv::{closure#1}	clock(time) waits(others)
+std::sync::mpmc::array::Channel::send	clock(time) waits(others)
+std::sync::mpmc::array::Channel::send::{closure#0}	clock(time) waits(others)
+std::sync::mpmc::context::Context::wait_until	clock(time) waits(others)
+std::sync::mpmc::context::Context::with::CONTEXT::{constant#0}::{closure#0}	open
+std::sync::mpmc::context::Context::with::CONTEXT::{constant#0}::{closure#1}	open
+std::sync::mpmc::list::Channel::recv	clock(time) waits(others)
+std::sync::mpmc::list::Channel::recv::{closure#1}	clock(time) waits(others)
+std::sync::mpmc::waker::current_thread_id::DUMMY::{constant#0}::{closure#0}	open
+std::sync::mpmc::waker::current_thread_id::DUMMY::{constant#0}::{closure#1}	open
+std::sync::mpmc::zero::Channel::recv	clock(time) waits(others)
+std::sync::mpmc::zero::Channel::recv::{closure#1}	clock(time) waits(others)
+std::sync::mpmc::zero::Channel::send	clock(time) waits(others)
+std::sync::mpmc::zero::Channel::send::{closure#0}	clock(time) waits(others)
+std::sync::mpsc::Receiver::recv	waits(others)
+std::sync::mpsc::Receiver::recv_deadline	waits(others) waits(time)
+std::sync::mpsc::Receiver::recv_timeout	waits(others) waits(time)
+std::sync::mpsc::SyncSender::send	waits(others)
+std::sync::mpsc::SyncSender::send_timeout	clock(time) waits(others)
+std::sync::once_lock::OnceLock::wait	waits(others)
+std::sync::poison::condvar::Condvar::wait	waits(others)
+std::sync::poison::condvar::Condvar::wait_timeout	waits(others) waits(time)
+std::sync::poison::condvar::Condvar::wait_timeout_ms	waits(others) waits(time)
+std::sync::poison::condvar::Condvar::wait_timeout_while	waits(others) waits(time)
+std::sync::poison::condvar::Condvar::wait_while	waits(others)
+std::sync::poison::once::Once::wait	waits(others)
+std::sync::poison::once::Once::wait_force	waits(others)
+std::sys::backtrace::_print_fmt	folder(read)
+std::sys::backtrace::_print_fmt::{closure#1}	files(look) files(read) files(write) folder(read) process(look) programs(talk)
+std::sys::exit_guard::unique_thread_exit	waits(others)
+std::sys::pal::unix::args::args	arguments
+std::sys::pal::unix::args::imp::argc_argv	arguments
+std::sys::pal::unix::fd::FileDesc::read	handle(read)
+std::sys::pal::unix::fd::FileDesc::read_at	files(read)
+std::sys::pal::unix::fd::FileDesc::read_buf	handle(read)
+std::sys::pal::unix::fd::FileDesc::read_to_end	handle(read)
+std::sys::pal::unix::fd::FileDesc::read_vectored	handle(read)
+std::sys::pal::unix::fd::FileDesc::read_vectored_at	files(read)
+std::sys::pal::unix::fd::FileDesc::write	handle(write)
+std::sys::pal::unix::fd::FileDesc::write_at	files(write)
+std::sys::pal::unix::fd::FileDesc::write_vectored	handle(write)
+std::sys::pal::unix::fd::FileDesc::write_vectored_at	files(write)
+std::sys::pal::unix::fs::DirBuilder::mkdir	files(write)
+std::sys::pal::unix::fs::DirBuilder::mkdir::{closure#0}	files(write)
+std::sys::pal::unix::fs::DirEntry::file_type	files(look)
+std::sys::pal::unix::fs::DirEntry::metadata	files(look)
+std::sys::pal::unix::fs::File::datasync	files(write)
+std::sys::pal::unix::fs::File::datasync::os_datasync	files(write)
+std::sys::pal::unix::fs::File::datasync::{closure#0}	files(write)
+std::sys::pal::unix::fs::File::file_attr	files(look)
+std::sys::pal::unix::fs::File::fsync	files(write)
+std::sys::pal::unix::fs::File::fsync::os_fsync	files(write)
+std::sys::pal::unix::fs::File::fsync::{closure#0}	files(write)
+std::sys::pal::unix::fs::File::lock	files(lock) waits(others)
+std::sys::pal::unix::fs::File::lock_shared	files(lock) waits(others)
+std::sys::pal::unix::fs::File::open	files(look) files(read) files(write)
+std::sys::pal::unix::fs::File::open::{closure#0}	files(look) files(read) files(write)
+std::sys::pal::unix::fs::File::open_c	files(look) files(read) files(write)
+std::sys::pal::unix::fs::File::open_c::{closure#0}	files(look) files(read) files(write)
+std::sys::pal::unix::fs::File::read	files(read)
+std::sys::pal::unix::fs::File::read_at	files(read)
+std::sys::pal::unix::fs::File::read_buf	files(read)
+std::sys::pal::unix::fs::File::read_vectored	files(read)
+std::sys::pal::unix::fs::File::read_vectored_at	files(read)
+std::sys::pal::unix::fs::File::seek	files(look)
+std::sys::pal::unix::fs::File::set_permissions	files(write)
+std::sys::pal::unix::fs::File::set_permissions::{closure#0}	files(write)
+std::sys::pal::unix::fs::File::set_times	files(write)
+std::sys::pal::unix::fs::File::truncate	files(write)
+std::sys::pal::unix::fs::File::truncate::{closure#1}	files(write)
+std::sys::pal::unix::fs::File::try_lock	files(lock)
+std::sys::pal::unix::fs::File::try_lock_shared	files(lock)
+std::sys::pal::unix::fs::File::unlock	files(lock)
+std::sys::pal::unix::fs::File::write	files(write)
+std::sys::pal::unix::fs::File::write_at	files(write)
+std::sys::pal::unix::fs::File::write_vectored	files(write)
+std::sys::pal::unix::fs::File::write_vectored_at	files(write)
+std::sys::pal::unix::fs::canonicalize	files(look) folder(read)
+std::sys::pal::unix::fs::canonicalize::{closure#0}	files(look) folder(read)
+std::sys::pal::unix::fs::chown	files(write)
+std::sys::pal::unix::fs::chown::{closure#0}	files(write)
+std::sys::pal::unix::fs::chroot	folder(change)
+std::sys::pal::unix::fs::chroot::{closure#0}	folder(change)
+std::sys::pal::unix::fs::copy	files(look) files(read) files(write)
+std::sys::pal::unix::fs::fchown	files(write)
+std::sys::pal::unix::fs::lchown	files(write)
+std::sys::pal::unix::fs::lchown::{closure#0}	files(write)
+std::sys::pal::unix::fs::link	files(write)
+std::sys::pal::unix::fs::link::{closure#0}	files(write)
+std::sys::pal::unix::fs::link::{closure#0}::{closure#0}	files(write)
+std::sys::pal::unix::fs::lstat	files(look)
+std::sys::pal::unix::fs::lstat::{closure#0}	files(look)
+std::sys::pal::unix::fs::open_from	files(look) files(read)
+std::sys::pal::unix::fs::open_to_and_set_permissions	files(look) files(read) files(write)
+std::sys::pal::unix::fs::readdir	files(look)
+std::sys::pal::unix::fs::readdir::{closure#0}	files(look)
+std::sys::pal::unix::fs::readlink	files(look)
+std::sys::pal::unix::fs::readlink::{closure#0}	files(look)
+std::sys::pal::unix::fs::remove_dir_impl::fdreaddir	files(look)
+std::sys::pal::unix::fs::remove_dir_impl::openat_nofollow_dironly	files(look) files(read) files(write)
+std::sys::pal::unix::fs::remove_dir_impl::openat_nofollow_dironly::{closure#0}	files(look) files(read) files(write)
+std::sys::pal::unix::fs::remove_dir_impl::remove_dir_all	files(delete) files(look) files(read) files(write)
+std::sys::pal::unix::fs::remove_dir_impl::remove_dir_all_modern	files(delete) files(look) files(read) files(write)
+std::sys::pal::unix::fs::remove_dir_impl::remove_dir_all_modern::{closure#0}	files(delete) files(look) files(read) files(write)
+std::sys::pal::unix::fs::remove_dir_impl::remove_dir_all_recursive	files(delete) files(look) files(read) files(write)
+std::sys::pal::unix::fs::rename	files(write)
+std::sys::pal::unix::fs::rename::{closure#0}	files(write)
+std::sys::pal::unix::fs::rename::{closure#0}::{closure#0}	files(write)
+std::sys::pal::unix::fs::rmdir	files(delete)
+std::sys::pal::unix::fs::rmdir::{closure#0}	files(delete)
+std::sys::pal::unix::fs::set_perm	files(write)
+std::sys::pal::unix::fs::set_perm::{closure#0}	files(write)
+std::sys::pal::unix::fs::set_perm::{closure#0}::{closure#0}	files(write)
+std::sys::pal::unix::fs::stat	files(look)
+std::sys::pal::unix::fs::stat::{closure#0}	files(look)
+std::sys::pal::unix::fs::symlink	files(write)
+std::sys::pal::unix::fs::symlink::{closure#0}	files(write)
+std::sys::pal::unix::fs::symlink::{closure#0}::{closure#0}	files(write)
+std::sys::pal::unix::fs::try_statx	files(look)
+std::sys::pal::unix::fs::try_statx::statx	files(look)
+std::sys::pal::unix::fs::unlink	files(delete)
+std::sys::pal::unix::fs::unlink::{closure#0}	files(delete)
+std::sys::pal::unix::futex::futex_wait	waits(others)
+std::sys::pal::unix::futex::futex_wait::{closure#0}	clock(time)
+std::sys::pal::unix::init	process(signals) threads(settings)
+std::sys::pal::unix::init::reset_sigpipe	process(signals)
+std::sys::pal::unix::io::is_terminal	terminal(look)
+std::sys::pal::unix::kernel_copy::copy_regular_files::copy_file_range	handle(read) handle(write)
+std::sys::pal::unix::kernel_copy::copy_regular_files::probe_copy_file_range_support	handle(read) handle(write)
+std::sys::pal::unix::kernel_copy::fd_to_meta	files(look) handle(look) handle(read) handle(write)
+std::sys::pal::unix::kernel_copy::sendfile_splice	files(read) handle(read) handle(write)
+std::sys::pal::unix::linux::pidfd::PidFd::kill	programs(stop)
+std::sys::pal::unix::linux::pidfd::PidFd::try_wait	programs(talk)
+std::sys::pal::unix::linux::pidfd::PidFd::wait	programs(talk) waits(others)
+std::sys::pal::unix::net::Socket::accept	network(listen)
+std::sys::pal::unix::net::Socket::accept::{closure#0}	network(listen)
+std::sys::pal::unix::net::Socket::connect	network(connect)
+std::sys::pal::unix::net::Socket::connect_timeout	clock(time) handle(look) network(connect) network(look) waits(others) waits(time)
+std::sys::pal::unix::net::Socket::deferaccept	network(look)
+std::sys::pal::unix::net::Socket::linger	network(look)
+std::sys::pal::unix::net::Socket::nodelay	network(look)
+std::sys::pal::unix::net::Socket::passcred	network(look)
+std::sys::pal::unix::net::Socket::peek	network(receive)
+std::sys::pal::unix::net::Socket::peek_from	network(receive)
+std::sys::pal::unix::net::Socket::quickack	network(look)
+std::sys::pal::unix::net::Socket::read	network(receive)
+std::sys::pal::unix::net::Socket::read_buf	network(receive)
+std::sys::pal::unix::net::Socket::read_vectored	network(receive)
+std::sys::pal::unix::net::Socket::recv_from	network(receive)
+std::sys::pal::unix::net::Socket::recv_from_with_flags	network(receive)
+std::sys::pal::unix::net::Socket::recv_msg	network(receive)
+std::sys::pal::unix::net::Socket::recv_with_flags	network(receive)
+std::sys::pal::unix::net::Socket::send_msg	network(send)
+std::sys::pal::unix::net::Socket::shutdown	network(send)
+std::sys::pal::unix::net::Socket::take_error	network(look)
+std::sys::pal::unix::net::Socket::timeout	network(look)
+std::sys::pal::unix::net::Socket::write	network(send)
+std::sys::pal::unix::net::Socket::write_vectored	network(send)
+std::sys::pal::unix::os::chdir	folder(change)
+std::sys::pal::unix::os::chdir::{closure#0}	folder(change)
+std::sys::pal::unix::os::current_exe	files(look)
+std::sys::pal::unix::os::env	environment(read)
+std::sys::pal::unix::os::environ	environment(read)
+std::sys::pal::unix::os::exit	exit waits(others)
+std::sys::pal::unix::os::getcwd	folder(read)
+std::sys::pal::unix::os::getenv	environment(read)
+std::sys::pal::unix::os::getenv::{closure#0}	environment(read)
+std::sys::pal::unix::os::getpid	computer(read)
+std::sys::pal::unix::os::getppid	programs(look)
+std::sys::pal::unix::os::glibc_version	computer(read)
+std::sys::pal::unix::os::home_dir	computer(read) environment(read) user(read)
+std::sys::pal::unix::os::home_dir::fallback	computer(read) user(read)
+std::sys::pal::unix::os::home_dir::{closure#0}	computer(read) user(read)
+std::sys::pal::unix::os::setenv	environment(change)
+std::sys::pal::unix::os::setenv::{closure#0}	environment(change)
+std::sys::pal::unix::os::setenv::{closure#0}::{closure#0}	environment(change)
+std::sys::pal::unix::os::temp_dir	environment(read)
+std::sys::pal::unix::os::unsetenv	environment(change)
+std::sys::pal::unix::os::unsetenv::{closure#0}	environment(change)
+std::sys::pal::unix::pipe::AnonPipe::read	handle(read)
+std::sys::pal::unix::pipe::AnonPipe::read_buf	handle(read)
+std::sys::pal::unix::pipe::AnonPipe::read_to_end	handle(read)
+std::sys::pal::unix::pipe::AnonPipe::read_vectored	handle(read)
+std::sys::pal::unix::pipe::AnonPipe::write	handle(write)
+std::sys::pal::unix::pipe::AnonPipe::write_vectored	handle(write)
+std::sys::pal::unix::pipe::read2	handle(look) handle(read) waits(others) waits(time)
+std::sys::pal::unix::pipe::read2::read	handle(read)
+std::sys::pal::unix::pipe::read2::{closure#0}	handle(look) waits(others) waits(time)
+std::sys::pal::unix::process::process_common::Command::capture_env	environment(read)
+std::sys::pal::unix::process::process_common::Command::do_exec	environment(read) folder(change) handle(look) process(signals) programs(start) user(change)
+std::sys::pal::unix::process::process_common::Command::do_fork	programs(start)
+std::sys::pal::unix::process::process_common::Command::exec	environment(read) files(look) files(read) files(write) folder(change) handle(look) process(signals) programs(start) user(change)
+std::sys::pal::unix::process::process_common::Command::output	computer(read) environment(read) exit files(look) files(read) files(write) folder(change) handle(look) handle(read) network(receive) network(send) open process(signals) programs(look) programs(start) programs(talk) user(change) waits(others) waits(time)
+std::sys::pal::unix::process::process_common::Command::posix_spawn	computer(read) environment(read) handle(look) open programs(look) programs(start)
+std::sys::pal::unix::process::process_common::Command::recv_pidfd	network(receive)
+std::sys::pal::unix::process::process_common::Command::send_pidfd	computer(read) network(send) open
+std::sys::pal::unix::process::process_common::Command::setup_io	files(look) files(read) files(write)
+std::sys::pal::unix::process::process_common::Command::spawn	computer(read) environment(read) exit files(look) files(read) files(write) folder(change) handle(look) network(receive) network(send) open process(signals) programs(look) programs(start) programs(talk) user(change) waits(others)
+std::sys::pal::unix::process::process_common::Stdio::to_child_stdio	files(look) files(read) files(write)
+std::sys::pal::unix::process::process_inner::Command::do_exec::{closure#0}	handle(look)
+std::sys::pal::unix::process::process_inner::Command::do_exec::{closure#1}	handle(look)
+std::sys::pal::unix::process::process_inner::Command::do_exec::{closure#2}	handle(look)
+std::sys::pal::unix::process::process_inner::Command::posix_spawn::{closure#1}	environment(read)
+std::sys::pal::unix::process::process_inner::Command::recv_pidfd::{closure#0}	network(receive)
+std::sys::pal::unix::process::process_inner::Command::send_pidfd::{closure#0}	network(send)
+std::sys::pal::unix::process::process_inner::Process::kill	programs(stop)
+std::sys::pal::unix::process::process_inner::Process::try_wait	programs(talk)
+std::sys::pal::unix::process::process_inner::Process::wait	programs(talk) waits(others)
+std::sys::pal::unix::process::process_inner::Process::wait::{closure#0}	programs(talk) waits(others)
+std::sys::pal::unix::thread::Thread::join	waits(others)
+std::sys::pal::unix::thread::Thread::new	threads(start)
+std::sys::pal::unix::thread::Thread::set_name	-
+std::sys::pal::unix::thread::Thread::sleep	waits(time)
+std::sys::pal::unix::thread::available_parallelism	computer(read)
+std::sys::pal::unix::thread::cgroups::find_mountpoint	files(read)
+std::sys::pal::unix::thread::cgroups::quota	files(look) files(read) open
+std::sys::pal::unix::thread::cgroups::quota_v1	files(look) files(read) open
+std::sys::pal::unix::thread::cgroups::quota_v1::{closure#2}	files(read)
+std::sys::pal::unix::thread::cgroups::quota_v2	files(look) files(read)
+std::sys::pal::unix::thread::cgroups::quota_v2::{closure#0}	files(read)
+std::sys::pal::unix::time::Instant::now	clock(time)
+std::sys::pal::unix::time::SystemTime::now	clock(time)
+std::sys::pal::unix::time::Timespec::now	clock(time)
+std::sys::pal::unix::weak::fetch	open
+std::sys::path::unix::absolute	folder(read)
+std::sys::random::linux::fill_bytes	random
+std::sys::random::linux::getrandom	random
+std::sys::random::linux::getrandom::getrandom	random
+std::sys::random::linux::getrandom::{closure#0}	files(read)
+std::sys::random::linux::getrandom::{closure#1}	files(read)
+std::sys::random::linux::hashmap_random_keys	-
+std::sys::sync::condvar::futex::Condvar::wait	waits(others)
+std::sys::sync::condvar::futex::Condvar::wait_optional_timeout	waits(others)
+std::sys::sync::condvar::futex::Condvar::wait_timeout	waits(others)
+std::sys::sync::once::futex::Once::wait	waits(others)
+std::sys::sync::thread_parking::futex::Parker::park	waits(others)
+std::sys::sync::thread_parking::futex::Parker::park_timeout	waits(others)
+std::sys::thread_local::destructors::list::run	open
+std::sys::thread_local::guard::key::enable::run	open
+std::sys_common::fs::copy	files(look) files(read) files(write) handle(look) handle(read) handle(write)
+std::sys_common::fs::exists	files(look)
+std::sys_common::fs::remove_dir_all	files(delete) files(look)
+std::sys_common::fs::remove_dir_all_recursive	files(delete) files(look)
+std::sys_common::net::TcpListener::accept	network(listen)
+std::sys_common::net::TcpListener::bind	network(listen)
+std::sys_common::net::TcpListener::only_v6	network(look)
+std::sys_common::net::TcpListener::socket_addr	network(look)
+std::sys_common::net::TcpListener::socket_addr::{closure#0}	network(look)
+std::sys_common::net::TcpListener::take_error	network(look)
+std::sys_common::net::TcpListener::ttl	network(look)
+std::sys_common::net::TcpStream::connect	network(connect)
+std::sys_common::net::TcpStream::connect_timeout	network(connect) waits(others) waits(time)
+std::sys_common::net::TcpStream::linger	network(look)
+std::sys_common::net::TcpStream::nodelay	network(look)
+std::sys_common::net::TcpStream::peek	network(receive)
+std::sys_common::net::TcpStream::peer_addr	network(look)
+std::sys_common::net::TcpStream::peer_addr::{closure#0}	network(look)
+std::sys_common::net::TcpStream::read	network(receive)
+std::sys_common::net::TcpStream::read_buf	network(receive)
+std::sys_common::net::TcpStream::read_timeout	network(look)
+std::sys_common::net::TcpStream::read_vectored	network(receive)
+std::sys_common::net::TcpStream::shutdown	network(send)
+std::sys_common::net::TcpStream::socket_addr	network(look)
+std::sys_common::net::TcpStream::socket_addr::{closure#0}	network(look)
+std::sys_common::net::TcpStream::take_error	network(look)
+std::sys_common::net::TcpStream::ttl	network(look)
+std::sys_common::net::TcpStream::write	network(send)
+std::sys_common::net::TcpStream::write_timeout	network(look)
+std::sys_common::net::TcpStream::write_vectored	network(send)
+std::sys_common::net::UdpSocket::bind	network(listen)
+std::sys_common::net::UdpSocket::broadcast	network(look)
+std::sys_common::net::UdpSocket::connect	network(connect)
+std::sys_common::net::UdpSocket::connect::{closure#0}	network(connect)
+std::sys_common::net::UdpSocket::join_multicast_v4	network(listen)
+std::sys_common::net::UdpSocket::join_multicast_v6	network(listen)
+std::sys_common::net::UdpSocket::leave_multicast_v4	network(listen)
+std::sys_common::net::UdpSocket::leave_multicast_v6	network(listen)
+std::sys_common::net::UdpSocket::multicast_loop_v4	network(look)
+std::sys_common::net::UdpSocket::multicast_loop_v6	network(look)
+std::sys_common::net::UdpSocket::multicast_ttl_v4	network(look)
+std::sys_common::net::UdpSocket::peek	network(receive)
+std::sys_common::net::UdpSocket::peek_from	network(receive)
+std::sys_common::net::UdpSocket::peer_addr	network(look)
+std::sys_common::net::UdpSocket::peer_addr::{closure#0}	network(look)
+std::sys_common::net::UdpSocket::read_timeout	network(look)
+std::sys_common::net::UdpSocket::recv	network(receive)
+std::sys_common::net::UdpSocket::recv_from	network(receive)
+std::sys_common::net::UdpSocket::send	network(send)
+std::sys_common::net::UdpSocket::send_to	network(send)
+std::sys_common::net::UdpSocket::socket_addr	network(look)
+std::sys_common::net::UdpSocket::socket_addr::{closure#0}	network(look)
+std::sys_common::net::UdpSocket::take_error	network(look)
+std::sys_common::net::UdpSocket::ttl	network(look)
+std::sys_common::net::UdpSocket::write_timeout	network(look)
+std::sys_common::net::getsockopt	network(look)
+std::sys_common::process::CommandEnv::capture	environment(read)
+std::sys_common::process::CommandEnv::capture_if_changed	environment(read)
+std::sys_common::process::wait_with_output	handle(look) handle(read) programs(talk) waits(others) waits(time)
+std::thread::Builder::spawn	threads(start)
+std::thread::Builder::spawn_scoped	threads(start)
+std::thread::Builder::spawn_unchecked	threads(start)
+std::thread::Builder::spawn_unchecked_	threads(start)
+std::thread::Builder::spawn_unchecked_::{closure#0}	-
+std::thread::Builder::spawn_unchecked_::{closure#1}	-
+std::thread::JoinHandle::join	waits(others)
+std::thread::JoinInner::join	waits(others)
+std::thread::Thread::park	waits(others)
+std::thread::Thread::park_timeout	waits(others)
+std::thread::available_parallelism	computer(read)
+std::thread::park	waits(others)
+std::thread::park_timeout	waits(others) waits(time)
+std::thread::park_timeout_ms	waits(others) waits(time)
+std::thread::scoped::Scope::spawn	threads(start)
+std::thread::scoped::ScopedJoinHandle::join	waits(others)
+std::thread::scoped::scope	waits(others)
+std::thread::sleep	waits(time)
+std::thread::sleep_ms	waits(time)
+std::thread::sleep_until	clock(time) waits(time)
+std::thread::spawn	threads(start)
+std::time::Instant::elapsed	clock(time)
+std::time::Instant::now	clock(time)
+std::time::SystemTime::elapsed	clock(time)
+std::time::SystemTime::now	clock(time)
+std_detect::detect::arch::x86::__is_feature_detected::adx	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::aes	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::amx_bf16	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::amx_complex	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::amx_fp16	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::amx_int8	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::amx_tile	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx2	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512bf16	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512bitalg	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512bw	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512cd	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512dq	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512er	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512f	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512fp16	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512ifma	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512pf	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vbmi	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vbmi2	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vl	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vnni	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vp2intersect	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avx512vpopcntdq	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avxifma	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avxneconvert	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avxvnni	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avxvnniint16	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::avxvnniint8	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::bmi1	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::bmi2	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::cmpxchg16b	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::ermsb	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::f16c	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::fma	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::fxsr	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::gfni	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::lzcnt	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::mmx	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::movbe	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::pclmulqdq	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::popcnt	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::rdrand	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::rdseed	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::rtm	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sha	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sha512	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sm3	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sm4	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse2	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse3	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse4_1	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse4_2	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::sse4a	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::ssse3	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::tbm	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::tsc	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::vaes	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::vpclmulqdq	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::xop	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::xsave	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::xsavec	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::xsaveopt	computer(read)
+std_detect::detect::arch::x86::__is_feature_detected::xsaves	computer(read)
+test::bench::Bencher::iter	clock(time)
+test::bench::iter	clock(time)
+test::bench::ns_iter_inner	clock(time)
+test::cli::TestOpts::use_color	terminal(look)
+test::cli::get_allow_unstable	environment(read)
+test::cli::get_nocapture	environment(read)
+test::cli::get_shuffle	environment(read)
+test::cli::get_shuffle_seed	environment(read)
+test::cli::get_time_options	environment(read)
+test::cli::is_nightly	environment(read)
+test::cli::parse_opts	environment(read) open prints(out)
+test::cli::parse_opts_impl	environment(read)
+test::cli::usage	open prints(out)
+test::console::ConsoleTestDiscoveryState::new	files(write)
+test::console::ConsoleTestDiscoveryState::write_log	files(write)
+test::console::ConsoleTestState::new	files(write)
+test::console::ConsoleTestState::write_log	files(write)
+test::console::ConsoleTestState::write_log_result	files(write)
+test::console::list_tests_console	environment(read) files(look) files(read) files(write) open prints(out) user(read)
+test::console::on_test_event	files(write)
+test::console::run_tests_console	arguments clock(time) computer(read) environment(read) files(look) files(read) files(write) open prints(out) programs(start) programs(talk) terminal(look) threads(start) user(read) waits(others) waits(time)
+test::console::run_tests_console::{closure#2}	files(write)
+test::console::run_tests_console::{closure#3}	clock(time)
+test::filter_tests	open
+test::filter_tests::{closure#0}	open
+test::filter_tests::{closure#1}	open
+test::filter_tests::{closure#1}::{closure#0}	open
+test::filter_tests::{closure#2}	open
+test::filter_tests::{closure#2}::{closure#0}	open
+test::formatters::junit::JunitFormatter::write_message	open
+test::helpers::concurrency::get_concurrency	computer(read) environment(read)
+test::helpers::shuffle::get_shuffle_seed	clock(time)
+test::helpers::shuffle::get_shuffle_seed::{closure#0}	clock(time)
+test::run_test	arguments clock(time) open programs(start) programs(talk) threads(start) waits(others)
+test::run_test::{closure#0}	arguments clock(time) open programs(start) programs(talk) waits(others)
+test::run_test::{closure#1}	open
+test::run_test_in_process	clock(time) open
+test::run_test_in_process::{closure#1}	clock(time)
+test::run_test_in_spawned_subprocess	exit open prints(err)
+test::run_test_in_spawned_subprocess::{closure#0}	exit open prints(err)
+test::run_test_in_spawned_subprocess::{closure#1}	open
+test::run_tests	arguments clock(time) computer(read) environment(read) open programs(start) programs(talk) threads(start) waits(others) waits(time)
+test::run_tests::RunningTest::join	waits(others)
+test::run_tests::calc_timeout	clock(time)
+test::run_tests::calc_timeout::{closure#0}	clock(time)
+test::run_tests::get_timed_out_tests	clock(time)
+test::spawn_test_subprocess	arguments clock(time) programs(start) programs(talk) waits(others)
+test::spawn_test_subprocess::{closure#0}	arguments clock(time) programs(start) programs(talk) waits(others)
+test::spawn_test_subprocess::{closure#0}::{closure#0}	clock(time)
+test::term::stdout	environment(read) files(look) files(read) open prints(out) user(read)
+test::term::stdout::{closure#0}	open prints(out)
+test::term::terminfo::TermInfo::_from_path	files(read)
+test::term::terminfo::TermInfo::from_env	environment(read) files(look) files(read) user(read)
+test::term::terminfo::TermInfo::from_name	environment(read) files(look) files(read) user(read)
+test::term::terminfo::TermInfo::from_name::{closure#1}	files(read)
+test::term::terminfo::TermInfo::from_path	files(read)
+test::term::terminfo::TerminfoTerminal::new	environment(read) files(look) files(read) user(read)
+test::term::terminfo::searcher::get_dbpath_for_term	environment(read) files(look) user(read)
+test::test_main	arguments clock(time) computer(read) environment(read) exit files(look) files(read) files(write) open prints(err) prints(out) programs(start) programs(talk) terminal(look) threads(start) user(read) waits(others) waits(time)
+test::test_main::{closure#0}	prints(out)
+test::test_main_static	arguments clock(time) computer(read) environment(read) exit files(look) files(read) files(write) open prints(err) prints(out) programs(start) programs(talk) terminal(look) threads(start) user(read) waits(others) waits(time)
+test::test_main_static_abort	arguments clock(time) computer(read) environment(change) environment(read) exit files(look) files(read) files(write) open prints(err) prints(out) programs(start) programs(talk) terminal(look) threads(start) user(read) waits(others) waits(time)
+test::test_result::calc_result	open
+test::test_result::calc_result::{closure#2}	open
+test::time::TestTimeOptions::new_from_env	environment(read)
+test::time::TimeThreshold::from_env_var	environment(read)
+test::time::get_default_test_timeout	clock(time)
+# end	1386

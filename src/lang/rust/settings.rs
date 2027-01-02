@@ -16,6 +16,8 @@ pub struct Settings {
     pub files: Vec<PathBuf>,
     /// Variables that were left out. Who reads one of them would get something else.
     pub left_out: Vec<String>,
+    /// Sections such as `[target.nextest]` that were left out, because they name no target: cargo doesn't look at them either. Only if it builds for one of that name after all, they count.
+    pub no_targets: Vec<String>,
     /// One of them may have cargo read more files, and nobody says which ones. So somebody has to look again each time.
     pub has_more: bool,
 }
@@ -109,13 +111,14 @@ pub fn of(root: &Path, kept: &Path, toolchain: impl FnOnce() -> Result<String, S
         let out = Watched::default().output(&mut command).map_err(|why| format!("cargo: {why}"))?;
         let said = || format!("`{}` can't be read: {}", file.display(), String::from_utf8_lossy(&out.stderr).trim());
         let all: Value = serde_json::from_slice(&out.stdout).map_err(|_| said())?;
-        let mut one = One { base: file.parent().and_then(Path::parent).unwrap_or(Path::new("/")), left_out: vec![] };
+        let mut one = One { base: file.parent().and_then(Path::parent).unwrap_or(Path::new("/")), left_out: vec![], no_targets: vec![] };
         let allowed = one.allowed(&all).map_err(|what| format!("`{}` sets `{what}`. `holds` doesn't let a project do that, and without it the code could mean something else", file.display()))?;
         let to = kept.join(format!("settings-{number}.toml"));
         let lines: String = allowed.iter().map(|one| format!("{} = {}\n", json!(one.0), toml(one.1))).collect();
         std::fs::write(&to, lines).map_err(|why| format!("{}: {why}", to.display()))?;
         found.files.push(to);
         found.left_out.extend(one.left_out);
+        found.no_targets.extend(one.no_targets);
     }
     Ok(Some(found))
 }
@@ -134,6 +137,7 @@ struct One<'a> {
     /// Its paths begin there.
     base: &'a Path,
     left_out: Vec<String>,
+    no_targets: Vec<String>,
 }
 
 /// Nothing: it's left out, and that changes nothing. Error: its name.
@@ -145,7 +149,7 @@ impl One<'_> {
         for (name, value) in all.as_object().into_iter().flatten() {
             let new = match &**name {
                 "build" => self.each(name, value, Self::build)?,
-                "target" => self.each(name, value, |own, name, value| own.each(name, value, Self::target))?,
+                "target" => self.each(name, value, Self::target_section)?,
                 "env" => self.each(name, value, Self::env)?,
                 "source" => self.each(name, value, |own, name, value| own.each(name, value, Self::source))?,
                 "registries" => self.each(name, value, |own, name, value| own.each(name, value, |_, name, value| Ok(Some(value.clone()).filter(|_| name.ends_with(".index")))))?,
@@ -189,6 +193,18 @@ impl One<'_> {
             }
             "jobs" | "rustc-wrapper" | "rustc-workspace-wrapper" | "rustdoc" | "rustdocflags" | "target-dir" | "build-dir" | "artifact-dir" | "incremental" | "dep-info-basedir" | "pipelining" | "warnings" => Ok(None),
             _ => Err(name.into()),
+        }
+    }
+
+    /// `[target.'cfg(unix)']` and `[target.x86_64-unknown-linux-gnu]`. Each target that a compiler knows has a `-` in its name. Other tools put sections of their own here, such as `[target.nextest]`.
+    fn target_section(&mut self, name: &str, value: &Value) -> Allowed {
+        let own = &name["target.".len()..];
+        match self.each(name, value, Self::target) {
+            Err(_) if !own.starts_with("cfg(") && !own.contains('-') => {
+                self.no_targets.push(own.into());
+                Ok(None)
+            }
+            allowed => allowed,
         }
     }
 
@@ -296,7 +312,7 @@ mod tests {
     use super::*;
 
     fn said(all: Value) -> Result<(Value, Vec<String>), String> {
-        let mut one = One { base: Path::new("/p"), left_out: vec![] };
+        let mut one = One { base: Path::new("/p"), left_out: vec![], no_targets: vec![] };
         let found = one.allowed(&all)?;
         Ok((Value::Object(found), one.left_out))
     }
@@ -328,16 +344,25 @@ mod tests {
         // Here as well, the compiler takes `@more` for a file with options, and who knows what it does with a second line
         for [one, value] in [["--cfg", "@more"], ["--check-cfg", "@more"], ["--cfg=@more", ""], ["--check-cfg=@more", ""], ["--cfg", "-Lx"], ["--cfg", ""], ["--cfg=a\n-Lx", ""], ["--check-cfg", "cfg(a)\r@more"], ["-C", "@more"], ["-Z", "@more"]] {
             for flags in [json!([one, value]), json!(format!("{one} {value}"))].into_iter().filter(|flags| flags.is_array() || !format!("{one}{value}").contains(['\n', '\r'])) {
-                assert!(said(json!({"target": {"x": {"rustflags": flags}}})).is_err_and(|why| why.starts_with("target.x.rustflags: ")), "{one} {value}");
+                assert!(said(json!({"target": {"x-y": {"rustflags": flags}}})).is_err_and(|why| why.starts_with("target.x-y.rustflags: ")), "{one} {value}");
             }
         }
         let others = [
             json!({"build": {"rustc": "./evil"}}), json!({"build": {"target": "./evil.json"}}), json!({"build": {"target": ["-x"]}}), json!({"unstable": {"build-std": ["core"]}}), json!({"what": 1}),
-            json!({"target": {"x": {"z": {"rustc-flags": "-L /x"}}}}), json!({"profile": {"release": {"rustflags": ["-L/x"]}}}), json!({"profile": {"dev": {"package": {"a": {"codegen-backend": "/x.so"}}}}}),
+            json!({"target": {"x-y": {"z": {"rustc-flags": "-L /x"}}}}), json!({"target": {"cfg(nextest)": {"status-level": "all"}}}), json!({"profile": {"release": {"rustflags": ["-L/x"]}}}), json!({"profile": {"dev": {"package": {"a": {"codegen-backend": "/x.so"}}}}}),
         ];
         for one in others {
             assert!(said(one.clone()).is_err(), "{one}");
         }
+    }
+
+    /// Cargo only looks at a section for the target that it builds for, and at those with `cfg(..)`.
+    #[test]
+    fn a_section_that_names_no_target_is_left_out() {
+        let mut one = One { base: Path::new("/p"), left_out: vec![], no_targets: vec![] };
+        let all = json!({"target": {"nextest": {"status-level": "all", "rustflags": ["@more"]}, "a-b": {"rustflags": ["--cfg", "fast"]}}});
+        assert_eq!(one.allowed(&all).map(Value::Object), Ok(json!({"target": {"a-b": {"rustflags": ["--cfg", "fast"]}}})));
+        assert_eq!(one.no_targets, ["nextest"]);
     }
 
     /// Only what this knows for sure gets to rustup, whatever TOML would make of the others.

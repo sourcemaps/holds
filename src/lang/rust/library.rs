@@ -8,15 +8,37 @@ use super::system::{self, Asker};
 use super::list::Index;
 use super::room;
 use super::told::{Line, Lines};
+use super::units::DEBUG;
+use crate::core::check::Clock;
 use crate::core::form::{Text, Type, Unit};
 use crate::core::words::Needs;
 use crate::lang::walk;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// How a name is written: `std::fs::File::open` for `<std::fs::File>::open` and `<std::fs::File as Read>::read`, without what stands in angles.
+///
+/// The tables ask for the same names again and again, for each that leads to another one, and reading a long name takes longer than all the rest of that. So they stay here.
 pub fn path_of(symbol: &str) -> String {
+    const MOST: usize = 20_000;
+    static KNOWN: [Mutex<FxHashMap<Box<str>, Box<str>>>; 64] = [const { Mutex::new(FxHashMap::with_hasher(FxBuildHasher)) }; 64];
+    let known = || KNOWN[(FxBuildHasher.hash_one(symbol) >> 32) as usize % KNOWN.len()].lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(path) = known().get(symbol) {
+        return path.to_string();
+    }
+    let path = path_in(symbol);
+    let mut all = known();
+    // Whoever serves a project all day sees many names that never come back
+    if all.len() >= MOST {
+        all.clear();
+    }
+    all.insert(symbol.into(), path.as_str().into());
+    path
+}
+
+fn path_in(symbol: &str) -> String {
     let name = shown(symbol);
     let mut text = &name[..];
     // older names have the type in the middle: alloc::str::<impl alloc::borrow::ToOwned for str>::to_owned
@@ -51,7 +73,7 @@ pub fn top_level(text: &str, what: &str) -> Option<usize> {
     text.match_indices(what).map(|one| one.0).find(|&at| text[..at].matches('<').count() == text[..at].matches('>').count() - text[..at].matches("->").count())
 }
 
-fn without_angles(text: &str) -> String {
+pub fn without_angles(text: &str) -> String {
     let (mut out, mut depth) = (String::new(), 0);
     for (at, one) in text.char_indices() {
         let closes = one == '>' && !text[..at].ends_with(['-', '=']);
@@ -69,7 +91,9 @@ fn without_angles(text: &str) -> String {
 
 /// As people write it.
 pub fn shown(symbol: &str) -> String {
-    let symbol = super::units::plain_name(symbol.strip_prefix("__dbg:").unwrap_or(symbol));
+    let symbol = super::units::plain_name(symbol.strip_prefix(DEBUG).unwrap_or(symbol));
+    // A name of ours can stand around one from the debug build
+    let symbol = symbol.strip_prefix(DEBUG).unwrap_or(symbol);
     format!("{:#}", rustc_demangle::demangle(symbol))
 }
 
@@ -171,7 +195,7 @@ fn kind_of(name: &str, path: &str) -> Kind {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Pieces {
     /// One for each section of each file, and behind those of a file its further names: the compiler keeps the same code only once, also if it's for
     /// a file in one place and for the network in another.
@@ -186,6 +210,7 @@ struct Pieces {
     plain: FxHashMap<u32, bool>,
     /// Of those in `calling_unknown`: the whole section has one single call through memory, to the function that lies so many bytes behind what a register says. What's in a register itself doesn't count.
     calls_behind: FxHashMap<u32, u8>,
+    made_by: Option<Text>,
 }
 
 /// What functions of the library may get to, although they need nothing for it.
@@ -195,20 +220,25 @@ pub struct Ways {
     pub calling_unknown: FxHashSet<Text>,
     /// The names in C that the library calls and hasn't got itself, or that any program may have a function of its own for.
     pub system: FxHashSet<Text>,
-    folder: PathBuf,
-    graph: OnceLock<Pieces>,
+    /// See `listed::made_by`.
+    pub made_by: Option<Text>,
+    graph: Pieces,
+    /// In there: who calls each of them.
+    above: OnceLock<FxHashMap<u32, Vec<u32>>>,
 }
 
 impl Ways {
-    /// The functions of the library that may call one of these. What a crash does on its way isn't what the function does. Few projects ask for that, so the
-    /// library is only read once more if one does.
+    /// The functions of the library that may call one of these. What a crash does on its way isn't what the function does.
     pub fn leading_to(&self, is_end: impl Fn(&str) -> bool) -> Vec<Text> {
-        let pieces = self.graph.get_or_init(|| pieces(&self.folder, &mut BitcodeIndex::default()));
+        let pieces = &self.graph;
         let crashes = |path: &str| CRASHES.iter().any(|one| is_in(path, one)) && !NO_CRASHES.iter().any(|one| is_in(path, one));
         let mut found: FxHashSet<u32> = pieces.outer.iter().filter(|one| is_end(&one.1)).map(|one| one.0).chain(pieces.place.iter().filter(|one| is_end(one.0)).map(|one| *one.1)).collect();
-        let mut above: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-        let outer = pieces.outer.iter().filter_map(|(from, name)| Some((*from, *pieces.place.get(name)?)));
-        pieces.links.iter().copied().chain(outer).for_each(|(from, to)| above.entry(to).or_default().push(from));
+        let above = self.above.get_or_init(|| {
+            let mut above: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+            let outer = pieces.outer.iter().filter_map(|(from, name)| Some((*from, *pieces.place.get(name)?)));
+            pieces.links.iter().copied().chain(outer).for_each(|(from, to)| above.entry(to).or_default().push(from));
+            above
+        });
         let mut todo: Vec<u32> = found.iter().copied().collect();
         while let Some(one) = todo.pop() {
             if !crashes(&path_of(&pieces.names[one as usize])) {
@@ -227,7 +257,7 @@ fn system_names(pieces: &Pieces) -> FxHashSet<Text> {
 pub fn read(folder: &Path) -> (FxHashMap<Text, Outside>, Ways, BitcodeIndex) {
     let mut bitcode = BitcodeIndex::default();
     let pieces = pieces(folder, &mut bitcode);
-    let ways = Ways { panicking: panicking(&pieces), calling_unknown: calling_unknown(&pieces), system: system_names(&pieces), folder: folder.to_path_buf(), graph: OnceLock::new() };
+    let ways = Ways { panicking: panicking(&pieces), calling_unknown: calling_unknown(&pieces), system: system_names(&pieces), made_by: pieces.made_by.clone(), graph: pieces.clone(), above: OnceLock::new() };
     (summed(pieces), ways, bitcode)
 }
 
@@ -243,6 +273,9 @@ fn pieces(folder: &Path, bitcode: &mut BitcodeIndex) -> Pieces {
             // has other bodies for what's in `panic_unwind`, too
             let at = bitcode.files.len();
             bitcode.files.push(one);
+            if name.starts_with("libstd-") {
+                pieces.made_by = super::listed::made_by(&bytes);
+            }
             archive(&bytes, &mut pieces, Some((&mut *bitcode, at)));
         }
     }
@@ -548,7 +581,9 @@ pub fn add_caught(table: &mut FxHashMap<Text, Outside>, units: &[Arc<Unit>], way
     if caught.is_empty() {
         return vec![];
     }
+    let mut clock = Clock::new();
     let (index, sizes) = (Index::new(units.to_vec()), sizes());
+    clock.say_from(100, "        where each name stands");
     let is_one = |name: &&Text| panicking.contains(*name) || (name.contains("panicking") || name.contains("_failed")) && is_panic(&path_of(name));
     let is_drop = |name: &Text| name.contains("drop_") && ["core::ptr::drop_in_place", "core::ptr::drop_glue"].contains(&&*path_of(name));
     // Dropping something `dyn` runs what a table says, and that may be any of those that a table here has. The library also calls out of tables: in 1.101, an
@@ -580,6 +615,7 @@ pub fn add_caught(table: &mut FxHashMap<Text, Outside>, units: &[Arc<Unit>], way
     };
     let mut may_panic = index.leading_to(index.named().filter(|one| is_one(one) || may_overflow(one) || sizes.may_ask_for_any(one) || room::says_any_number(one) || is_named(one)).chain(unknown.iter().copied()), counts);
     may_panic.extend(unknown);
+    clock.say_from(100, "        who leads to a panic");
     // What the library calls without saying its name: what somebody has handed on, in a table or like the `fmt` in `format_args!`. If one of these panics, whoever
     // may call it does as well, and that can be one of these again
     let handed: Vec<Text> = index.handed().into_iter().filter(|one| !is_run(one)).collect();
@@ -593,7 +629,9 @@ pub fn add_caught(table: &mut FxHashMap<Text, Outside>, units: &[Arc<Unit>], way
     let (showing, asking): (Vec<&Text>, Vec<&Text>) = asking.into_iter().partition(|one| shows(one) || ["std::io::stdio", "alloc::fmt::format"].iter().any(|of| is_in(&path_of(one), of)));
     // If what somebody writes into panics, that's whoever has called `write` with it, and not each `fmt` that writes into something
     let into: FxHashSet<&Text> = writing.iter().filter(|one| !shows(one)).copied().collect();
+    clock.say_from(100, "        what gets handed on");
     let fails = super::fails::may_fail(&index);
+    clock.say_from(100, "        whether something that's shown fails");
     if fails {
         let all: Vec<&Text> = index.named().filter(|one| is_shower(one)).collect();
         may_panic.extend(index.leading_to(all.iter().copied(), counts));
@@ -612,6 +650,7 @@ pub fn add_caught(table: &mut FxHashMap<Text, Outside>, units: &[Arc<Unit>], way
         may_panic.extend(index.leading_to(more.iter().copied(), counts));
         may_panic.extend(more);
     }
+    clock.say_from(100, "        who leads to one of those");
     let printing = index.leading_to(index.named().filter(|one| one.contains("print") && ["std::io::stdio::_print", "std::io::stdio::_eprint"].contains(&&*path_of(one))), counts);
     let has_hook = index.named().any(|one| one.contains("set_hook") && path_of(one) == HOOKS[0]);
     let mut only_printing = vec![];
@@ -797,11 +836,21 @@ fn gives_up(path: &str) -> bool {
     ["panic_", "from_ascii_radix_panic"].iter().any(|one| last.starts_with(one)) || path.contains("::overflow_panic::") || last.contains("_fail") || last == "capacity_overflow"
 }
 
+/// The number of one's own thread is another one for each that calls, and there's no word for that yet, in any language. Until somebody has decided it, nobody here says that it needs nothing.
+const OWN_NUMBER: [&str; 2] = ["std::thread::Thread::id", "std::thread::thread::Thread::id"];
+
+fn asks_own_number() -> Outside {
+    Outside::open("asks for the number of its thread, and there's no word for that yet")
+}
+
 fn manners(name: &str, path: &str) -> Outside {
     if let Some((_, list)) = LISTS.iter().find(|one| one.0.contains(&path)) {
         // How long the new text is depends on what's in the old one. The others only copy
         let keeps = if matches!(list.items, Items::Behind(_)) { Keeps::Bytes } else { Keeps::Nothing };
         return Outside { writes: Writes::List(*list), has: Has::Empty, keeps, by_types: true, ..Outside::quiet() };
+    }
+    if OWN_NUMBER.contains(&path) {
+        return asks_own_number();
     }
     if WITH_NUMBERS.iter().any(|one| is_in(path, one)) {
         return Outside { writes: Writes::Nothing, by_types: true, ..Outside::quiet() };
@@ -1164,8 +1213,14 @@ pub fn has_own_code(name: &str, claim: Option<&Outside>) -> bool {
     const COUNT: &str = "std::panicking::panic_count::GLOBAL_PANIC_COUNT";
     let shown = shown(name);
     let of = shown.trim_start_matches(['<', '&', '[', '(']);
+    // Made for each pair of types, and the library has made some of them itself. They only add the functions that show them, and then somebody crashes who has the same words
+    if super::shows::adds_who_shows(name) {
+        return true;
+    }
     let is_plain = PLAIN.iter().any(|one| of.starts_with(one)) && !shown.contains("panicking") && !shown.contains("handle_alloc_error");
-    let is_told = |one: &Outside| one.needs != Needs::NOTHING || one.does == Does::Crashes || !one.is_unasked() && (one.open.is_some() || !one.calls_handed());
+    // Of some who call nobody, the table knows nothing else: they may write anything anywhere (`flt2dec::digits_to_dec_str`, which every `f64` goes through). Their code says what they write
+    let says_little = |one: &Outside| one.writes == Writes::Anything;
+    let is_told = |one: &Outside| one.needs != Needs::NOTHING || one.does == Does::Crashes || !one.is_unasked() && (one.open.is_some() || !one.calls_handed() && !says_little(one));
     (is_plain || shown == COUNT) && !claim.is_some_and(is_told)
 }
 
@@ -1182,11 +1237,15 @@ pub fn add_std_override(table: &mut FxHashMap<Text, Outside>, name: &Text, file:
         table.insert(name.clone(), says);
         return;
     }
-    let may_be = ["mpsc", "mpmc", "thread_local", "panicking", "panic_count"].iter().any(|one| name.contains(one));
+    let may_be = ["mpsc", "mpmc", "thread_local", "panicking", "panic_count", "6Thread2id"].iter().any(|one| name.contains(one));
     if !may_be || !is_std_file(file) {
         return;
     }
     let path = path_of(name);
+    if OWN_NUMBER.contains(&&*path) {
+        table.insert(name.clone(), asks_own_number());
+        return;
+    }
     let last = path.rsplit("::").next().unwrap_or("");
     if is_in(&path, "std::sync::mpsc") || is_in(&path, "std::sync::mpmc") {
         let needs = match last {

@@ -37,6 +37,11 @@ impl Order {
         self.options.watched() || self.also(number).is_some_and(|one| one.watched())
     }
 
+    /// All that clang gets to hear of the project in this build.
+    pub fn words(&self, number: usize) -> Vec<String> {
+        std::iter::once(&self.options).chain(self.also(number)).flat_map(|one| one.for_clang()).map(String::from).collect()
+    }
+
     /// Nobody here knows what these words of the project do to the code in this build.
     pub fn left(&self, number: usize) -> Vec<&str> {
         self.options.left().iter().chain(self.also(number).into_iter().flat_map(|one| one.left())).map(|one| &**one).collect()
@@ -169,7 +174,7 @@ pub fn plan(root: &Path) -> Result<Plan, Vec<Trouble>> {
         let orders = read.map_err(|why| vec![trouble(relative(&commands, root), 0, format!("can't be read: {why}"))])?;
         return Ok(Plan { orders, troubles: swapped(root, Path::new(&relative(&commands, root))).into_iter().collect(), ..Plan::default() });
     }
-    let mut plan = Plan::default();
+    let (mut plan, mut is_foreign) = (Plan::default(), false);
     let folders: Vec<String> = ["include", "src", "."].iter().filter(|one| root.join(one).is_dir()).map(|one| format!("-I{one}")).collect();
     let mut words = options::read(&folders, root);
     let mut files = all_of(Walk::new(root, &root.join("src"), &|_| true), &mut plan.closed);
@@ -180,6 +185,7 @@ pub fn plan(root: &Path) -> Result<Plan, Vec<Trouble>> {
         files = all;
         files.extend(named_beside(root, &found.file));
         plan.closed.append(&mut closed);
+        is_foreign = found.is_foreign;
         own = found.own.into_iter().collect::<rustc_hash::FxHashMap<PathBuf, Vec<Word>>>();
         // Whoever says nothing about it gets no optimization
         words.extend(options::read(&["-O0".to_string()], root));
@@ -213,7 +219,7 @@ pub fn plan(root: &Path) -> Result<Plan, Vec<Trouble>> {
     files.dedup();
     plan.closed.sort();
     plan.closed.dedup();
-    let options = |file: &PathBuf| words.iter().chain(own.get(file).into_iter().flatten()).cloned().collect::<Options>();
+    let options = |file: &PathBuf| words.iter().chain(own.get(file).into_iter().flatten()).cloned().collect::<Options>().foreign(is_foreign);
     plan.orders = files.iter().map(|one| of(one, options(one), sometimes.clone())).chain(headers).collect();
     Ok(plan)
 }
@@ -263,8 +269,8 @@ fn from_commands(text: &str, root: &Path) -> Result<Vec<Order>, String> {
             _ => return Err(format!("the entry for {} has no `arguments` and no `command`", file.display())),
         };
         // Whoever says nothing about it gets no optimization
-        let words: Vec<String> = ["-O0".to_string()].into_iter().chain(behind_compiler(&words).iter().cloned()).collect();
-        let order = Order { options: Options::of(&words, &folder), file, folder: clean(&folder), sometimes: vec![] };
+        let (is_foreign, words): (bool, Vec<String>) = (options::is_foreign(&words), ["-O0".to_string()].into_iter().chain(behind_compiler(&words).iter().cloned()).collect());
+        let order = Order { options: Options::of(&words, &folder).foreign(is_foreign), file, folder: clean(&folder), sometimes: vec![] };
         if !orders.contains(&order) {
             orders.push(order);
         }
@@ -435,6 +441,14 @@ fn compile_with(order: &Order, also: Option<&Options>, is_second: bool, files: &
         }
         return (deps, Ok(Made { ir, refused: refused_helpers, undefined, kept, without: None, strange }));
     }
+}
+
+/// What the compiler says about the library that a file with these words gets, whatever it takes of it: all macros behind `<features.h>`. `folder`: one of ours.
+pub fn macros_of_library(order: &Order, number: usize, folder: &Path) -> Option<String> {
+    let (from, to) = (folder.join("library.c"), folder.join("library.h"));
+    std::fs::write(&from, "#include <features.h>\n").ok()?;
+    let (is_fine, _) = clang::run(folder, |command| _ = command.args(order.words(number)).args(["-w", "-E", "-dM", "-o"]).arg(&to).arg("-xc").arg(&from)).ok()?;
+    std::fs::read_to_string(&to).ok().filter(|_| is_fine)
 }
 
 /// What the files of a project get to hear in macros about how they're compiled, because one of them has such a name in it. The library's own headers ask for `__OPTIMIZE__` as well, and have other functions then,

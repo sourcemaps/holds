@@ -246,11 +246,11 @@ impl File {
                 if !orphans.is_empty() {
                     let name: Text = format!("{}#missing@{}", one.listed.name, one.listed.first).into();
                     let sym = unit.symbol(&name);
-                    unit.symbols[sym as usize].is_private = true;
+                    unit.symbols[sym.at()].is_private = true;
                     let place = FormPlace { file: file_id(unit), line: one.listed.first };
                     let mut steps = vec![Step { place, what: What::Unknown { to: None, kind: Kind::Nothing, why: "the compiler has made no code of its own for it".into(), is_harmless: false } }];
                     for (at, orphan) in orphans.iter().enumerate() {
-                        steps.push(Step { place, what: What::Move { to: at as Reg, from: Val::Sym(*orphan, 0), plus: 0, by: vec![], within: 0 } });
+                        steps.push(Step { place, what: What::Move { to: Reg::new(at), from: Val::Sym(*orphan, 0), plus: 0, by: vec![], within: 0 } });
                     }
                     unit.add_function(Function {
                         symbol: sym,
@@ -260,8 +260,8 @@ impl File {
                         inputs: Ok(vec![]),
 
                         answer: None,
-                        registers: orphans.len() as Reg,
-                        blocks: vec![Block { params: vec![], steps, end: End::Give(None) }],
+                        registers: orphans.len() as u32,
+                        blocks: vec![Block { params: vec![], steps, end: End::Give(None) }].into(),
                         looks: vec![],
                     });
                     one.listed.bodies.push(name);
@@ -360,7 +360,7 @@ impl Written {
 
     /// The compiler takes tuples apart and gives patterns names of its own. So the input that a line is about is the one with its name.
     fn find_values(&mut self, unit: &mut Unit, gives: &Kind) {
-        let body = self.listed.bodies.first().and_then(|one| (0..unit.symbols.len() as SymId).find(|at| unit.name(*at) == one)).and_then(|one| unit.functions.iter().position(|fun| fun.symbol == one));
+        let body = self.listed.bodies.first().and_then(|one| (0..unit.symbols.len()).map(SymId::new).find(|at| unit.name(*at) == one)).and_then(|one| unit.functions.iter().position(|fun| fun.symbol == one));
         for (at, value, pattern) in std::mem::take(&mut self.asks) {
             let limit = &mut self.listed.limits[at];
             let Some(body) = body else {

@@ -7,7 +7,7 @@ use super::build::TOO_FAR;
 use super::calls::THERE;
 use super::lives::{For, Room};
 use super::sequence::{Op, Tokens, halves};
-use crate::core::form::{Block, End, Function, Is, Jump, Kind, MORE_INPUTS, Place as Line, Reg, Step, Text, Unit, Val, What, Who};
+use crate::core::form::{Block, BlockId, End, Function, Is, Jump, Kind, MORE_INPUTS, Place as Line, Reg, Step, Text, Unit, Val, What, Who};
 use crate::core::needs::{vals_of, written};
 use crate::core::program::lets_others_write;
 use crate::core::words::Needs;
@@ -36,6 +36,8 @@ struct Touches {
     /// Maybe nobody comes back from there: `exit`, `abort`, `for (;;)`.
     may_end: bool,
     needs: Needs,
+    /// What only a list says. It may need that, and nobody can count on it.
+    maybe: Needs,
     /// It calls a function with limits by itself.
     asks: bool,
     /// Other threads get on there, and may write wherever they can get to.
@@ -139,7 +141,7 @@ impl Touches {
         self.calls.extend(other.calls.iter().cloned());
         let count = self.handed.len();
         self.handed.extend(&other.handed);
-        let is_new = self.handed.len() > count || other.may_end && !self.may_end || other.waits && !self.waits || !self.needs.has(other.needs);
+        let is_new = self.handed.len() > count || other.may_end && !self.may_end || other.waits && !self.waits || !self.needs.has(other.needs) || !self.maybe.has(other.maybe);
         self.goes_on(other);
         is_new | add_names(&mut self.reads, &other.reads) | add_names(&mut self.writes, &other.writes)
     }
@@ -152,18 +154,19 @@ impl Touches {
 
     fn anything() -> Touches {
         let all = || FxHashSet::from_iter([ANYWHERE.into()]);
-        Touches { reads: all(), writes: all(), may_end: true, needs: Needs(!0), waits: true, ..Touches::default() }
+        Touches { reads: all(), writes: all(), may_end: true, needs: Needs::ALL, waits: true, ..Touches::default() }
     }
 
     fn goes_on(&mut self, other: &Touches) {
         self.may_end |= other.may_end;
         self.waits |= other.waits;
         self.needs |= other.needs;
+        self.maybe |= other.maybe;
     }
 
     /// If this ends the program, does nobody see any more what's wrong with the other one, or what that needs?
     fn hides(&self, other: &Touches) -> bool {
-        self.may_end && (other.asks || !self.needs.has(other.needs))
+        self.may_end && (other.asks || !self.needs.has(other.needs | other.maybe))
     }
 
     fn disturbs(&self, other: &Touches) -> bool {
@@ -297,7 +300,7 @@ fn all_in_order(function: &Function, begin: Vec<usize>) -> Vec<usize> {
             found.push(block);
         } else if !std::mem::replace(&mut seen[block], true) {
             todo.push((block, true));
-            todo.extend(jumps(&function.blocks[block].end).iter().map(|one| (one.to as usize, false)));
+            todo.extend(jumps(&function.blocks[block].end).iter().map(|one| (one.to.at(), false)));
         }
     }
     found.reverse();
@@ -317,7 +320,7 @@ impl Ways {
         let place: FxHashMap<usize, usize> = order.iter().enumerate().map(|one| (*one.1, one.0)).collect();
         let mut from = vec![vec![]; order.len()];
         for (at, one) in order.iter().enumerate() {
-            jumps(&function.blocks[*one].end).iter().for_each(|one| from[place[&(one.to as usize)]].push(at));
+            jumps(&function.blocks[*one].end).iter().for_each(|one| from[place[&one.to.at()]].push(at));
         }
         // The nearest one that all ways go through. In `order`, it always stands in front
         let mut above = vec![NONE; order.len()];
@@ -388,7 +391,7 @@ impl Walk<'_> {
         let first = function.blocks[0].steps.iter().map_while(|one| if let What::Room { to, .. } = one.what { Some(to) } else { None });
         let variables: FxHashSet<Reg> = std::iter::zip(first, rooms).filter(|one| matches!(one.1.is, For::Variable | For::Const)).map(|one| one.0).collect();
         let steps = || function.blocks.iter().flat_map(|one| &one.steps);
-        let jumps = || function.blocks.iter().flat_map(|one| jumps(&one.end)).flat_map(|one| std::iter::zip(&function.blocks[one.to as usize].params, &one.with));
+        let jumps = || function.blocks.iter().flat_map(|one| jumps(&one.end)).flat_map(|one| std::iter::zip(&function.blocks[one.to.at()].params, &one.with));
         // An address that goes through a loop still leads to the same variable, if all that come in there do. `later`: nobody knows yet
         let mut later: FxHashSet<Reg> = jumps().filter(|one| one.0.1 == Kind::Address).map(|one| one.0.0).chain(steps().filter_map(|one| if let What::Move { to, .. } | What::Turn { to, .. } | What::Math { to, .. } = one.what { Some(to) } else { None })).collect();
         let mut has_more = true;
@@ -496,7 +499,7 @@ impl Walk<'_> {
     fn code(&self, val: &Val) -> Option<Code> {
         match val {
             Val::Reg(one) => self.codes.get(one).cloned(),
-            Val::Sym(name, 0) if !matches!(self.unit.symbols[*name as usize].is, Is::Global(_)) => Some(Code::Known(self.unit.name(*name).clone())),
+            Val::Sym(name, 0) if !matches!(self.unit.symbols[name.at()].is, Is::Global(_)) => Some(Code::Known(self.unit.name(*name).clone())),
             _ => None,
         }
     }
@@ -515,7 +518,7 @@ impl Walk<'_> {
         match self.place(at) {
             Place::Own(one) if self.nameless.contains(&one) => vec![],
             Place::Own(one) => {
-                let name = format!("{}{one}", if self.given.contains(&one) { SHARED } else { OWN });
+                let name = format!("{}{one:?}", if self.given.contains(&one) { SHARED } else { OWN });
                 match (self.far(at), size) {
                     (Some(far), Some(size @ 0..=64)) => (far..far + size as i64).map(|one| format!("{name}.{one}").into()).collect(),
                     _ => vec![name.into()],
@@ -564,7 +567,7 @@ impl Walk<'_> {
         let mut has_more = true;
         while std::mem::take(&mut has_more) {
             for &one in order.iter().rev().filter(|one| matches!(blocks[**one].end, End::Give(_)) || !jumps(&blocks[**one].end).is_empty()) {
-                let is_so = matches!(blocks[one].end, End::Give(_)) || jumps(&blocks[one].end).iter().any(|one| comes_back[one.to as usize]);
+                let is_so = matches!(blocks[one].end, End::Give(_)) || jumps(&blocks[one].end).iter().any(|one| comes_back[one.to.at()]);
                 has_more |= is_so && !std::mem::replace(&mut comes_back[one], is_so);
             }
         }
@@ -572,7 +575,7 @@ impl Walk<'_> {
         let place: FxHashMap<usize, usize> = order.iter().enumerate().map(|one| (*one.1, one.0)).collect();
         let mut first: Vec<usize> = (0..order.len()).collect();
         for (from, one) in order.iter().enumerate() {
-            jumps(&blocks[*one].end).iter().for_each(|one| first[place[&(one.to as usize)]] = first[place[&(one.to as usize)]].min(from));
+            jumps(&blocks[*one].end).iter().for_each(|one| first[place[&one.to.at()]] = first[place[&one.to.at()]].min(from));
         }
         let mut whole = Touches { may_end: !comes_back[0] || is_reached.iter().any(|one| matches!(blocks[*one].end, End::Crash(..))), ..Touches::default() };
         let (mut inside, mut handed) = (vec![Origins::default(); order.len()], 0);
@@ -606,11 +609,11 @@ impl Walk<'_> {
                 self.each[before..].iter().for_each(|one| _ = whole.add(one));
             }
             for jump in jumps(&blocks[block].end) {
-                for ((reg, _), val) in std::iter::zip(&blocks[jump.to as usize].params, &jump.with) {
+                for ((reg, _), val) in std::iter::zip(&blocks[jump.to.at()].params, &jump.with) {
                     let new = self.behind(val);
                     add_origins(&mut self.from, *reg, &new);
                 }
-                self.inside.iter().for_each(|one| add_origins(&mut inside[place[&(jump.to as usize)]], *one.0, one.1));
+                self.inside.iter().for_each(|one| add_origins(&mut inside[place[&jump.to.at()]], *one.0, one.1));
                 handed += self.inside.len();
             }
             self.is_too_long |= handed > MOST_HANDED;
@@ -782,8 +785,8 @@ impl Walk<'_> {
 const ONLY_READ: &str = "strlen strnlen strcmp strncmp strchr strrchr memchr strdup strndup __holds_looks __holds_looks_there";
 
 /// What a call to the outside touches.
-fn from_outside(name: &str, gets_address: bool, outside: &FxHashMap<Text, Outside>) -> Touches {
-    let needs = outside.get(name).filter(|one| one.open.is_none()).map_or(Needs(!0), |one| one.needs);
+fn from_outside(name: &str, gets_address: bool, (outside, at_most): Known) -> Touches {
+    let needs = outside.get(name).filter(|one| one.open.is_none()).map_or(Needs::ALL, |one| one.needs);
     let (reads, writes) = match outside.get(name) {
         None => (true, true),
         Some(one) if one.calls_handed() => (gets_address, gets_address),
@@ -796,8 +799,11 @@ fn from_outside(name: &str, gets_address: bool, outside: &FxHashMap<Text, Outsid
     };
     let some = |is_so: bool| is_so.then(|| ANYWHERE.into()).into_iter().collect();
     let has = |is_so: &dyn Fn(&Outside) -> bool| outside.get(name).is_none_or(is_so);
-    Touches { reads: some(reads), writes: some(writes), may_end: has(&|one| matches!(one.does, Does::Ends)), waits: has(&|one| lets_others_write(name, one)), needs, ..Touches::default() }
+    Touches { reads: some(reads), writes: some(writes), may_end: has(&|one| matches!(one.does, Does::Ends)), waits: has(&|one| lets_others_write(name, one)), needs, maybe: at_most.get(name).copied().unwrap_or_default(), ..Touches::default() }
 }
+
+/// What's known about the library, and what its functions could need by the list (`listed::at_most`).
+type Known<'a> = (&'a FxHashMap<Text, Outside>, &'a FxHashMap<Text, Needs>);
 
 /// What each function touches with everything below it.
 struct Whole<'a> {
@@ -805,15 +811,15 @@ struct Whole<'a> {
     limited: &'a FxHashSet<&'a str>,
     numbers: FxHashMap<&'a Text, usize>,
     all: Vec<Touches>,
-    outside: &'a FxHashMap<Text, Outside>,
+    outside: Known<'a>,
     /// Functions of the library that somebody calls here. One program may have its own `read`, and the other one beside it takes the library's.
     theirs: FxHashSet<Text>,
 }
 
 impl<'a> Whole<'a> {
-    fn of(units: &[Arc<Unit>], orders: &'a [&Order], outside: &'a FxHashMap<Text, Outside>, limited: &'a FxHashSet<&'a str>) -> Self {
+    fn of(units: &[Arc<Unit>], orders: &'a [&Order], outside: Known<'a>, limited: &'a FxHashSet<&'a str>) -> Self {
         let named = units.iter().flat_map(|one| &one.symbols).filter(|one| one.is == Is::Elsewhere).filter_map(|one| one.name.split('@').next());
-        let theirs = named.filter(|one| outside.contains_key(*one)).map(Text::from).collect();
+        let theirs = named.filter(|one| outside.0.contains_key(*one)).map(Text::from).collect();
         // What stays the same while this goes round: who calls whom, and what's handed on
         let mut calls: Vec<FxHashSet<Called>> = vec![];
         let mut whole = Whole { numbers: FxHashMap::default(), all: vec![], outside, limited, theirs };
@@ -897,7 +903,7 @@ enum Doubt {
 
 /// Marks all places where the order makes a difference.
 /// `limited`: the functions with limits. `quiet`: macros in which something leaves no value behind, and those that mix such things with others.
-pub fn mark(units: &mut [Arc<Unit>], orders: &[&Order], outside: &FxHashMap<Text, Outside>, quiet: &[FxHashSet<&str>; 2], limited: &FxHashSet<&str>) {
+pub fn mark(units: &mut [Arc<Unit>], orders: &[&Order], outside: Known, quiet: &[FxHashSet<&str>; 2], limited: &FxHashSet<&str>) {
     if orders.iter().all(|one| one.sides.is_empty() && one.twice.is_empty()) {
         return;
     }
@@ -951,7 +957,7 @@ pub fn mark(units: &mut [Arc<Unit>], orders: &[&Order], outside: &FxHashMap<Text
 
 /// If nobody comes back from this call, the other side of the expression can still have been first. So there's also a way around it.
 fn maybe_not_yet(function: &mut Function, block: usize, step: usize, is_last: bool) {
-    let to = |to: usize, with| Jump { to: to as u32, with };
+    let to = |to: usize, with| Jump { to: BlockId::new(to), with };
     let new = function.blocks.len();
     let one = &mut function.blocks[block];
     let rest = one.steps.split_off(step + 1);
@@ -959,7 +965,7 @@ fn maybe_not_yet(function: &mut Function, block: usize, step: usize, is_last: bo
     let end = std::mem::replace(&mut one.end, End::Never);
     if is_last {
         // clang goes on in a block that nobody gets to. Which of them it is makes no difference
-        let is_unreached = |at: &usize| function.blocks.iter().all(|one| jumps(&one.end).iter().all(|one| one.to as usize != *at));
+        let is_unreached = |at: &usize| function.blocks.iter().all(|one| jumps(&one.end).iter().all(|one| one.to.at() != *at));
         let rest = (block + 1..new).filter(is_unreached).enumerate().map(|one| (one.0 as u128, to(one.1, vec![]))).collect();
         function.blocks.push(Block { params: vec![], steps: call, end });
         function.blocks[block].end = End::Switch { on: Val::Unknown(Kind::Num(32), WHY.into()), bits: 32, cases: rest, other: to(new, vec![]) };
@@ -967,8 +973,9 @@ fn maybe_not_yet(function: &mut Function, block: usize, step: usize, is_last: bo
     }
     let (mut params, mut with, mut without) = (vec![], vec![], vec![]);
     if let What::Call { to: Some(to), kind, .. } = &mut call[0].what {
-        params.push((std::mem::replace(to, function.registers), kind.clone()));
-        with.push(Val::Reg(function.registers));
+        let new = Reg::after(function.registers);
+        params.push((std::mem::replace(to, new), kind.clone()));
+        with.push(Val::Reg(new));
         without.push(Val::Unknown(kind.clone(), WHY.into()));
         function.registers += 1;
     }
@@ -1020,11 +1027,11 @@ fn a_step_that_has_moved() {
         let mut unit = Unit::default();
         let symbol = unit.symbol("f");
         let blocks = vec![Block { params: vec![], steps: vec![quiet.clone(); steps], end: End::Give(None) }];
-        unit.add_function(Function { symbol, place, is_ours: true, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks, looks: vec![] });
+        unit.add_function(Function { symbol, place, is_ours: true, params: vec![], inputs: Ok(vec![]), answer: None, registers: 0, blocks: blocks.into(), looks: vec![] });
         let sides = Sides { function: 0, at: vec![(0, 0)], each: [Touches::default(), Touches::default()], within: None, is_lost: false };
         let order = Order { all: vec![], sides: vec![sides], twice: vec![], steps: vec![vec![1]] };
         let mut units = [Arc::new(unit)];
-        mark(&mut units, &[&order], &FxHashMap::default(), &[FxHashSet::default(), FxHashSet::default()], &FxHashSet::default());
+        mark(&mut units, &[&order], (&FxHashMap::default(), &FxHashMap::default()), &[FxHashSet::default(), FxHashSet::default()], &FxHashSet::default());
         units[0].functions[0].blocks[0].steps.iter().filter(|one| matches!(&one.what, What::Unknown { why, .. } if **why == *WHY)).count()
     };
     assert_eq!(marked(1), 0);

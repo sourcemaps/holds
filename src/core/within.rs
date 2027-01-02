@@ -4,11 +4,13 @@
 //! knows, and those could do anything with that room. Inside of its caller, it's clear which ones they are. It stays the same program: a call becomes a jump to a copy of its blocks, and where it gives something
 //! back, it jumps back. So nothing is believed here that wasn't known before.
 
+use super::check::in_parallel;
 use super::circles;
-use super::form::{Big, Block, BlockId, End, Function, Jump, Kind, Place, Reg, Step, SymId, Text, Thrown, Unit, Val, What, Who};
+use super::form::{Block, BlockId, End, Function, Jump, Kind, Place, Reg, Step, SymId, Text, Thrown, Unit, Val, What, Who};
 use super::needs::{vals_at_end, vals_of};
 use super::program::{Fun, Program, Target, function, global, names_in};
-use crate::lang::Calls;
+use super::look::Calls;
+use super::words::Needs;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
@@ -26,6 +28,8 @@ pub struct Changes {
     pub bodies: FxHashMap<Fun, Function>,
     /// For each unit: the names that come on top of its own ones, and what they mean there.
     pub names: FxHashMap<u32, Vec<(Text, Target)>>,
+    /// What a list says about those that have been put into each of them.
+    pub listed: FxHashMap<Fun, Needs>,
 }
 
 struct Putting<'a> {
@@ -37,7 +41,7 @@ struct Putting<'a> {
 impl Putting<'_> {
     /// One of the names that have come on top.
     fn added(&self, unit: u32, name: SymId) -> Option<&(Text, Target)> {
-        let at = (name as usize).checked_sub(self.units[unit as usize].symbols.len())?;
+        let at = name.at().checked_sub(self.units[unit as usize].symbols.len())?;
         Some(&self.new.names[&unit][at])
     }
 
@@ -54,7 +58,7 @@ impl Putting<'_> {
         let one = (self.text(from, name).clone(), self.target(from, name));
         let (own, all) = (self.units[into as usize].symbols.len(), self.new.names.entry(into).or_default());
         all.push(one);
-        (own + all.len()) as SymId - 1
+        SymId::new(own + all.len() - 1)
     }
 }
 
@@ -73,8 +77,9 @@ fn put_all(putting: &mut Putting, into: &[Fun], most: &[usize], most_in_all: usi
     let program = putting.program;
     let order = all_below(program, into);
     let places: FxHashMap<Target, usize> = order.iter().enumerate().map(|(at, one)| (*one, at)).collect();
-    let next: Vec<Vec<usize>> = order.iter().map(|one| below(program, *one).iter().filter_map(|one| places.get(one).copied()).collect()).collect();
-    // Whatever a circle leads to has a smaller number, and only somebody with a smaller number goes into anybody. So nothing ever gets into itself
+    let next: Vec<Vec<usize>> = order.iter().map(|one| called(program, *one).iter().filter_map(|one| places.get(one).copied()).collect()).collect();
+    // Whatever a circle calls has a smaller number, and only somebody with a smaller number goes into anybody. So nothing ever gets into itself. Only calls by name count, since nobody else gets copied: who stands in a table that
+    // somebody mentions (`String::write_fmt` in the one of its `dyn Write`) isn't called by that
     let numbers = circles::numbers(&next);
     let mut all: Vec<(usize, Fun)> = order.iter().zip(&numbers).filter_map(|(one, number)| if let Target::Fun(fun) = one { Some((*number, *fun)) } else { None }).collect();
     all.sort_unstable();
@@ -96,7 +101,7 @@ fn put_all(putting: &mut Putting, into: &[Fun], most: &[usize], most_in_all: usi
         if body.blocks.iter().flat_map(|one| &one.steps).any(|step| calls_some(putting, fun.0, &step.what, &lib.hands_on)) {
             lib.hands_on.insert(fun);
         }
-        let goes_in = !body.is_ours && lib.hands_on.contains(&fun) && !body.blocks.is_empty() && is_plain(body);
+        let goes_in = !body.is_ours && (lib.hands_on.contains(&fun) || program.goes_in(fun)) && !body.blocks.is_empty() && is_plain(body);
         lib.sizes.extend(goes_in.then(|| (fun, size(body))));
     }
     let is_ours = |one: &Fun| function(&putting.units[one.0 as usize], *one).is_ours;
@@ -119,7 +124,7 @@ fn put_all(putting: &mut Putting, into: &[Fun], most: &[usize], most_in_all: usi
         if sum <= most_in_all {
             // Whoever is still called in one of them, and so gets followed by himself. In the order in which they turn up, so it's the same each time
             let calls = |putting: &Putting, fun: Fun, body: &Function| {
-                let names = body.blocks.iter().flat_map(|one| &one.steps).filter_map(|one| if let What::Call { who: Who::Known(name), .. } = &one.what { Some(*name) } else { None });
+                let names = body.blocks.iter().flat_map(|one| &one.steps).filter_map(|one| one.what.calls());
                 let is_left = |name: &SymId| putting.program.outside(putting.text(fun.0, *name)).is_none();
                 let funs = names.filter(is_left).filter_map(|name| if let Target::Fun(one) = putting.target(fun.0, name) { Some(one) } else { None });
                 funs.filter(|one| lib.hands_on.contains(one) && !is_ours(one)).collect::<Vec<Fun>>()
@@ -144,7 +149,20 @@ fn put_all(putting: &mut Putting, into: &[Fun], most: &[usize], most_in_all: usi
                 }
                 putting.new.bodies.insert(fun, new);
             }
+            // Now that whoever asks and whoever answers stand in the same function, it's clear which way some of them go
+            let all: Vec<Fun> = putting.new.bodies.keys().copied().collect();
+            let sure = in_parallel(&all, |fun| {
+                crate::alone::goes_on();
+                super::sure::find(&putting.new.bodies[fun], &|name| putting.target(fun.0, name) != Target::Outside)
+            });
+            let many = sure.iter().flatten().count();
+            for (fun, found) in all.iter().zip(sure) {
+                if let (Some(body), Some(found)) = (putting.new.bodies.get_mut(fun), found) {
+                    super::sure::change(body, found);
+                }
+            }
             if std::env::var_os("HOLDS_TIMES").is_some() {
+                eprintln!("{many} functions with a way or a number that's sure");
                 eprintln!("{sum} steps in {} functions, up to {most} in each; a step has {} bytes", putting.new.bodies.len(), size_of::<Step>());
             }
             return;
@@ -163,6 +181,17 @@ struct Library {
     sizes: FxHashMap<Fun, usize>,
 }
 
+/// The functions that this one calls by their names.
+fn called(program: &Program, one: Target) -> Vec<Target> {
+    let Target::Fun(fun) = one else { return vec![] };
+    let unit = program.unit(fun.0);
+    let all = function(&unit, fun).blocks.iter().flat_map(|one| &one.steps);
+    let mut found: Vec<Target> = all.filter_map(|step| step.what.calls()).map(|name| program.target(fun.0, name)).collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 fn below(program: &Program, one: Target) -> Vec<Target> {
     let mut found = vec![];
     match one {
@@ -170,8 +199,8 @@ fn below(program: &Program, one: Target) -> Vec<Target> {
             let unit = program.unit(fun.0);
             for block in &function(&unit, fun).blocks {
                 for step in &block.steps {
-                    if let What::Call { who: Who::Known(name), .. } = &step.what {
-                        found.push(program.target(fun.0, *name));
+                    if let Some(name) = step.what.calls() {
+                        found.push(program.target(fun.0, name));
                     }
                     vals_of(&step.what, &mut |val| names_in(val, &mut |name| found.push(program.target(fun.0, name))));
                 }
@@ -212,9 +241,9 @@ fn is_plain(one: &Function) -> bool {
     one.blocks.iter().all(|block| {
         let has_plain_end = !matches!(&block.end, End::Crash(_, Thrown::This(_) | Thrown::Plain));
         has_plain_end && block.steps.iter().all(|step| match &step.what {
-            What::Math { big, .. } => !matches!(big, Big::CrashesS | Big::CrashesU),
+            What::Math { big, .. } => !big.crashes(),
             What::Load { null_crashes, .. } | What::Store { null_crashes, .. } => !null_crashes,
-            _ => true,
+            What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. } => true,
         })
     })
 }
@@ -247,6 +276,10 @@ fn with_library(all: &mut Putting, fun: Fun, most: usize, lib: &Library) -> Opti
                 };
                 if let Some((step, one)) = new.blocks[at].steps.iter().enumerate().find_map(|(at, step)| Some((at, who(step)?))) {
                     many += lib.sizes[&one] + 1;
+                    let says = all.program.list_says(one);
+                    if says != Needs::NOTHING {
+                        *all.new.listed.entry(fun).or_default() |= says;
+                    }
                     let mut named = |name: SymId| *names.entry((one.0, name)).or_insert_with(|| all.import(fun.0, one.0, name));
                     let other = function(&units[one.0 as usize], one);
                     put_at(&mut new, (at, step), other, &mut named);
@@ -268,14 +301,14 @@ fn with_library(all: &mut Putting, fun: Fun, most: usize, lib: &Library) -> Opti
 fn put_at(new: &mut Function, at: (usize, usize), other: &Function, named: &mut impl FnMut(SymId) -> SymId) {
     let rest = new.blocks[at.0].steps.split_off(at.1 + 1);
     let Some(Step { what: What::Call { to, kind, args, if_crash, .. }, .. }) = new.blocks[at.0].steps.pop() else { unreachable!("somebody has just seen that it's a call") };
-    let first = new.blocks.len() as BlockId;
-    let mut copy = Copy { first: first + 1, back: first + 1 + other.blocks.len() as BlockId, registers: new.registers, if_crash: if_crash.as_ref(), has_answer: to.is_some().then(|| kind.clone()) };
-    let end = std::mem::replace(&mut new.blocks[at.0].end, End::Goto(Jump { to: first, with: args.into_iter().map(|one| one.0).collect() }));
+    let first = new.blocks.len();
+    let mut copy = Copy { first: BlockId::new(first + 1), back: BlockId::new(first + 1 + other.blocks.len()), registers: new.registers, if_crash: if_crash.as_ref(), has_answer: to.is_some().then(|| kind.clone()) };
+    let end = std::mem::replace(&mut new.blocks[at.0].end, End::Goto(Jump { to: BlockId::new(first), with: args.into_iter().map(|one| one.0).collect() }));
     let begin = Jump { to: copy.first, with: vec![] };
-    new.blocks.push(Block { params: other.params.iter().map(|(reg, kind)| (reg + copy.registers, kind.clone())).collect(), steps: vec![], end: End::Goto(begin) });
+    new.blocks.push(Block { params: other.params.iter().map(|(reg, kind)| (*reg + copy.registers, kind.clone())).collect(), steps: vec![], end: End::Goto(begin) });
     new.blocks.extend(other.blocks.iter().map(|one| copy.block(one, named)));
     new.blocks.push(Block { params: to.iter().map(|to| (*to, kind.clone())).collect(), steps: rest, end });
-    new.looks.extend(other.looks.iter().map(|one| one + new.registers));
+    new.looks.extend(other.looks.iter().map(|one| *one + new.registers));
     new.registers += other.registers;
 }
 
@@ -285,7 +318,8 @@ struct Copy<'a> {
     first: BlockId,
     /// And there it goes on afterwards.
     back: BlockId,
-    registers: Reg,
+    /// So many registers were there before.
+    registers: u32,
     /// Where a crash in there goes, if it doesn't go out of the other one as well.
     if_crash: Option<&'a Jump>,
     has_answer: Option<Kind>,
@@ -294,7 +328,7 @@ struct Copy<'a> {
 impl Copy<'_> {
     fn block(&mut self, one: &Block, name: &mut impl FnMut(SymId) -> SymId) -> Block {
         let steps = one.steps.iter().map(|step| Step { place: Place { file: INSIDE, line: 0 }, what: self.step(&step.what, name) }).collect();
-        let params = one.params.iter().map(|(reg, kind)| (reg + self.registers, kind.clone())).collect();
+        let params = one.params.iter().map(|(reg, kind)| (*reg + self.registers, kind.clone())).collect();
         let end = match &one.end {
             End::Goto(jump) => End::Goto(self.jump(jump, name)),
             End::If { when, yes, no } => End::If { when: self.val(when, name), yes: self.jump(yes, name), no: self.jump(no, name) },
@@ -315,12 +349,12 @@ impl Copy<'_> {
     }
 
     fn jump(&self, one: &Jump, name: &mut impl FnMut(SymId) -> SymId) -> Jump {
-        Jump { to: one.to + self.first, with: one.with.iter().map(|one| self.val(one, name)).collect() }
+        Jump { to: BlockId::new(one.to.at() + self.first.at()), with: one.with.iter().map(|one| self.val(one, name)).collect() }
     }
 
     fn val(&self, one: &Val, name: &mut impl FnMut(SymId) -> SymId) -> Val {
         match one {
-            Val::Reg(reg) => Val::Reg(reg + self.registers),
+            Val::Reg(reg) => Val::Reg(*reg + self.registers),
             Val::Sym(one, off) => Val::Sym(name(*one), *off),
             Val::Many(all) => Val::Many(all.iter().map(|one| self.val(one, name)).collect()),
             Val::Num(..) | Val::Float(..) | Val::Undefined(_) | Val::Unknown(..) => one.clone(),
@@ -328,7 +362,7 @@ impl Copy<'_> {
     }
 
     fn step(&self, what: &What, name: &mut impl FnMut(SymId) -> SymId) -> What {
-        let to = |one: &Reg| one + self.registers;
+        let to = |one: &Reg| *one + self.registers;
         macro_rules! val {
             ($one:expr) => {
                 self.val($one, name)

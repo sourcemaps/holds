@@ -16,7 +16,7 @@ void stop(void) { exit(0); } //= open
 void stop_quickly(void) { quick_exit(0); } //= open
 // holds: uses exit
 void stop_at_once(void) { _exit(0); } //= kept
-// holds: uses threads
+// holds: uses threads, exit
 void leave(void) { pthread_exit(0); } //= open
 // holds: uses programs
 int child(void) { return fork(); } //= open

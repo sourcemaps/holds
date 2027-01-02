@@ -76,7 +76,8 @@ fn a_forbidden_need_is_said_before_what_nobody_knows() {
         assert!(maybe["why"].as_str().is_some_and(|why| why.contains(&format!("needs {needs}"))), "{file}: {maybe}");
         // It may use files, so there's nothing to say against it
         assert!(reads["needs"] == serde_json::json!(["files"]) && reads["why"].is_null(), "{file}: {reads}");
-        let text = says("--text");
+        // If there's a list for this C library, this Rust or this .NET, the kinds stand behind the word
+        let text = says("--text").replace("uses files (files(read))", "uses files").replace("uses files (files(look), files(read))", "uses files").replace("uses files (files(look))", "uses files");
         let [forbidden, unknown] = [&format!("buy_maybe: nobody can say whether it keeps its promise: it may get to something that needs {needs}"), "| besides, it's open: "].map(|one| text.find(one).unwrap_or_else(|| panic!("{file}: no `{one}` in {text}")));
         assert!(forbidden < unknown && text.contains("buy_reads: nobody can say whether it keeps its promise: calls ") && text.contains("| known so far: uses files. There may be more"), "{file}: {text}");
     }

@@ -795,7 +795,9 @@ fn one_plan(root: &Path, sdk: &Sdk, file: &Path, said: &Said, others: &[&Other])
     let mut names: Vec<String> = said.value("DefineConstants").split(';').map(|one| one.trim().to_string()).filter(|one| !one.is_empty()).collect();
     // Those that a target sets, and targets don't run here
     let target = said.value("TargetFramework");
-    names.extend(Target::read(target).iter().flat_map(Target::constants));
+    let is_on = |name: &str| said.value(name).eq_ignore_ascii_case("true");
+    names.retain(|one| one != "TRACE" || !is_on("DisableDiagnosticTracing"));
+    names.extend(Target::read(target).iter().filter(|_| !is_on("DisableImplicitFrameworkDefines")).flat_map(Target::constants));
     plan.args.extend(names.into_iter().map(|one| format!("--define:{one}")));
     plan.args.extend(Some(said.value("LangVersion")).filter(|one| !one.is_empty()).map(|one| format!("--langversion:{one}")));
     // The targets of F# know no other words for that
@@ -830,7 +832,8 @@ fn one_plan(root: &Path, sdk: &Sdk, file: &Path, said: &Said, others: &[&Other])
     let mut frameworks: Vec<String> = vec![];
     for (folder, one) in all() {
         plan.others.extend(one.dlls.clone());
-        let (missing, wanted) = packages(&one.packages, one.value("TargetFramework"), one.value("RuntimeIdentifier"), folder, &mut plan);
+        let named = Some(one.value("ProjectAssetsFile")).filter(|one| !one.is_empty()).unwrap_or("obj/project.assets.json");
+        let (missing, wanted) = packages(&one.packages, one.value("TargetFramework"), one.value("RuntimeIdentifier"), &folder.join(named.replace('\\', "/")), &mut plan);
         plan.troubles.extend(missing.into_iter().map(note));
         frameworks.extend(one.frameworks.iter().cloned().chain(wanted).filter(|one| one != "Microsoft.NETCore.App"));
     }
@@ -975,7 +978,7 @@ fn said_in_time(command: &mut Command, sdk: &Sdk) -> Result<[String; 2], String>
 
 /// Which of the compiler's options change what the code means, and go along.
 fn counts(flag: &str) -> bool {
-    ["--checked+", "--checked-", "--checked"].contains(&flag) || ["--define:", "-d:", "--langversion:"].iter().any(|one| flag.starts_with(one))
+    ["--checked+", "--checked-", "--checked"].contains(&flag) || ["--define:", "-d:", "--langversion:", "--disableLanguageFeature:"].iter().any(|one| flag.starts_with(one))
 }
 
 /// These only change what it says, how quick it is, or what it writes beside the program.
@@ -1168,10 +1171,16 @@ fn ask_now(file: &Path, text: &str, sdk: &Sdk, target: Option<&str>, is_release:
     let dotnet = real(sdk.dotnet.parent().unwrap_or(&sdk.dotnet));
     let more = whole.and_then(|one| targets::of(&home.real_text(&one[0]), &dotnet, &given));
     // These make source files out of something else, and no target runs here
-    let made = || items("EmbeddedText").into_iter().chain(items("EmbeddedResource").into_iter().filter(|one| text(one, "GenerateSource").eq_ignore_ascii_case("true"))).next();
+    let gives_code = |one: &Value| text(one, "GenerateSource").eq_ignore_ascii_case("true") || ["StronglyTypedFileName", "StronglyTypedLanguage"].iter().any(|key| !text(one, key).is_empty());
+    let made = || items("EmbeddedText").into_iter().chain(items("EmbeddedResource").into_iter().filter(gives_code)).next();
     let hidden = made().map(|one| format!("a build makes source code out of {}", text(&one, "Identity"))).or_else(|| more.as_ref().err().cloned()).map(|one| format!("{one}, and nobody here does that"));
-    let more = more.unwrap_or_default();
+    let mut more = more.unwrap_or_default();
+    let hidden = hidden.or(more.woven.take());
     runs.extend(more.runs);
+    // `dotnet restore` may not have been here yet, and where it writes, only the project says
+    let restored = Path::new(&value("ProjectAssetsFile").replace('\\', "/")).to_path_buf();
+    let others = ["props", "targets"].map(|one| folder.join(restored.with_file_name(format!("{}.nuget.g.{one}", file.file_name().unwrap_or_default().to_string_lossy()))));
+    let named = more.named.map(|one| one.into_iter().chain(others).collect());
     let said = Said {
         hidden,
         runs,
@@ -1187,16 +1196,17 @@ fn ask_now(file: &Path, text: &str, sdk: &Sdk, target: Option<&str>, is_release:
         frameworks: items("FrameworkReference").iter().map(|one| text(one, "Identity")).collect(),
         friends: items("InternalsVisibleTo").iter().map(|one| [text(one, "Identity"), text(one, "Key")]).map(|one| if one[1].is_empty() { one[0].clone() } else { one.join(", PublicKey=") }).collect(),
     };
-    Ok((said, more.named))
+    Ok((said, named))
 }
 
 /// Where `dotnet restore` has put the packages. What it hasn't fetched is told, and which frameworks they want. `is_for`: the machine that the project names, such as `linux-x64`.
-fn packages(named: &[String], target: &str, is_for: &str, root: &Path, plan: &mut Plan) -> (Vec<String>, Vec<String>) {
+/// `assets`: what it has written down about that. It lies in `obj`, unless the project says something else.
+fn packages(named: &[String], target: &str, is_for: &str, assets: &Path, plan: &mut Plan) -> (Vec<String>, Vec<String>) {
     let named: Vec<&String> = named.iter().filter(|one| !["FSharp.Core", "NETStandard.Library", "Microsoft.NETFramework.ReferenceAssemblies"].iter().any(|own| one.eq_ignore_ascii_case(own))).collect();
     if named.is_empty() && matches!(plan.core, Core::File(_)) {
         return (vec![], vec![]);
     }
-    let all: Value = contents(&root.join("obj/project.assets.json")).ok().and_then(|one| serde_json::from_slice(&one).ok()).unwrap_or_default();
+    let all: Value = contents(assets).ok().and_then(|one| serde_json::from_slice(&one).ok()).unwrap_or_default();
     let folders: Vec<&String> = all["packageFolders"].as_object().into_iter().flatten().map(|one| one.0).collect();
     let cpu = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     let machine: &[&str] = if cfg!(windows) { &["win"] } else if cfg!(target_os = "macos") { &["osx", "unix"] } else { &["linux", "unix"] };

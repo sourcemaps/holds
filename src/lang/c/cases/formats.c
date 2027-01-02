@@ -21,3 +21,7 @@ int f6(char *to, const struct tm *t) { return strftime(to, 20, stays, t) > 0; } 
 int f7(char *to, const struct tm *t) { return strftime(to, 20, asks, t) > 0; } //= kept
 // holds: uses nothing
 int f8(char *to, const struct tm *t, const char *how) { return strftime(to, 20, how, t) > 0; } //= broken
+// A call gets a name of its own for what its text says, and what `strftime` gives is still known
+// holds: uses nothing
+// holds: gives 0..=9
+int how_long(const struct tm *t) { char b[10]; return strftime(b, sizeof b, "%Y", t); } //= kept ok

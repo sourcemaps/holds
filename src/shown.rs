@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 pub const HELP: &str = concat!("holds ", env!("CARGO_PKG_VERSION"), ": checks the `holds:` comments in your code. Experimental, for Rust on Linux, with C and F# as a preview.
 
-  holds check                  check the whole project that you're in, and show what's wrong or open
+  holds check                  check the lines of the whole project that you're in, and show which are wrong or open
   holds check FILE...          only these files, or everything below a folder
   holds check --all            also show what's fine, and what each function uses
   holds check --json           one JSON object per line, for editors and agents
@@ -20,7 +20,10 @@ In your code:
   // holds: gives 1..=12              what it returns
   month: u8 /* holds: 1..=12 */       which values may come in
 
-It ends with 0 if everything holds, 1 if something is wrong, 2 if something is open, 3 if it can't check.");
+The words: files folder network clock random waits threads programs prints keyboard terminal arguments environment user computer process exit open
+Answers also show the kind, such as `files(read)`. You can't write that into a `holds:` line yet.
+
+It ends with 0 if everything holds, 1 if something is wrong, 2 if something is open, 3 if it can't check. If there are several: 3, then 1, then 2.");
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mark {
@@ -68,7 +71,8 @@ impl Shown {
             return self.say(&file, line, verdict(&one), what);
         };
         let needs: Vec<&str> = one["needs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(uses).collect();
-        let (needs, open) = (needs.join(", "), text(&one, "open"));
+        let kinds: Vec<&str> = one["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let (needs, open) = (needs.join(", ") + &if kinds.is_empty() { String::new() } else { format!(" ({})", kinds.join(", ")) }, text(&one, "open"));
         match one["promise"].as_str() {
             Some("kept") => self.say(&file, first, Mark::Fine, format!("{name} keeps its promise")),
             Some("broken") => self.say(&file, first, Mark::Wrong, format!("{name} breaks its promise: it {needs}")),
@@ -190,8 +194,11 @@ fn uses(word: &str) -> &str {
 
 #[test]
 fn every_word_has_a_text() {
-    let words = crate::core::words::Needs(u32::MAX);
+    let words = crate::core::words::Needs::ALL;
     assert_eq!(words.words().filter(|one| uses(one) == *one).collect::<Vec<_>>(), ["prints", "waits"]);
+    // And the help names all of them
+    let named: Vec<&str> = HELP.lines().find_map(|one| one.strip_prefix("The words: ")).expect("a line with the words").split(' ').collect();
+    assert_eq!((named.len(), words.words().filter(|one| !named.contains(one)).count()), (words.words().count(), 0));
 }
 
 #[test]
@@ -219,6 +226,11 @@ fn answers_as_text() {
     shown.add(r#"{"file": "a.rs", "function": "names", "first": 11, "last": 11, "needs": ["files"], "open": null, "promise": "open", "why": "it names something that needs files"}"#);
     let text = "a.rs\n  open   line 8: reads: nobody can say whether it keeps its promise: it may get to something that needs environment\n         | besides, it's open: calls something\n         | known so far: reads environment variables, uses files. There may be more\n  open   line 9: walks: nobody can say whether it keeps its promise: calls something\n         | known so far: uses files. There may be more\n  open   line 10: adds: nobody can say whether it keeps its promise: calls something\n  open   line 11: names: nobody can say whether it keeps its promise: it names something that needs files\n\n4 things checked: 0 ok, 0 wrong, 4 open\n";
     assert_eq!(shown.text(2), text);
+    // What a list knows more exactly stands behind it
+    let mut shown = Shown::new(true, false);
+    shown.add(r#"{"file": "a.c", "function": "sets", "first": 2, "last": 2, "needs": ["prints", "process"], "kinds": ["environment(change)", "prints"], "open": null, "promise": "broken"}"#);
+    let text = shown.text(1);
+    assert!(text.contains("sets breaks its promise: it ") && text.contains(" (environment(change), prints)\n"), "{text}");
     // Names and messages can have anything in them
     let mut shown = Shown::new(false, false);
     shown.add(r#"{"file": "x\n  ok     line 3: fine \u001b[2J.rs", "function": null, "line": 1, "error": "odd\n  ok     line 4: fine\u202e \u009b2J"}"#);

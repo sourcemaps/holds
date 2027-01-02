@@ -4,37 +4,39 @@ that has tested nothing may never be fine.
 The real `holds` gets asked only once about everything, and what it says gets kept. The lies work on that, so the whole test takes about a minute. Whoever adds a part to the kit adds it to `PARTS` and to `NOTICES`, and whoever
 finds a lie that nobody notices adds it to `liar.py`."""
 import collections, concurrent.futures, json, os, re, sys, time
-import base, cases, dice, hooks, judge, parts, rough, serve, sums
+import base, cases, dice, hooks, judge, library, parts, rough, serve, sums, words
 
-PARTS = {one.name: one for one in (cases.Part, serve.Part, rough.TornPart, rough.EightPart, rough.EverydayPart, hooks.Part, sums.Part, dice.WaysPart, dice.Part)}; ALL = [*PARTS]
+PARTS = {one.name: one for one in (cases.Part, serve.Part, rough.TornPart, rough.EightPart, rough.EverydayPart, rough.HolesPart, hooks.Part, library.Part, sums.Part, sums.Memory, dice.WaysPart, dice.Part)}; ALL = [*PARTS]
 ASKS = [one for one in ALL if one not in ("torn", "eight")]  # these ask about functions, and know what's right about each
 # Which parts have to notice which lie
-# `serve` and `eight` only compare answers with each other, so what's missing from each of them in the same way is for the others to notice. An example that's another one may still be right where many inputs show the same
+# Where a file can't be read (`holes`), it's fine that everything is open, and that lines in it aren't mentioned. `serve` and `eight` only compare answers with each other, so what's missing from each of them in the same way is for the others to notice. An example that's another one may still be right where many inputs show the same
 NOTICES = {
     "silent": ALL, "same": ALL, "crash": ALL, "killed": ALL, "unreadable": ALL, "fine number": ALL,  # whatever somebody asks
-    "half": ASKS, "twice": [*ASKS, "eight"], "kept": [*ASKS, "torn"], "less": ["cases", "serve", "everyday", "hooks", "ways", "dice"], "no types": ASKS, "no calls": ["cases", "serve", "numbers"], "no promise": ["cases", "everyday", "hooks", "ways", "dice"],
-    "far": ["cases", "numbers"], "vague": ["cases", "numbers"], "other": ["cases", "numbers"], "bogus": ["cases", "numbers", "ways", "dice"], "without": [*ASKS, "eight"], "open": ASKS, "alarm": ASKS, "elsewhere": ["cases", "hooks", "numbers"],
-    "accuses": ["cases", "everyday", "ways", "dice"], "accuses well": ["cases", "everyday", "ways", "dice"], "random": ["cases", "everyday", "hooks", "ways", "dice"], "one open": ["ways"], "careless": ["cases"],
+    "half": ASKS, "twice": [*ASKS, "eight"], "kept": [*ASKS, "torn"], "less": ["cases", "serve", "everyday", "holes", "hooks", "library", "ways", "dice"], "no types": [one for one in ASKS if one != "holes"], "no calls": ["cases", "serve", "numbers", "memory"], "no promise": ["cases", "everyday", "hooks", "library", "ways", "dice"],
+    "far": ["cases", "numbers", "memory"], "vague": ["cases", "numbers", "memory"], "other": ["cases", "numbers", "memory"], "bogus": ["cases", "numbers", "memory", "ways", "dice"], "without": [*ASKS, "eight"], "open": [one for one in ASKS if one != "holes"], "alarm": ASKS, "elsewhere": ["cases", "hooks", "library", "numbers", "memory"],
+    "accuses": ["cases", "everyday", "library", "ways", "dice"], "accuses well": ["cases", "everyday", "library", "ways", "dice"], "random": ["cases", "everyday", "hooks", "library", "ways", "dice"], "one open": ["ways", "dice"], "careless": ["cases"],
     "no notes": ["cases"], "old": ["serve"], "deaf": ["serve"], "forgets": ["serve"], "tired": ["serve"], "hasty": ["eight"],
 }
-LITTLE = {"steps": 0, "stories": 1, "torn": 8, "hooks": 3, "rounds": 8, "many": 15, "sums": 1, "numbers": 8, "programs": 0}  # the sizes of everything here
+LITTLE = {"steps": 0, "stories": 1, "torn": 8, "holes": 4, "hooks": 3, "calls": 1, "rounds": 8, "many": 15, "sums": 1, "numbers": 8, "programs": 0, "pairs": 2, "pieces": 2}  # the sizes of everything here
+SEED = 1  # always the same little: among twenty calls of the library, or a few functions, another seed may have hardly anything in it that a lie could be about, and then this test would fail by chance, after a long run of hours
 
 
 class Little:
     """A little of one part: it's built and has run once, and then anybody can be asked."""
     def __init__(self, language, name, which, seed, top):
         self.language, self.which, self.part = language, which, PARTS[which](language, name, seed, LITTLE); part, self.top = self.part, f"{top}/{which}"
-        units = {"cases": lambda: [one for one in part.units() if one in ("common", "not_built", "calls_neighbour")], "serve": lambda: ["edits few"], "everyday": lambda: part.units()[:1], "hooks": lambda: [f"{one}:{way}" for one in [name for name, way in hooks.programs(language) if way == "set"][:3] for way in ("calm", "set")],
-            "ways": lambda: part.units()[:2], "dice": lambda: part.units()[:4]}.get(which, part.units)()
+        units = {"cases": lambda: [one for one in part.units() if one in ("common", "not_built", "calls_neighbour")], "serve": lambda: ["edits few"], "everyday": lambda: part.units()[:1], "holes": lambda: part.units()[:1], "hooks": lambda: [f"{one}:{way}" for one in [name for name, way in hooks.programs(language) if way == "set"][:3] for way in ("calm", "set")],
+            "ways": lambda: [*part.units()[:2], "plain wait"], "dice": lambda: part.units()[:4]}.get(which, part.units)()
         self.made = [part.make(unit, f"{self.top}/{i}") for i, unit in enumerate(units)]
     def ask(self, holds, cache): return self.part.mark(self.tally(holds, cache), True)
     def tally(self, holds, cache): return base.merged([one.tally(holds, f"{cache}-{i}") for i, one in enumerate(self.made)])
     def piece(self, tally):
-        """A piece of the language that this `holds` knows something about, such as one kind of waiting, and a text that only stands where it's used."""
-        for what in "wait", "room", "holder":
-            for one in self.made:
-                name = one.program[[what for _, what in dice.PARTS].index(what)]; known = tally["parts"].get(f"{what} `{name}`", {}).get("decided"); text = max(re.split(r"\{\w+\}|\{\{|\}\}|\n", dice.plain(one.blocks, dice.ways_of(one.blocks, {"room": "new"}.get(what, what))[0])), key=len)
-                if known and len(text) > 4 and any(text in one.batch.text(i) for i in range(len(one.batch.scenes))): return re.escape(text)
+        """A piece of the language that this `holds` knows something about, such as one kind of waiting, and the texts that only stand where it's used, however it's written."""
+        plain = self.which == "ways"
+        for what in ("wait", "room", "holder") if self.which in ("ways", "dice") else ():
+            for one in self.made[-1].made if plain else self.made:
+                name = one.program[[what for _, what in dice.PARTS].index(what)]; known = tally["plain" if plain else "parts"].get(f"{what} `{name}`", {}).get("decided"); texts = {max(re.split(r"\{\w+\}|\{\{|\}\}|\n", dice.plain(one.blocks, way)), key=len).strip() for way in dice.ways_of(one.blocks, {"room": "new"}.get(what, what))} - {""}; where = "|".join(map(re.escape, sorted(texts)))
+                if known and texts and f"{what} `{name}`" not in getattr(one.language, "OPEN", {}) and 0 < sum(bool(re.search(where, one.batch.text(i))) for i in range(len(one.batch.scenes))) < len(one.batch.scenes): return where
         return "nobody knows any"
 
 
@@ -67,9 +69,9 @@ class Self:
         for which, one in tallies.items():
             if little[which].part.mark(emptied(one)).result() == "fine": wrong.append(f"`{which}` has tested nothing, and says that it's fine")
         for which, mark in honest.items(): self.say(f"    a little of it: {mark.text()[:300]}" + "".join(f"\n        WRONG {one[:1500]}" for one in mark.wrong[:2]))
-        jobs = [(how, which) for how, all_ in NOTICES.items() for which in all_]; os.makedirs(top + "/told", exist_ok=True); blind = ["env", f"KIT_BLIND={little['ways'].piece(tallies['ways'])}"]
+        jobs = [(how, which) for how, all_ in NOTICES.items() for which in all_]; os.makedirs(top + "/told", exist_ok=True); blind = {which: ["env", f"KIT_BLIND={one.piece(tallies[which])}"] for which, one in little.items()}
         def mark_of(how, which): return f"{top}/told/{how.replace(' ', '-')}-{which}"
-        def lied(job): how, which = job; cache = f"{top}/lies/{how.replace(' ', '-')}-{which}"; return little[which].ask([*(blind if how == "one open" else []), *liar, how, mark_of(how, which), kept, *base.HOLDS], cache)
+        def lied(job): how, which = job; cache = f"{top}/lies/{how.replace(' ', '-')}-{which}"; return little[which].ask([*(blind[which] if how == "one open" else []), *liar, how, mark_of(how, which), kept, *base.HOLDS], cache)
         with concurrent.futures.ThreadPoolExecutor(10) as pool:
             # The same way without a lie has to end just like the real one, or else somebody "notices" only that the kept answers don't fit
             for which, mark in zip(ALL, pool.map(lambda which: lied(("honest", which)), ALL)):
@@ -79,7 +81,8 @@ class Self:
             for (how, which), mark in zip(jobs, pool.map(lied, jobs)):
                 if not os.path.exists(mark_of(how, which)): untold.append(f"{how} in `{which}`"); continue  # there was nothing to lie about, such as an example where nothing is a mistake
                 told[how].append(which); count[which] += 1; seen = honest[which]
-                if not ({*mark.wrong} - {*seen.wrong} or {*mark.blind} - {*seen.blind} or {*mark.few} - {*seen.few}): wrong.append(f"`{which}` doesn't notice a `holds` that lies like this: {how}")
+                gone = [what for what in mark.blind if what in seen.blind and not mark.counted.get(what) and seen.counted.get(what)]  # the real one knows too little of it as well, and the liar nothing at all
+                if not ({*mark.wrong} - {*seen.wrong} or {*mark.blind} - {*seen.blind} or {*mark.few} - {*seen.few} or gone): wrong.append(f"`{which}` doesn't notice a `holds` that lies like this: {how}")
         took("all lies are told"); wrong += [f"nobody ever told this lie, so nobody knows whether it's noticed: {how}" for how in NOTICES if not told[how]] + [f"`{which}` heard only {count[which]} lies" for which in ALL if count[which] < 6]
         if wrong: raise base.Wrong("\n".join([*wrong, "It can't see what it has to see, so whatever it says about `holds` means nothing"]))
         return {"noticed": sum(count.values()), "jobs": len(jobs), "told": len(told), "untold": untold}
@@ -88,9 +91,9 @@ class Self:
 class Part(base.Part):
     name = "self"
     def units(self): return ["once"]
-    def make(self, unit, top, say=lambda text: None): return Self(self.language, self.whose, self.seed, top, say)
+    def make(self, unit, top, say=lambda text: None): return Self(self.language, self.whose, SEED, top, say)
     def mark(self, tally, is_small=False):
         mark = judge.Mark("the kit itself", is_small); mark.least("lies noticed", tally["noticed"], len([one for all_ in NOTICES.values() for one in all_]) * 3 // 4); mark.least("kinds of lies", tally["told"], len(NOTICES)); mark.lines = [f"nothing to lie about: {', '.join(tally['untold'])}"] * bool(tally["untold"]); return mark
 
 
-EVERY = {"self": Part, **PARTS}
+EVERY = {"self": Part, "words": words.Part, **PARTS}

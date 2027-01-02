@@ -23,6 +23,8 @@ pub struct Options {
     left: Vec<String>,
     /// From `SAYS`, one by one, and for which word. The last one counts.
     says: Vec<(&'static str, String)>,
+    /// The project compiles it with another compiler than the one of this machine: `musl-gcc`, `aarch64-linux-gnu-gcc`, or one that lies somewhere else. That one may have another library, and nobody runs it here to ask.
+    pub is_foreign: bool,
 }
 
 /// What `read` has made of it. Nobody has to look at it again, and nobody can: `-load` means something else behind `-Xclang`, and here that's no longer to be seen.
@@ -196,6 +198,21 @@ pub fn is_compiler(word: &str) -> bool {
     let name = word.rsplit('/').next().unwrap_or(word);
     let plain = name.trim_end_matches(|one: char| one.is_ascii_digit() || one == '.').trim_end_matches('-');
     !word.starts_with(['-', '@']) && (matches!(name, "c89" | "c90" | "c99" | "c11" | "c17" | "c23") || matches!(plain.rsplit('-').next(), Some("cc" | "gcc" | "clang" | "icx" | "tcc")))
+}
+
+/// Does this command take a compiler that isn't this machine's own? `words`: with the compiler.
+pub fn is_foreign(words: &[String]) -> bool {
+    let clean = |one: &str| one.trim_start_matches(['@', '-', '+']).rsplit(')').next().unwrap_or("").to_string();
+    let Some(at) = words.iter().position(|one| is_compiler(&clean(one))) else { return words.iter().any(|one| !one.starts_with(['-', '@', '$'])) };
+    let word = clean(&words[at]);
+    let (folder, name) = word.rsplit_once('/').unwrap_or(("", &word));
+    let name = name.trim_end_matches(|one: char| one.is_ascii_digit() || one == '.').trim_end_matches('-');
+    let (system, name) = name.rsplit_once('-').unwrap_or(("", name));
+    let is_here = ["", "/bin", "/usr/bin", "/usr/local/bin", "/usr/lib/ccache"].contains(&folder) || folder.starts_with("/usr/lib/llvm-");
+    let is_own = ["", "x86_64-linux-gnu", "x86_64-pc-linux-gnu", "x86_64-redhat-linux", "x86_64-suse-linux"].contains(&system) && matches!(name, "cc" | "gcc" | "clang" | "c" | "");
+    // `zig cc`
+    let has_other = words[..at].iter().any(|one| !is_in_front(one) && !one.contains(['=', '$']) && !one.starts_with('-') && one.chars().any(char::is_alphabetic));
+    !is_here || !is_own || has_other
 }
 
 /// These stand in front of a compiler, and have options of their own.
@@ -392,6 +409,10 @@ impl Options {
         read(words, folder).into_iter().collect()
     }
 
+    pub fn foreign(self, is_foreign: bool) -> Options {
+        Options { is_foreign, ..self }
+    }
+
     pub fn words(&self) -> &[String] {
         &self.words
     }
@@ -548,7 +569,9 @@ mod tests {
             "-ftrivial-auto-var-init=" => "zero",
             "-fvisibility=" => "hidden",
             "-fgnuc-version=" => "4.2",
-            "-march=" | "-mtune=" | "-mcpu=" => "native",
+            // And not `native`: clang warns about what some processors can and can't do together, and then it hangs on the machine whether this is red
+            "-march=" | "-mcpu=" => "x86-64",
+            "-mtune=" => "generic",
             "-mabi=" => "sysv",
             "-mcmodel=" => "large",
             "-mfpmath=" => "sse",

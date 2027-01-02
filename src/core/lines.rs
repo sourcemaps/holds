@@ -180,7 +180,7 @@ pub fn is_meant(said: &str, inputs: Option<&[&str]>, is_behind: bool) -> bool {
         return true;
     }
     // `use nothing`, `uses nothign`, `give Some(3)`, `nothing`
-    let needs = || Needs(u32::MAX).words().chain(["nothing"]);
+    let needs = || Needs::ALL.words().chain(["nothing"]);
     let is_need = |one: &String| needs().any(|need| need == one || need[..1] == one[..one.chars().next().map_or(0, char::len_utf8)] && typos(one, need) <= 1 + need.len() / 7);
     let is_exact = |one: &String| needs().any(|need| need == one);
     let is_list = |all: &[String]| all.iter().any(is_need) && all.iter().all(|one| is_need(one) || ["and", "or", "no", "only"].contains(&one.as_str()));
@@ -235,8 +235,8 @@ fn uses(said: &str) -> Result<Needs, String> {
     }
     let mut all = Needs::NOTHING;
     for word in said.split(',').map(str::trim) {
-        let near = Needs(u32::MAX).words().chain(["nothing"]).find(|one| typos(word, one) <= 1 + one.len() / 7);
-        let known: Vec<&str> = Needs(u32::MAX).words().collect();
+        let near = Needs::ALL.words().chain(["nothing"]).find(|one| typos(word, one) <= 1 + one.len() / 7);
+        let known: Vec<&str> = Needs::ALL.words().collect();
         all |= Needs::word(word).ok_or_else(|| match (word, near) {
             ("nothing", _) => "says `nothing` and something else at once".to_string(),
             (_, Some(near)) => format!("says `{word}`, which is no word for a need. Is it `{near}`?"),
@@ -251,6 +251,7 @@ fn uses(said: &str) -> Result<Needs, String> {
 pub fn ranges(pattern: &Pattern) -> Option<Vec<(i128, i128)>> {
     let number = |one: &Bound| match one {
         Bound::Whole(minus, much, kind) if kind.is_empty() => i128::try_from(*much).ok().filter(|much| *much < i128::MAX).map(|much| if *minus { -much } else { much }),
+        // any other: then its own condition gets asked
         _ => None,
     };
     Some(match pattern {
@@ -261,6 +262,7 @@ pub fn ranges(pattern: &Pattern) -> Option<Vec<(i128, i128)>> {
             vec![(low, high)]
         }
         Pattern::Or(all) => all.iter().map(ranges).collect::<Option<Vec<_>>>()?.concat(),
+        // any other: then its own condition gets asked
         _ => return None,
     })
 }

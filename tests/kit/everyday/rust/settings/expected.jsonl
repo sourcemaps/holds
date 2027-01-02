@@ -1,0 +1,13 @@
+{"file": "src/lib.rs", "function": "noted", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/lib.rs", "function": "quietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/lib.rs", "function": "cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "cut_far", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "by_the_build", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/lib.rs", "function": "from_the_build", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/lib.rs", "function": "in_the_table", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "in_the_table_far", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "from_a_text", "needs": [], "open": false, "types": "ok"}
+{"file": "src/lib.rs", "function": "from_a_text_wrong", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/lib.rs", "function": "in_a_pair", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "examples/show.rs", "function": "shown", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "examples/show.rs", "function": "kept", "needs": [], "open": false, "promise": "kept"}

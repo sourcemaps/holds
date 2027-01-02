@@ -3,15 +3,17 @@ takes the next one until its time is up. In the end somebody judges them togethe
 
 What's in the folder only counts if it's about the very same thing: the same kit, the same `holds`, the same seed, the same sizes. And each unit has to be there that this kit would do now: what's missing is never fine."""
 import contextlib, json, os, time
-import base
+import base, words
 
+BESIDE = {"cards", "card.py", "taken.py", "enough.py"}  # what only measures the kit changes nothing about a run, and neither do its texts or the numbers that only the marks at the end read
 GONE = 900  # a unit that somebody has taken so many seconds ago without a result is up for grabs: whoever had it was killed
 
 
+OWN = {"lang": ".py", "cases": "", "everyday": ""}  # each language has its own in these, and what belongs to another one changes nothing about a run
 def about(language, name, seed, sizes):
     """What all of this is about."""
-    whole = base.HOLDS[0]; beside = os.path.join(os.path.dirname(os.path.realpath(whole)), "libz3.so")
-    return {"language": name, "seed": seed, "sizes": sizes, "kit": base.mark_of([base.HERE, *[f"{base.ROOT}/{one}" for one in language.EVERYDAY]]), "holds": base.mark_of([os.path.realpath(one) for one in (whole, beside) if os.path.exists(one)])}
+    whole = [os.path.realpath(one) for one in base.HOLDS if os.path.isfile(one)]; beside = [os.path.join(os.path.dirname(one), "libz3.so") for one in whole] + [os.path.realpath(words.TRIAL)]
+    return {"language": name, "seed": seed, "sizes": sizes, "kit": base.mark_of([*[f"{base.HERE}/{one}" for one in sorted(os.listdir(base.HERE)) if one not in base.LEFT | BESIDE | {*OWN} and not one.endswith(".md")], *[own for one, ending in OWN.items() if os.path.exists(own := f"{base.HERE}/{one}/{name}{ending}")], *[f"{base.ROOT}/{one}" for one in language.EVERYDAY]]), "holds": base.mark_of([one for one in [*whole, *beside] if os.path.exists(one)])}
 
 
 def seed_of(path, usual=None):
@@ -26,9 +28,10 @@ def seed_of(path, usual=None):
 
 
 class Folder:
-    def __init__(self, path, what, all_):
-        """`all_`: each part with its units."""
-        self.path, self.what, self.all = path, what, [(part, unit) for part, units in all_ for unit in units]; self.taken = None
+    def __init__(self, path, what, all_, only=()):
+        """`all_`: each part with its units. `only`: the parts that matter now, if it isn't all of them."""
+        self.path, self.what, self.all, self.only = path, what, [(part, unit) for part, units in all_ for unit in units], only; self.taken = None
+    def now(self): return [(part, unit) for part, unit in self.all if not self.only or part in self.only]
     def file(self, part, unit, ending): return f"{self.path}/{part}-{''.join(one if one.isalnum() else '_' for one in unit)}{ending}"
     def begin(self):
         """The first one writes down what it's about, and the others have to mean the same."""
@@ -40,7 +43,7 @@ class Folder:
         if bad := [one for one in self.what if other.get(one) != self.what[one]]: raise base.Wrong(f"{where} is about another {' and another '.join(bad)}: {[other.get(one) for one in bad]} and not {[self.what[one] for one in bad]}")
     def take(self):
         """The next unit that nobody has, or None."""
-        for part, unit in self.all:
+        for part, unit in self.now():
             mine = self.file(part, unit, ".taken")
             if os.path.exists(self.file(part, unit, ".json")): continue
             try:
@@ -54,14 +57,14 @@ class Folder:
         if self.taken and os.path.exists(self.taken): os.remove(self.taken)
         self.taken = None
     def put(self, part, unit, tally, took): path = self.file(part, unit, ".json"); open(path + ".new", "w").write(json.dumps({"about": self.what, "part": part, "unit": unit, "took": took, "tally": tally}, ensure_ascii=False)); os.replace(path + ".new", path); self.give_back()
-    def left(self): return [f"{part} {unit}" for part, unit in self.all if not os.path.exists(self.file(part, unit, ".json"))]
+    def left(self): return [f"{part} {unit}" for part, unit in self.now() if not os.path.exists(self.file(part, unit, ".json"))]
     def tallies(self):
         """{part: all its tallies together}. Only if they're all there, and all about the same."""
         if not os.path.exists(self.path + "/about.json"): raise base.Wrong(f"there's no long run in {self.path}")
         self.same(json.load(open(self.path + "/about.json")), "this folder")
-        if left := self.left(): raise base.Wrong(f"{len(left)} of {len(self.all)} units aren't done yet, such as {', '.join(left[:5])}")
+        if left := self.left(): raise base.Wrong(f"{len(left)} of {len(self.now())} units aren't done yet, such as {', '.join(left[:5])}")
         found, took = {}, {}
-        for part, unit in self.all:
+        for part, unit in self.now():
             one = json.load(open(self.file(part, unit, ".json"))); self.same(one["about"], f"what's written down for {part} {unit}")
             if (one["part"], one["unit"]) != (part, unit): raise base.Wrong(f"what's written down for {part} {unit} is about {one['part']} {one['unit']}")
             if "bad" in one["tally"]: raise base.Wrong(f"{part} {unit}: {one['tally']['bad']}")
@@ -80,4 +83,4 @@ def own_rules(top):
     def moved(one, here): os.replace(one.file("a", "2", ".json"), one.file("a", "1", ".json")); one.put("a", "2", {"n": 1}, 1)
     def other(one, here): one.what = {"language": "a", "seed": 2}
     def foreign(one, here): one.what = {"language": "a", "seed": 2}; one.put("a", "2", {"n": 1}, 1); one.what = {"language": "a", "seed": 1}
-    return bad(lambda one, here: None, None) + bad(lambda one, here: os.remove(one.file("a", "2", ".json")), "a unit is missing") + bad(moved, "one unit twice") + bad(other, "another seed") + bad(foreign, "one unit has another seed") + bad(lambda one, here: one.all.append(("b", "1")), "a part is missing")
+    return bad(lambda one, here: None, None) + bad(lambda one, here: os.remove(one.file("a", "2", ".json")), "a unit is missing") + bad(moved, "one unit twice") + bad(other, "another seed") + bad(foreign, "one unit has another seed") + bad(lambda one, here: one.all.append(("b", "1")), "a part is missing") + bad(lambda one, here: (one.all.append(("b", "1")), setattr(one, "only", ("a",))), None)

@@ -8,14 +8,14 @@
 use super::ask::{Checks, MOST_TRIES};
 use super::check::in_parallel;
 use super::form::{End, Global, Is, Jump, Kind, Reg, SymId, Symbol, Text, Unit, Val, What, Who};
-use super::memory::{Atom, GLOBAL, Memory, Obj, Object, Rest};
+use super::memory::{Atom, Memory, Obj, Object, Rest};
 use super::needs::{vals_at_end, vals_of, written};
 use super::program::{Fun, Glob, Program, Start, Target, function, global, names_in};
 use super::view::{View, World};
 use super::rules::{Book, mentions};
 use super::run::{Again, Machine, Outcome, Path, Plan};
 use super::work;
-use crate::lang::Does;
+use super::look::Does;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ pub fn run(program: &mut Program) {
     let units = program.units();
     let firsts: Vec<Fun> = units.iter().enumerate().flat_map(|(at, unit)| unit.begins.iter().map(move |one| (at as u32, *one))).filter_map(|(unit, name)| match program.target(unit, name) {
         Target::Fun(one) => Some(one),
-        _ => None,
+        Target::Glob(_) | Target::Outside => None,
     }).collect();
     if firsts.is_empty() {
         return;
@@ -131,12 +131,12 @@ fn uses(program: &Program, unit: &Unit, one: Fun) -> Vec<(Glob, bool)> {
     let name = |leads: &FxHashMap<Reg, SymId>, val: &Val| match val {
         Val::Sym(name, _) => Some(*name),
         Val::Reg(reg) => leads.get(reg).copied(),
-        _ => None,
+        Val::Num(..) | Val::Float(..) | Val::Many(_) | Val::Undefined(_) | Val::Unknown(..) => None,
     };
     // Until there's no new one, because blocks can stand in any order
     while steps().fold(false, |is_new, step| match &step.what {
         What::Move { to, from, by, .. } if by.is_empty() && !leads.contains_key(to) => name(&leads, from).is_some_and(|name| leads.insert(*to, name).is_none()) | is_new,
-        _ => is_new,
+        What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. } => is_new,
     }) {}
     let mut found = vec![];
     let mut see = |val: &Val, is_written: bool| {
@@ -152,7 +152,7 @@ fn uses(program: &Program, unit: &Unit, one: Fun) -> Vec<(Glob, bool)> {
                 see(val, false);
                 see(at, true);
             }
-            what => vals_of(what, &mut |val| see(val, false)),
+            what @ (What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. }) => vals_of(what, &mut |val| see(val, false)),
         }
     }
     function(unit, one).blocks.iter().for_each(|one| vals_at_end(&one.end, &mut |val| see(val, false)));
@@ -283,28 +283,25 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
         left.links.push(None);
         let object = memory.peek(*obj)?;
         left.unit.globals.push(Global {
-            symbol: at as SymId, size: machine.terms.value(object.size)? as u64, align: object.align, parts: vec![], is_constant: true, may_get_code: false, place: Default::default(),
+            symbol: SymId::new(at), size: machine.terms.value(object.size)? as u64, align: object.align, parts: vec![], is_constant: true, may_get_code: false, place: Default::default(),
         });
     }
     // What was only fetched for this has to be fetched again by its name
-    let for_all = |name: &Text, one: Target| match one {
-        _ if !machine.eyes.is_fetched(one) => Some(one),
-        _ => machine.eyes.is_fetched_as(name, one).then_some(Target::Outside),
-    };
+    let for_all = |name: &Text, one: Target| if machine.eyes.is_fetched(one) { machine.eyes.is_fetched_as(name, one).then_some(Target::Outside) } else { Some(one) };
     for (at, obj) in all.iter().enumerate() {
         let mut parts = vec![];
         for piece in &memory.peek(*obj)?.pieces {
             let mut link = |name, target| {
                 left.unit.symbols.push(Symbol { name, is: Is::Elsewhere, is_private: true });
                 left.links.push(Some(target));
-                left.unit.symbols.len() as SymId - 1
+                SymId::new(left.unit.symbols.len() - 1)
             };
             let (val, kind) = match piece.val {
                 Atom::Num(one) => (Val::Num(machine.terms.value(one)?, piece.size as u8 * 8), Kind::Num(piece.size as u8 * 8)),
                 Atom::Ptr(to, far) => {
                     let far = machine.terms.value(far)? as i64;
                     let name = match all.iter().position(|one| *one == to) {
-                        Some(at) => at as SymId,
+                        Some(at) => SymId::new(at),
                         None => {
                             let one = *others.get(&to)?;
                             let name = machine.eyes.global(one).name().clone();
@@ -318,6 +315,7 @@ fn look_at(program: &Program, machine: &Machine, memory: &Memory, first: Fun, ow
                     let code = &machine.codes[one as usize];
                     (Val::Sym(link(code.name.clone(), for_all(&code.name, code.target)?), 0), Kind::Address)
                 }
+                // any other: then nobody takes for granted what the start has left
                 _ => return None,
             };
             parts.push((piece.at, val, kind));
@@ -341,11 +339,12 @@ fn leads(machine: &Machine, memory: &Memory, obj: Obj) -> Option<Vec<Obj>> {
             Atom::Num(one) if piece.size <= 16 => _ = machine.terms.value(one)?,
             Atom::Ptr(to, far) => {
                 machine.terms.value(far)?;
-                if to < GLOBAL {
+                if !to.is_global() {
                     found.push(to);
                 }
             }
             Atom::Code(_) => {}
+            // any other: then nobody takes for granted what the start has left
             _ => return None,
         }
     }
@@ -415,7 +414,7 @@ impl Flow<'_> {
                 }
                 // It may do anything, also with everything that it could name
                 if function.blocks.iter().flat_map(|one| &one.steps).any(|one| matches!(one.what, What::Unknown { is_harmless: false, .. })) {
-                    let is_seen = |one: &&Glob| one.0 == at || !self.units[one.0 as usize].symbols[global(&self.units[one.0 as usize], **one).symbol as usize].is_private;
+                    let is_seen = |one: &&Glob| one.0 == at || !self.units[one.0 as usize].symbols[global(&self.units[one.0 as usize], **one).symbol.at()].is_private;
                     self.spoiled.add(&self.owner.keys().filter(is_seen).map(|one| (*one, false)).collect::<Vec<_>>(), "something here may do anything", one);
                 }
             }
@@ -427,7 +426,7 @@ impl Flow<'_> {
 
     fn val(&self, fun: Fun, from: &[From], val: &Val) -> From {
         match val {
-            Val::Reg(one) => from[*one as usize].clone(),
+            Val::Reg(one) => from[one.at()].clone(),
             Val::Many(all) => all.iter().fold(vec![], |mut sum, one| {
                 add(&mut sum, &self.val(fun, from, one));
                 sum
@@ -435,9 +434,9 @@ impl Flow<'_> {
             // What a start does with its own globals gets seen when it runs
             Val::Sym(name, _) => match self.program.target(fun.0, *name) {
                 Target::Glob(one) if self.owner.get(&one).is_some_and(|owner| *owner != fun) => vec![(one, false)],
-                _ => vec![],
+                Target::Fun(_) | Target::Glob(_) | Target::Outside => vec![],
             },
-            _ => vec![],
+            Val::Num(..) | Val::Float(..) | Val::Undefined(_) | Val::Unknown(..) => vec![],
         }
     }
 
@@ -446,17 +445,17 @@ impl Flow<'_> {
         let function = function(&units[fun.0 as usize], fun);
         let mut from: Vec<From> = vec![vec![]; function.registers as usize];
         for ((reg, _), gets) in std::iter::zip(&function.params, self.gets.get(&fun).into_iter().flatten()) {
-            from[*reg as usize] = gets.clone();
+            from[reg.at()] = gets.clone();
         }
         let mut has_changed = true;
         while std::mem::take(&mut has_changed) {
             for block in &function.blocks {
                 for step in &block.steps {
                     if let Some((to, more)) = self.step(fun, &from, &step.what) {
-                        has_changed |= add(&mut from[to as usize], &more);
+                        has_changed |= add(&mut from[to.at()], &more);
                     }
                 }
-                let mut jumps: Vec<&Jump> = block.steps.iter().filter_map(|one| if let What::Call { if_crash, .. } = &one.what { if_crash.as_ref() } else { None }).collect();
+                let mut jumps: Vec<&Jump> = block.steps.iter().filter_map(|one| one.what.if_crash()).collect();
                 match &block.end {
                     End::Goto(jump) => jumps.push(jump),
                     End::If { yes, no, .. } => jumps.extend([yes, no]),
@@ -473,9 +472,9 @@ impl Flow<'_> {
                     End::Give(None) | End::Crash(..) | End::Never => {}
                 }
                 for jump in jumps {
-                    for ((to, _), val) in std::iter::zip(&function.blocks[jump.to as usize].params, &jump.with) {
+                    for ((to, _), val) in std::iter::zip(&function.blocks[jump.to.at()].params, &jump.with) {
                         let more = self.val(fun, &from, val);
-                        has_changed |= add(&mut from[*to as usize], &more);
+                        has_changed |= add(&mut from[to.at()], &more);
                     }
                 }
             }
@@ -516,7 +515,7 @@ impl Flow<'_> {
                 return None;
             }
             What::Compare { .. } | What::FloatCompare { .. } | What::Assume { .. } | What::Unknown { .. } | What::Room { .. } => return None,
-            _ => {
+            What::Math { .. } | What::FloatMath { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Move { .. } => {
                 vals_of(what, &mut |val| _ = add(&mut all, &self.val(fun, from, val)));
                 return written(what).map(|to| (to, all));
             }
@@ -530,6 +529,6 @@ pub fn may_lead(kind: &Kind) -> bool {
     match kind {
         Kind::Address => true,
         Kind::Many(all, _) => all.iter().any(|one| may_lead(&one.1)),
-        _ => false,
+        Kind::Nothing | Kind::Num(_) | Kind::Float(_) => false,
     }
 }

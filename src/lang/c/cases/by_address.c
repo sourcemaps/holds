@@ -16,5 +16,5 @@ int check_state(void) { int before = state[1]; srandom(1); return state[1] != be
 static pthread_key_t key;
 static void drop(void *p) { puts("drop"); }
 void setup_key(void) { int (*make)(pthread_key_t *, void (*)(void *)) = pthread_key_create; make(&key, drop); pthread_setspecific(key, &key); }
-// holds: uses threads
+// holds: uses threads, exit
 void bye(void) { pthread_exit(0); } //= open

@@ -1,5 +1,6 @@
 //! Compiles one crate to LLVM IR with the project's own `rustc`, unless nothing has changed since the last time.
 
+use super::origin::ask_early;
 use super::plan::{Call, Kept, Plan, hash, reads_left_out, stem_of};
 use super::watch::{Watched, tool};
 use crate::core::saved::{keep_text, kept_text};
@@ -9,6 +10,7 @@ use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -38,7 +40,7 @@ pub struct How<'a> {
 
 #[derive(Clone, Default)]
 pub struct Made {
-    /// Where the pieces of LLVM IR are.
+    /// Where the pieces of LLVM IR are. If somebody has read them all and packed them, it's only one file, see `is_packed`.
     pub units: Vec<PathBuf>,
     pub mir: PathBuf,
     /// Everything that was read for it.
@@ -289,10 +291,11 @@ impl How<'_> {
 
     fn run_with(&self, used: &FxHashMap<String, PathBuf>, is_whole: bool) -> Result<Made, Vec<Said>> {
         let ir = self.kept.join("ir");
+        self.kept.used.lock().unwrap_or_else(PoisonError::into_inner).insert(self.name());
         let file = |end: &str| ir.join(self.name() + end);
         let (folder, list, said, key) = (file(""), file(".d"), file(".said"), file(".key"));
         let units = || {
-            let mut units: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| one.extension().is_some_and(|one| one == "ll")).collect();
+            let mut units: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|one| one.path()).filter(|one| is_packed(one) || is_folded(one) || one.extension().is_some_and(|one| one == "ll")).collect();
             units.sort();
             units
         };
@@ -306,7 +309,6 @@ impl How<'_> {
         let for_others = for_others(self.kept, self.call, self.is_debug);
         // What the compiler finds now may be something else when it's done
         let now = self.key(used);
-        let stamps = |all: &[PathBuf]| all.iter().map(|one| format!("{} {}\n", stamp(one), one.display())).collect::<String>();
         let with_sources = |all: &[PathBuf]| now.clone() + &stamps(all);
         // What has come out. If some of that is only there halfway, or somebody has changed it, it has to be made again
         let made_now = || stamps(&[units(), vec![list.clone(), said.clone(), file(".mir"), for_others.clone()]].concat());
@@ -339,6 +341,9 @@ impl How<'_> {
             self.make_whole(&mut args, &folder);
         }
         let _ = std::fs::write(folder.join(AGAIN), args.join("\0"));
+        if self.call.is_ours {
+            unfold(&saved);
+        }
         let mut emit = format!("--emit=llvm-ir,dep-info={}", list.display());
         if self.call.is_used && !self.call.is_linked {
             emit += &format!(",metadata={}", for_others.display());
@@ -379,7 +384,14 @@ impl How<'_> {
             output(&mut command)
         };
         let mut is_unlocked = self.call.is_ours && !asks_for_features && !NO_THREADS.load(Ordering::Relaxed);
-        let mut out = run(is_unlocked, is_unlocked && is_first)?;
+        let is_over = AtomicBool::new(false);
+        let mut out = std::thread::scope(|scope| {
+            let early = self.call.is_ours.then(|| scope.spawn(|| ask_early(self, &is_over)));
+            let out = run(is_unlocked, is_unlocked && is_first);
+            is_over.store(!out.as_ref().is_ok_and(|one| one.status.success()), Ordering::Relaxed);
+            early.map(|one| one.join());
+            out
+        })?;
         if is_unlocked && !out.status.success() && ["-Z", "threads", "internal compiler error"].iter().any(|one| String::from_utf8_lossy(&out.stderr).contains(one)) {
             NO_THREADS.store(true, Ordering::Relaxed);
             is_unlocked = false;
@@ -490,6 +502,136 @@ impl How<'_> {
         args.push(format!("-Ccodegen-units={}", if self.call.is_ours { 64 } else { 16 }));
         args
     }
+}
+
+/// The file for everything that's in the pieces of a crate. Nobody works on these, so nobody needs the compiler's text a second time, and that takes twenty times as much room.
+const PACKED: &str = "pieces";
+
+pub fn is_packed(file: &Path) -> bool {
+    file.file_name().is_some_and(|one| one == PACKED)
+}
+
+/// Puts this in the place of what the compiler has written for a crate, and the next call finds only that. Gives the new file. If anything goes wrong on the way, what's left there doesn't fit its `.key` any more, and the
+/// crate gets compiled once more.
+pub fn pack(made: &Made, bytes: &[u8]) -> Option<PathBuf> {
+    let folder = made.units.first()?.parent()?;
+    let beside = |end: &str| folder.with_file_name(format!("{}{end}", folder.file_name().unwrap_or_default().to_string_lossy()));
+    let key = beside(".key");
+    let text = made_text(&key);
+    // Somebody has changed a source while it was compiled, or one of these files. Then it isn't kept at all
+    let (head, old_out) = text.split_once(OUT)?;
+    let out = |units: &[PathBuf]| stamps(&[units, &[beside(".d"), beside(".said"), made.mir.clone(), made.for_others.clone()]].concat());
+    if old_out != out(&made.units) {
+        return None;
+    }
+    let (new, file) = (folder.join("new"), folder.join(PACKED));
+    std::fs::write(&new, bytes).ok()?;
+    made.units.iter().for_each(|one| _ = std::fs::remove_file(one));
+    std::fs::rename(&new, &file).ok()?;
+    std::fs::write(&key, [head, OUT, &out(std::slice::from_ref(&file))].concat()).ok()?;
+    Some(file)
+}
+
+/// The compiler's text for one piece of our own, packed by `fold`.
+const FOLDED: &str = "zst";
+
+pub fn is_folded(file: &Path) -> bool {
+    file.extension().is_some_and(|one| one == FOLDED)
+}
+
+/// Packs the text of a crate of the project once it has been read. The compiler keeps the same files under other names in `inc` and wants them back for the next build, see `unfold`. It's as with `pack`: whatever goes wrong, the
+/// crate gets compiled once more.
+pub fn fold(made: &Made) -> Option<()> {
+    let folder = made.units.first()?.parent()?;
+    let name = folder.file_name()?.to_string_lossy();
+    let beside = |end: &str| folder.with_file_name(format!("{name}{end}"));
+    let (key, saved) = (beside(".key"), folder.parent()?.with_file_name("inc").join(&*name));
+    let text = made_text(&key);
+    let (head, old_out) = text.split_once(OUT)?;
+    let out = |units: &[PathBuf]| stamps(&[units, &[beside(".d"), beside(".said"), made.mir.clone(), made.for_others.clone()]].concat());
+    if made.units.iter().any(|one| is_folded(one)) || old_out != out(&made.units) {
+        return None;
+    }
+    let texts = files_in_sessions(&saved).into_iter().filter(|one| one.extension().is_some_and(|one| one == "ll"));
+    let folded = crate::core::check::in_parallel(&by_file(made.units.iter().cloned().chain(texts)), |names| {
+        let mut packer = zstd::bulk::Compressor::new(1).ok()?;
+        packer.include_checksum(true).ok()?;
+        let bytes = packer.compress(&walk::read_up_to(&names[0], MADE).ok()?).ok()?;
+        write_all(&names.iter().map(|one| folded_name(one)).collect::<Vec<_>>(), &bytes)?;
+        names.iter().try_for_each(|one| std::fs::remove_file(one).ok())
+    });
+    folded.into_iter().collect::<Option<()>>()?;
+    let folded: Vec<PathBuf> = made.units.iter().map(|one| folded_name(one)).collect();
+    std::fs::write(&key, [head, OUT, &out(&folded)].concat()).ok()
+}
+
+/// By what they really are. The same text has a name among what has come out, one in what the compiler has saved this time, and if nobody has changed that piece, also one in what it had saved before.
+fn by_file(all: impl Iterator<Item = PathBuf>) -> Vec<Vec<PathBuf>> {
+    let (mut found, mut places): (Vec<Vec<PathBuf>>, FxHashMap<(u64, u64), usize>) = (vec![], FxHashMap::default());
+    for one in all {
+        let Some(about) = std::fs::symlink_metadata(&one).ok().filter(|one| one.is_file()) else { continue };
+        let at = *places.entry((about.dev(), about.ino())).or_insert_with(|| {
+            found.push(vec![]);
+            found.len() - 1
+        });
+        found[at].push(one);
+    }
+    found
+}
+
+/// One file with all of these names.
+fn write_all(names: &[PathBuf], bytes: &[u8]) -> Option<()> {
+    names.iter().for_each(|one| _ = std::fs::remove_file(one));
+    std::fs::write(&names[0], bytes).ok()?;
+    // Some disks only know one name for each
+    names[1..].iter().try_for_each(|one| std::fs::hard_link(&names[0], one).or_else(|_| std::fs::write(one, bytes)).ok())
+}
+
+fn folded_name(one: &Path) -> PathBuf {
+    let mut name = one.as_os_str().to_owned();
+    name.push(".");
+    name.push(FOLDED);
+    name.into()
+}
+
+/// The text of a piece, whether it's packed or not. Each crate of the project gets read twice in a run, and `fold` comes in between: then it's there under the other name.
+pub fn piece_text(file: &Path) -> Option<Vec<u8>> {
+    let folded = |file: &Path| zstd::stream::decode_all(&walk::read_up_to(file, MADE).ok()?[..]).ok();
+    if is_folded(file) {
+        return folded(file);
+    }
+    match walk::read_up_to(file, MADE) {
+        Ok(text) => Some(text),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => folded(&folded_name(file)),
+        Err(_) => None,
+    }
+}
+
+/// Everything that the compiler has saved for itself lies in folders two below this one: one for each crate, and in there one for each time.
+fn files_in_sessions(saved: &Path) -> Vec<PathBuf> {
+    let below = |one: PathBuf| std::fs::read_dir(one).into_iter().flatten().flatten().map(|one| one.path()).collect::<Vec<_>>();
+    below(saved.into()).into_iter().flat_map(below).flat_map(below).collect()
+}
+
+/// Gives the compiler back what `fold` has packed there. If one of them is damaged, it goes, and then the compiler makes that piece again by itself.
+fn unfold(saved: &Path) {
+    crate::core::check::in_parallel(&by_file(files_in_sessions(saved).into_iter().filter(|one| is_folded(one))), |names| {
+        let texts: Vec<PathBuf> = names.iter().map(|one| one.with_extension("")).collect();
+        // Half of a text, because the disk is full, would be a piece with fewer functions in it
+        if piece_text(&names[0]).and_then(|all| write_all(&texts, &all)).is_none() {
+            texts.iter().for_each(|one| _ = std::fs::remove_file(one));
+        }
+        names.iter().for_each(|one| _ = std::fs::remove_file(one));
+    });
+}
+
+/// Then the crate gets compiled once more the next time. `file`: one of its pieces.
+pub fn forget(file: &Path) {
+    let _ = std::fs::remove_file(file);
+}
+
+fn stamps(all: &[PathBuf]) -> String {
+    all.iter().map(|one| format!("{} {}\n", stamp(one), one.display())).collect()
 }
 
 fn whole(library: &Path, folder: &Path) -> PathBuf {

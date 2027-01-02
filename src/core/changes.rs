@@ -3,10 +3,10 @@
 
 use super::answer::Answer;
 use super::check::{answers_with, in_parallel};
-use super::form::{Unit, Unread};
+use super::form::{Text, Unit, Unread};
 use super::saved::Saved;
 use super::words::Needs;
-use crate::lang::{Bodies, Calls, Does, Look, Outside, Passing};
+use super::look::{Bodies, Calls, Does, Look, Outside, Passing};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -107,6 +107,20 @@ fn a_body_that_is_also_described() {
     matters("a described body", &program(1), &program(2));
 }
 
+/// A proof has gone through a body and seen nothing in there. Then a list says something about it, or another thing.
+#[test]
+fn what_a_list_says() {
+    let program = |word: &str| {
+        // Nobody gets there, but only a proof sees that. And what `f` needs by its words is the same with each of the lists
+        let mut look = look("fn more() = 1\nfn f(a: number) uses nothing = if a % 1000 == 1077 then print() else more()");
+        unit(&mut look).functions[0].is_ours = false;
+        look.functions.remove(0);
+        look.listed = Arc::new([("more".into(), Needs::word(word).unwrap_or_default())].into_iter().collect());
+        look
+    };
+    matters("a list", &program(""), &program("prints"));
+}
+
 /// If a start gets to a global, nobody knows what's in there at the beginning.
 #[test]
 fn what_a_start_gets_to() {
@@ -145,6 +159,37 @@ fn what_gets_fetched() {
         lines(&program(1, has_mark), &mut Saved::open(folder.0.clone()));
         assert_eq!(count(&folder.0), kept, "{has_mark}");
     }
+}
+
+/// What others can fetch is nothing that this proof leans on.
+#[test]
+fn what_others_fetch() {
+    struct ByName(u32, u64);
+    impl Bodies for ByName {
+        fn find(&self, name: &str) -> Option<Arc<Unit>> {
+            Library { gives: self.0, has_mark: true }.find(name).filter(|_| name == "more")
+        }
+
+        fn mark(&self) -> Option<u64> {
+            Some(1)
+        }
+
+        fn besides(&self) -> Option<Vec<(Text, u64)>> {
+            Some(vec![("more".into(), u64::from(self.0)), ("less".into(), self.1)])
+        }
+    }
+    let program = |gives, others| {
+        let mut look = look("fn f() -> 1..1 = more()");
+        look.bodies = Some(Arc::new(ByName(gives, others)));
+        look
+    };
+    matters("a fetched body", &program(1, 1), &program(2, 1));
+    let folder = folder();
+    let kept = [(1, 1), (1, 2), (2, 2)].map(|one| {
+        lines(&program(one.0, one.1), &mut Saved::open(folder.0.clone()));
+        count(&folder.0)
+    });
+    assert_eq!(kept, [1, 1, 2]);
 }
 
 /// It calls itself, so a proof wants to know whether it can lean on what's said about it. Nobody can say anything about what was fetched, and that's no reason to give up.

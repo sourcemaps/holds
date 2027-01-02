@@ -1,6 +1,6 @@
 //! What the compiled pieces of a crate say, after what's special about Rust has been set right in them.
 
-use super::build::{How, MADE, Made, Said};
+use super::build::{self, How, MADE, Made, Said};
 use super::library;
 use super::list::Index;
 use super::origin::{Defined, Origins};
@@ -11,8 +11,10 @@ use super::types::Rusts;
 use crate::llvm::Dialect;
 use crate::llvm::debug::{Metadata, Types};
 use crate::core::check::in_parallel;
+use crate::core::packed;
+use crate::times::Part;
 use crate::lang::walk;
-use crate::core::form::{Access, Case, End, Function, Is, Jump, Kind, Place, Step, Symbol, Text, Thrown, Type, TypeId, Unit, Val, What, Who};
+use crate::core::form::{Access, Case, End, Function, Is, Jump, Kind, Place, Reg, Step, Symbol, Text, Thrown, Type, TypeId, Unit, Unread, Val, What, Who};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -21,7 +23,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// Each piece with a number for its text. The core knows an old one again if it's really the same.
 #[derive(Default)]
-pub struct Known(Mutex<FxHashMap<PathBuf, Piece>>);
+pub struct Known {
+    pieces: Mutex<FxHashMap<PathBuf, Piece>>,
+    /// How many there are in each file where somebody has packed them. They're in `pieces` by `part_of`.
+    packs: Mutex<FxHashMap<PathBuf, usize>>,
+}
+
+/// More than that takes much longer, and saves little.
+const LEVEL: i32 = 3;
+
+fn part_of(file: &Path, at: usize) -> PathBuf {
+    file.join(at.to_string())
+}
 
 /// What the compiler says about the heads of its functions, by their place in the piece.
 pub type Heads = FxHashMap<usize, Head>;
@@ -114,7 +127,11 @@ impl About<'_> {
                 unplaced().any(|one| near.contains(&one.symbol))
             }
         };
-        if *self.has_to_ask.get_or_init(has_to) { self.origins.get_or_init(|| Origins::new(&self.how)).as_ref() } else { None }
+        if *self.has_to_ask.get_or_init(has_to) {
+            return self.origins.get_or_init(|| Origins::new(&self.how)).as_ref();
+        }
+        super::origin::not_needed(&self.how);
+        None
     }
 
     /// Whatever gets to something with limits. It needn't say its name: a table has it, or another function gives it. What's in another crate of ours can be anything.
@@ -196,30 +213,119 @@ impl<'a> Uses<'a> {
 }
 
 impl Known {
-    /// `about`: nothing for a crate that isn't the project's own.
-    pub fn units(&self, made: &Made, about: Option<&About<'_>>) -> Vec<(Arc<Unit>, Arc<Heads>)> {
-        let uses = about.map_or_else(|| Uses::new(&[], false), |one| {
-            let files: FxHashSet<&Text> = one.reads.iter().map(|one| &one.file).collect();
-            // One that ends in `.rs` and isn't here yet gets read before the next round, see `Rounds::learn`
-            Uses::new(one.reads, one.names.values().all(|one| one.ends_with(".rs") || files.contains(one)))
-        });
-        let seed = seed_of(about, &uses);
-        let mut all = in_parallel(&made.units, |path| self.read(path, made, seed, about, &uses, None));
+    /// Of a crate of the project.
+    pub fn units(&self, made: &Made, about: &About<'_>) -> Vec<(Arc<Unit>, Arc<Heads>)> {
+        let files: FxHashSet<&Text> = about.reads.iter().map(|one| &one.file).collect();
+        // One that ends in `.rs` and isn't here yet gets read before the next round, see `Rounds::learn`
+        let uses = Uses::new(about.reads, about.names.values().all(|one| one.ends_with(".rs") || files.contains(one)));
+        let seed = seed_of(Some(about), &uses);
+        let mut all = in_parallel(&made.units, |path| self.read(path, made, seed, Some(about), &uses, None));
         if all.iter().any(|one| !one.unplaced.is_empty()) {
-            let origins = about.and_then(|about| about.origins(made, &all));
+            let origins = about.origins(made, &all);
             let number = origins.map_or(0, Origins::mark);
             let again: Vec<usize> = (0..all.len()).filter(|at| !all[*at].unplaced.is_empty() && all[*at].origins != number).collect();
-            let new = in_parallel(&again, |at| self.read(&made.units[*at], made, seed, about, &uses, Some(origins)));
+            let new = in_parallel(&again, |at| self.read(&made.units[*at], made, seed, Some(about), &uses, Some(origins)));
             std::iter::zip(again, new).for_each(|(at, one)| all[at] = one);
         }
+        if !made.units.iter().all(|one| build::is_folded(one)) {
+            let _timed = Part::new("packs the text of our own pieces", 0);
+            let _ = build::fold(made);
+        }
         all.into_iter().map(|one| (one.unit, one.heads)).collect()
+    }
+
+    /// The same for crates that aren't the project's own, one list for each. What the compiler has written for them gets read once, and then it's packed.
+    pub fn of_others(&self, all: &[&Made]) -> Vec<Vec<Arc<Unit>>> {
+        let uses = Uses::new(&[], false);
+        let seed = seed_of(None, &uses);
+        let known = in_parallel(all, |made| self.unpacked(made));
+        let left: Vec<(usize, &PathBuf)> = known.iter().enumerate().filter(|one| one.1.is_none()).flat_map(|(at, _)| all[at].units.iter().map(move |path| (at, path))).collect();
+        let read = in_parallel(&left, |(at, path)| self.read(path, all[*at], seed, None, &uses, None).unit);
+        let mut found: Vec<Vec<Arc<Unit>>> = known.iter().map(|one| one.clone().unwrap_or_default()).collect();
+        std::iter::zip(&left, read).for_each(|(one, unit)| found[one.0].push(unit));
+        let new: Vec<usize> = (0..all.len()).filter(|at| known[*at].is_none() && !all[*at].units.is_empty()).collect();
+        for (at, packed) in std::iter::zip(&new, in_parallel(&new, |&at| self.pack(all[at], &found[at]))) {
+            found[*at] = packed.unwrap_or_else(|| std::mem::take(&mut found[*at]));
+        }
+        found
+    }
+
+    /// Nothing: nobody has packed it.
+    fn unpacked(&self, made: &Made) -> Option<Vec<Arc<Unit>>> {
+        let file = made.units.iter().find(|one| build::is_packed(one))?;
+        // Whoever took that for a crate with nothing in it would find nothing wrong with anybody who calls it
+        Some(self.unpack(file, made.is_old).unwrap_or_else(|| {
+            build::forget(file);
+            let why = format!("what `holds` has kept of `{}` is damaged. The next check makes it again", file.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy());
+            vec![Arc::new(Unit { unread: Some(Unread { file: Text::default(), why: why.into() }), ..Unit::default() })]
+        }))
+    }
+
+    fn unpack(&self, file: &PathBuf, is_old: bool) -> Option<Vec<Arc<Unit>>> {
+        let many = self.packs.lock().unwrap().get(file).copied().filter(|_| is_old);
+        if let Some(many) = many {
+            let mut all = self.pieces.lock().unwrap();
+            let one = |at: usize| {
+                let one = all.get_mut(&part_of(file, at))?;
+                one.is_used = true;
+                Some(one.what.as_ref()?.unit.clone())
+            };
+            if let Some(found) = (0..many).map(one).collect() {
+                return Some(found);
+            }
+        }
+        let _timed = Part::new("gets the pieces of a crate that are packed", std::fs::metadata(file).map_or(0, |one| one.len()));
+        let bytes = walk::read_up_to(file, MADE).ok()?;
+        let (sum, bytes) = bytes.split_first_chunk::<8>()?;
+        let bytes = Some(bytes).filter(|one| hash_of(one, 0) == u64::from_le_bytes(*sum)).and_then(|one| zstd::stream::decode_all(one).ok())?;
+        let all: Vec<(Unit, (Sizes, u64))> = packed::unpack(bytes, crate::lang::asks_once())?;
+        let all: Vec<_> = all.into_iter().map(|(unit, about)| (Arc::new(unit), about)).collect();
+        self.keep_all(file, all.iter().map(|one| (&one.0, one.1.0.clone(), one.1.1)));
+        Some(all.into_iter().map(|one| one.0).collect())
+    }
+
+    fn keep_all<'a>(&self, file: &Path, all: impl Iterator<Item = (&'a Arc<Unit>, Sizes, u64)>) {
+        let mut pieces = self.pieces.lock().unwrap();
+        let mut many = 0;
+        for (unit, sizes, mark) in all {
+            let what = (!crate::lang::asks_once()).then(|| Content { unit: unit.clone(), heads: Arc::default(), unplaced: Arc::default(), origins: 0 });
+            pieces.insert(part_of(file, many), Piece { mark, sizes, what, is_used: true });
+            many += 1;
+        }
+        self.packs.lock().unwrap().insert(file.into(), many);
+    }
+
+    /// Everything that there is to know about these pieces, in one file. One that nobody could read stays as it is, so that whoever looks for the reason finds it. Gives the same pieces with their code still packed, if that's enough.
+    fn pack(&self, made: &Made, units: &[Arc<Unit>]) -> Option<Vec<Arc<Unit>>> {
+        if units.iter().any(|one| one.unread.is_some()) {
+            return None;
+        }
+        let _timed = Part::new("packs the pieces of a crate", 0);
+        let about: Option<Vec<(Sizes, u64)>> = {
+            let pieces = self.pieces.lock().unwrap();
+            made.units.iter().map(|one| pieces.get(one).map(|one| (one.sizes.clone(), one.mark))).collect()
+        };
+        let about = about.filter(|one| one.len() == units.len())?;
+        let all: Vec<(&Unit, &(Sizes, u64))> = std::iter::zip(units.iter().map(|one| &**one), &about).collect();
+        let plain = packed::pack(&all);
+        let bytes = zstd::bulk::compress(&plain, LEVEL).ok()?;
+        let bytes = [&hash_of(&bytes, 0).to_le_bytes()[..], &bytes].concat();
+        let later = || Some(packed::unpack::<Vec<(Unit, (Sizes, u64))>>(plain, true)?.into_iter().map(|one| Arc::new(one.0)).collect());
+        let Some(file) = build::pack(made, &bytes) else { return if crate::lang::asks_once() { later() } else { None } };
+        // The next look finds them under the new name
+        {
+            let mut pieces = self.pieces.lock().unwrap();
+            made.units.iter().for_each(|one| _ = pieces.remove(one));
+        }
+        self.keep_all(&file, std::iter::zip(units, about).map(|(unit, about)| (unit, about.0, about.1)));
+        if crate::lang::asks_once() { later() } else { None }
     }
 
     /// One piece. `origins`: nothing if nobody knows yet whether the compiler has to say something about it, and then anything that's known will do.
     fn read(&self, path: &PathBuf, made: &Made, seed: u64, about: Option<&About<'_>>, uses: &Uses<'_>, origins: Option<Option<&Origins>>) -> Content {
         // The compiler finds a new name for the same piece each time
         let old = |is_it: &dyn Fn(&PathBuf, &Piece) -> bool| {
-            let mut all = self.0.lock().unwrap();
+            let mut all = self.pieces.lock().unwrap();
             let one = all.iter_mut().find(|one| is_it(one.0, one.1))?.1;
             one.is_used = true;
             one.what.clone()
@@ -227,13 +333,24 @@ impl Known {
         if made.is_old && about.is_none() && let Some(one) = old(&|one, _| one == path) {
             return one;
         }
-        let text = walk::read_up_to(path, MADE).unwrap_or_default();
-        let mark = hash_of(&text, seed);
+        let (text, mark) = {
+            let _timed = Part::new("gets a piece from the disk, and its mark", 0);
+            let text = build::piece_text(path);
+            let mark = hash_of(text.as_deref().unwrap_or_default(), seed);
+            (text, mark)
+        };
         let number = origins.flatten().map_or(0, Origins::mark);
+        // Nobody may take one that can't be read for a piece with nothing in it
+        let Some(text) = text else {
+            build::forget(path);
+            let why = format!("what the compiler has written for `{}` can't be read any more. The next check makes it again", path.file_name().unwrap_or_default().to_string_lossy());
+            return Content { unit: Arc::new(Unit { unread: Some(Unread { file: Text::default(), why: why.into() }), ..Unit::default() }), heads: Arc::default(), unplaced: Arc::default(), origins: number };
+        };
         // The same text of a macro can come from another use now
         if let Some(one) = old(&|_, one| one.mark == mark && (origins.is_none() || one.what.as_ref().is_some_and(|one| one.unplaced.is_empty() || one.origins == number))) {
             return one;
         }
+        let _timed = Part::new(if about.is_some() { "reads a piece of ours" } else { "reads a piece of others" }, text.len() as u64);
         let none = FxHashMap::default();
         let dialect = Rusts { base: about.map_or(Path::new(""), |one| one.base), names: about.map_or(&none, |one| &one.names), copy: about.and_then(|one| one.how.copy.as_ref()), others: about.map_or(&none, |one| one.others) };
         let text = std::str::from_utf8(&text).unwrap_or("");
@@ -244,7 +361,7 @@ impl Known {
         let heads = Arc::new(if about.is_some() { heads(&unit, text, &dialect) } else { Heads::default() });
         // The table of the library knows its own variables. The others are C's, such as `environ`, and anybody can change those
         let symbols = &unit.symbols;
-        unit.outer.retain(|one| !symbols[one.symbol as usize].name.starts_with("_R") && !symbols[one.symbol as usize].name.starts_with("_ZN"));
+        unit.outer.retain(|one| !symbols[one.symbol.at()].name.starts_with("_R") && !symbols[one.symbol.at()].name.starts_with("_ZN"));
         let unplaced = Arc::new(about.map_or(vec![], |about| own_places(&mut unit, about, uses, origins.flatten())));
         set_right(&mut unit);
         if crate::lang::asks_once() {
@@ -257,19 +374,22 @@ impl Known {
         let what = Content { unit: Arc::new(unit), heads, unplaced, origins: number };
         // Whoever changes one gets a copy as long as it's in here. So it only stays if somebody will ask for it again
         let kept = (!crate::lang::asks_once()).then(|| what.clone());
-        self.0.lock().unwrap().insert(path.clone(), Piece { mark, sizes: Sizes::new(text), what: kept, is_used: true });
+        self.pieces.lock().unwrap().insert(path.clone(), Piece { mark, sizes: Sizes::new(text), what: kept, is_used: true });
         what
     }
 
     /// Forgets the pieces that nobody has asked for since the last time.
     pub fn forget(&self) {
-        self.0.lock().unwrap().retain(|_, one| std::mem::take(&mut one.is_used));
+        self.pieces.lock().unwrap().retain(|_, one| std::mem::take(&mut one.is_used));
+        let mut packs = self.packs.lock().unwrap();
+        let pieces = self.pieces.lock().unwrap();
+        packs.retain(|file, _| pieces.contains_key(&part_of(file, 0)));
     }
 
     /// What all these pieces say about how big something is.
     pub fn sizes(&self) -> Sizes {
         let mut all = Sizes::default();
-        self.0.lock().unwrap().values().for_each(|one| all.add(&one.sizes));
+        self.pieces.lock().unwrap().values().for_each(|one| all.add(&one.sizes));
         all
     }
 }
@@ -341,7 +461,7 @@ fn erased_kinds(unit: &mut Unit, text: &str, dialect: &Rusts<'_>) {
 
 /// `!7 = distinct !DISubprogram(name: "wrap<shelf::Safe>", linkageName: "_R..", ..)`, `!9 = !DILocalVariable(name: "x", arg: 1, scope: !7, file: !1, line: 3, ..)`
 fn heads(unit: &Unit, text: &str, dialect: &Rusts<'_>) -> Heads {
-    let numbers: FxHashMap<&str, usize> = unit.functions.iter().enumerate().filter(|one| one.1.is_ours).map(|(at, one)| (&*unit.symbols[one.symbol as usize].name, at)).collect();
+    let numbers: FxHashMap<&str, usize> = unit.functions.iter().enumerate().filter(|one| one.1.is_ours).map(|(at, one)| (&*unit.symbols[one.symbol.at()].name, at)).collect();
     let all = |kind: &'static str| {
         memchr::memmem::find_iter(text.as_bytes(), kind).map(move |at| {
             let begin = text[..at].rfind('\n').map_or(0, |one| one + 1);
@@ -494,9 +614,12 @@ pub fn renamed(units: Vec<Arc<Unit>>) -> Vec<Arc<Unit>> {
 /// Stands in front of a name in C that belongs to something in a program, or that several crates give to something of their own. Nobody else in the project may
 /// take one of these for what he calls by that name: another program has another one. Behind it are the crate and the name.
 const IN_CRATE: &str = "holds::in ";
+/// The same function, where the project itself calls it. See `listed.rs`.
+pub const ASKED_BY_US: &str = "holds::asked by us ";
 
 /// The name as it stands in the text: `hook` for `holds::in shelf hook`.
 pub fn plain_name(name: &str) -> &str {
+    let name = name.strip_prefix(ASKED_BY_US).unwrap_or(name);
     name.strip_prefix(IN_CRATE).and_then(|one| one.split_once(' ')).map_or(name, |one| one.1)
 }
 
@@ -569,7 +692,7 @@ pub fn link_async_closures(units: &mut [Arc<Unit>]) {
             let Ok([first, ..]) = fun.inputs.as_deref() else { continue };
             let (mut ty, mut is_coroutine) = (first.ty, false);
             for _ in 0..8 {
-                ty = match &unit.types[ty as usize] {
+                ty = match &unit.types[ty.at()] {
                     Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
                     Type::Address { to, .. } => *to,
                     Type::Choice { name, .. } => {
@@ -594,7 +717,7 @@ pub fn link_async_closures(units: &mut [Arc<Unit>]) {
         let sym = unit.symbol(&child);
         let fun = &mut unit.functions[f];
         if let Some(block) = fun.blocks.first_mut() {
-            let to = fun.registers;
+            let to = Reg::after(fun.registers);
             fun.registers += 1;
             block.steps.insert(0, Step { place: fun.place, what: What::Move { to, from: Val::Sym(sym, 0), plus: 0, by: vec![], within: 0 } });
         }
@@ -627,7 +750,7 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &Uses<'_>, origins: Opti
             keep_alone(unit, number, read);
         }
         let one = &mut unit.functions[number];
-        let name = &unit.symbols[one.symbol as usize].name;
+        let name = &unit.symbols[one.symbol.at()].name;
         let defined = Defined::new(name);
         // In the file of another crate, only what's that one's own stays there. The rest comes from a macro
         let is_of_crate = defined.as_ref().map_or_else(|| library::path_of(name).split("::").next().is_some_and(|one| one.trim_start_matches('<') == about.name) && !is_default(name), |one| one.name == about.name);
@@ -705,12 +828,12 @@ fn own_places(unit: &mut Unit, about: &About<'_>, uses: &Uses<'_>, origins: Opti
 /// Nobody else has what comes in as `&mut`, also if there's a cell in it. Only behind another `&` that's not so, see `types.rs`.
 fn keep_alone(unit: &mut Unit, number: usize, read: &Read) {
     let one = &unit.functions[number];
-    let path = library::path_of(&unit.symbols[one.symbol as usize].name);
+    let path = library::path_of(&unit.symbols[one.symbol.at()].name);
     let name = path.rsplit("::").next().unwrap_or("");
     let Some(of) = read.functions.iter().find(|of| (of.first..=of.last).contains(&one.place.line) && super::read::bare(&of.short) == name) else { return };
     let is_mut = |name: &str| of.inputs.iter().any(|one| one.name == name && read.is_mut(one));
     let found = one.inputs.iter().flatten().enumerate().filter(|(_, input)| is_mut(&input.name));
-    let found: Vec<(usize, TypeId)> = found.filter_map(|(at, input)| match &unit.types[input.ty as usize] {
+    let found: Vec<(usize, TypeId)> = found.filter_map(|(at, input)| match &unit.types[input.ty.at()] {
         Type::Address { to, access: Access::Many | Access::Shared, .. } => Some((at, *to)),
         _ => None,
     }).collect();
@@ -764,7 +887,7 @@ fn hide_what_waits(unit: &mut Unit) {
     // Nobody ever waits for one that never waits itself
     loop {
         let ready: Vec<usize> = later.iter().filter(|one| !one.1.iter().any(waits)).map(|one| *one.0).collect();
-        let is_ready = |one: &Case| waits(one) && one.fields.iter().any(|one| &*one.name == "__awaitee" && ready.contains(&(one.ty as usize)));
+        let is_ready = |one: &Case| waits(one) && one.fields.iter().any(|one| &*one.name == "__awaitee" && ready.contains(&one.ty.at()));
         let count = later.values().map(Vec::len).sum::<usize>();
         later.values_mut().for_each(|all| all.retain(|one| !is_ready(one)));
         if later.values().map(Vec::len).sum::<usize>() == count {
@@ -790,7 +913,7 @@ pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i
     let mut of = {
         let mut found = None;
         for _ in 0..8 {
-            at = match &unit.types[at as usize] {
+            at = match &unit.types[at.at()] {
                 Type::Struct { fields, .. } if fields.len() == 1 => fields[0].ty,
                 Type::Address { to, .. } => *to,
                 one => {
@@ -804,7 +927,7 @@ pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i
     };
     let Type::Choice { cases, .. } = &mut of else { return false };
     let Some(field) = cases.iter_mut().filter(|one| one.tag == Some(0)).flat_map(|one| &mut one.fields).find(|one| &*one.name == input) else { return false };
-    let Type::Num { bits: bits @ 1..=64, signed, only: None, shown } = unit.types[field.ty as usize] else { return false };
+    let Type::Num { bits: bits @ 1..=64, signed, only: None, shown } = unit.types[field.ty.at()] else { return false };
     let (least, most) = if signed { (-1 << (bits - 1), (1 << (bits - 1)) - 1) } else { (0, (1 << bits) - 1) };
     let mut only: Vec<(i128, i128)> = ranges.iter().map(|one| (one.0.max(least), one.1.min(most))).filter(|one| one.0 <= one.1).collect();
     only.sort_unstable();
@@ -812,7 +935,7 @@ pub fn limit_later(unit: &mut Unit, body: usize, input: &str, ranges: &[(i128, i
         return false;
     }
     field.ty = unit.add_type(Type::Num { bits, signed, only: Some(only.into()), shown });
-    unit.types[at as usize] = of;
+    unit.types[at.at()] = of;
     true
 }
 
@@ -829,7 +952,7 @@ fn set_right(unit: &mut Unit) {
         if one.is_ours || !library::is_std_file(&files[one.place.file as usize]) {
             continue;
         }
-        let name = &symbols[one.symbol as usize].name;
+        let name = &symbols[one.symbol.at()].name;
         let path = library::path_of(name);
         // Whoever calls `std::process::abort` means it. A debug build has some that check something, such as whether a file that gets closed is still open
         if !path.starts_with("std::process::") {
@@ -837,7 +960,7 @@ fn set_right(unit: &mut Unit) {
         }
         let asks_for = if path.starts_with("std::thread::") && path.contains("::spawn") { "var_os" } else if path.starts_with("std::sync::") && path.contains("::wait_timeout") { "7Instant" } else { continue };
         for step in one.blocks.iter_mut().flat_map(|one| &mut one.steps) {
-            if let (What::Call { who: Who::Known(name), .. }, Some(quiet)) = (&mut step.what, quiet) && symbols[*name as usize].name.contains(asks_for) && is_quiet(&symbols[*name as usize].name) {
+            if let (What::Call { who: Who::Known(name), .. }, Some(quiet)) = (&mut step.what, quiet) && symbols[name.at()].name.contains(asks_for) && is_quiet(&symbols[name.at()].name) {
                 *name = quiet;
             }
         }
@@ -849,7 +972,7 @@ fn set_right(unit: &mut Unit) {
 fn forget_last_words(fun: &mut Function, symbols: &[Symbol]) {
     let aborts = |step: &Step| match &step.what {
         What::Call { who: Who::Known(name), .. } => {
-            let path = library::path_of(&symbols[*name as usize].name);
+            let path = library::path_of(&symbols[name.at()].name);
             path == "std::process::abort" || path.ends_with("::abort_internal")
         }
         _ => false,
@@ -858,7 +981,7 @@ fn forget_last_words(fun: &mut Function, symbols: &[Symbol]) {
     let mut is_new = last.contains(&true);
     while std::mem::take(&mut is_new) {
         for (at, block) in fun.blocks.iter().enumerate() {
-            let is_last = |to: &Jump| last[to.to as usize];
+            let is_last = |to: &Jump| last[to.to.at()];
             let leads_there = match &block.end {
                 End::Goto(to) => is_last(to),
                 End::If { yes, no, .. } => is_last(yes) && is_last(no),
@@ -943,5 +1066,19 @@ mod tests {
         ] {
             assert_eq!(has(symbol, &all), wanted, "{symbol} {all:?}");
         }
+    }
+}
+
+/// A crate that was packed and can't be read any more isn't one with nothing in it: whoever calls it has to hear that.
+#[test]
+fn a_damaged_pack_is_never_empty() {
+    let top = crate::lang::Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let file = top.0.join("pieces");
+    for bytes in [&b""[..], b"short", &[0; 100]] {
+        std::fs::write(&file, bytes).unwrap();
+        let made = Made { units: vec![file.clone()], is_old: true, ..Made::default() };
+        let all = Known::default().of_others(&[&made]);
+        assert!(all.len() == 1 && all[0].len() == 1 && all[0][0].unread.as_ref().is_some_and(|one| one.why.contains("damaged")), "{all:?}");
+        assert!(!file.exists(), "the next run has to make it again");
     }
 }

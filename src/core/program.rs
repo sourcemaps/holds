@@ -1,9 +1,10 @@
 //! All units together: which function or global does a name mean, seen from one of them?
 
+use super::needs::Hidden;
 use super::form::{Function, Global, HIDDEN_CODE, Is, MORE_INPUTS, Place, SymId, Symbol, Text, Unit};
 use super::view::{Body, Content};
 use super::words::Needs;
-use crate::lang::{Bodies, Calls, Does, Has, Keeps, Look, Outside, Own, Runs, Writes};
+use super::look::{Bodies, Calls, Does, Has, Keeps, Look, Outside, Own, Runs, Writes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, LazyLock};
@@ -77,7 +78,11 @@ pub struct Program {
     /// What the table says about functions of the library whose own code is there as well. Only after `with_own`.
     words: FxHashMap<Text, Outside>,
     told: FxHashSet<Fun>,
+    /// See `Own::goes_in`.
+    goes_in: FxHashSet<Fun>,
     bodies: Option<Arc<dyn Bodies>>,
+    /// See `Bodies::besides`.
+    besides: Option<FxHashMap<Text, u64>>,
     shown: Option<fn(&str) -> String>,
     pub tables_are_open: bool,
     /// Is there a unit with `globals_stay`?
@@ -100,6 +105,11 @@ pub struct Program {
     kept: FxHashMap<u32, Vec<Glob>>,
     /// What the names in the units mean that they've left behind.
     links: FxHashMap<(u32, SymId), Target>,
+    /// See `Look::listed`.
+    listed: Arc<FxHashMap<Text, Needs>>,
+    listed_within: FxHashMap<Fun, Needs>,
+    /// What the list says of functions with a body, and the search doesn't find in there. `None`: nobody has searched yet.
+    hidden: Option<Arc<Hidden>>,
 }
 
 /// What there is, and what the names in there mean. A machine also knows that of the units that it has fetched, and nobody else does (`view::Eyes`).
@@ -138,13 +148,25 @@ impl Program {
         if outside.values().any(Outside::is_unasked) {
             Arc::make_mut(&mut outside).retain(|name, one| !(one.is_unasked() && unasked.insert(name.clone())));
         }
+        // What a crash needs on its way counts for nobody, and it has to stay one
+        let crashes = |name: &Text| [Some(&*look.outside), look.own.as_ref().map(|one| &one.outside)].into_iter().flatten().any(|one| one.get(name).is_some_and(|one| one.does == Does::Crashes));
+        let mut listed = look.listed.clone();
+        if listed.keys().any(crashes) {
+            Arc::make_mut(&mut listed).retain(|name, _| !crashes(name));
+        }
+        for (name, more) in listed.iter() {
+            if outside.get(name).is_some_and(|one| one.needs.and_listed(*more) != one.needs) {
+                let one = Arc::make_mut(&mut outside).get_mut(name).unwrap();
+                one.needs = one.needs.and_listed(*more);
+            }
+        }
         if !outside.values().all(is_consistent) {
             for (name, one) in Arc::make_mut(&mut outside).iter_mut().filter(|one| !is_consistent(one.1)) {
                 one.does = Does::Anything;
                 unseen.insert(name.clone());
             }
         }
-        Program { outer, outer_unit, units: Arc::new(units), names, outside, unseen, unasked, own: look.own.clone(), words: FxHashMap::default(), told: FxHashSet::default(), bodies: look.bodies.clone(), shown: look.shown, tables_are_open: look.tables_are_open, has_staying: look.units.iter().any(|one| one.globals_stay), crashes_plainly: look.crashes_plainly, numbers_stay_numbers: look.numbers_stay_numbers, others_write_any_time: look.others_write_any_time, deep_calls_crash: look.deep_calls_crash, is_safe: look.is_safe, starts: FxHashSet::default(), set_up: FxHashSet::default(), done: FxHashMap::default(), named: FxHashMap::default(), instead: FxHashMap::default(), kept: FxHashMap::default(), links: FxHashMap::default() }
+        Program { outer, outer_unit, units: Arc::new(units), names, outside, unseen, unasked, own: look.own.clone(), listed, listed_within: FxHashMap::default(), hidden: None, words: FxHashMap::default(), told: FxHashSet::default(), goes_in: FxHashSet::default(), bodies: look.bodies.clone(), besides: look.bodies.as_ref().and_then(|one| one.besides()).map(|one| one.into_iter().collect()), shown: look.shown, tables_are_open: look.tables_are_open, has_staying: look.units.iter().any(|one| one.globals_stay), crashes_plainly: look.crashes_plainly, numbers_stay_numbers: look.numbers_stay_numbers, others_write_any_time: look.others_write_any_time, deep_calls_crash: look.deep_calls_crash, is_safe: look.is_safe, starts: FxHashSet::default(), set_up: FxHashSet::default(), done: FxHashMap::default(), named: FxHashMap::default(), instead: FxHashMap::default(), kept: FxHashMap::default(), links: FxHashMap::default() }
     }
 
     /// The same with the library's own code, for the search for needs alone. Everything that was there before keeps its number. `None`: there's no such code.
@@ -159,7 +181,18 @@ impl Program {
             if one.is_unasked() {
                 all.unasked.insert(name.clone());
             } else {
-                outside.entry(name.clone()).or_insert_with(|| one.clone());
+                outside.entry(name.clone()).or_insert_with(|| Outside { needs: one.needs.and_listed(self.listed.get(name).copied().unwrap_or_default()), ..one.clone() });
+            }
+        }
+        // By their functions and not by `names`: most of them are private in their unit, and several units may have the same one
+        for (unit, at) in units.iter().zip(0..).filter(|_| !own.told.is_empty()) {
+            for (name, one) in unit.functions.iter().map(|one| unit.name(one.symbol)).zip(0..).filter(|one| own.told.contains(one.0)) {
+                if let Some(known) = outside.remove(name) {
+                    all.words.insert(name.clone(), known);
+                }
+                if all.words.contains_key(name) {
+                    all.told.insert(Fun(at, one));
+                }
             }
         }
         for unit in &own.units {
@@ -180,6 +213,9 @@ impl Program {
             add_names(&mut all.names, at, unit);
             units.push(unit.clone());
         }
+        for (unit, at) in units.iter().zip(0..).filter(|_| !own.goes_in.is_empty()) {
+            all.goes_in.extend(unit.functions.iter().zip(0..).filter(|one| own.goes_in.contains(unit.name(one.0.symbol))).map(|one| Fun(at, one.1)));
+        }
         Some(all)
     }
 
@@ -190,11 +226,12 @@ impl Program {
             let unit = Arc::make_mut(&mut units[at as usize]);
             for (name, target) in names {
                 if target != Target::Outside {
-                    self.links.insert((at, unit.symbols.len() as SymId), target);
+                    self.links.insert((at, SymId::new(unit.symbols.len())), target);
                 }
                 unit.symbols.push(Symbol { name, is: Is::Elsewhere, is_private: true });
             }
         }
+        self.listed_within = new.listed;
         for (one, body) in new.bodies {
             Arc::make_mut(&mut units[one.0 as usize]).functions[one.1 as usize] = body;
         }
@@ -207,6 +244,53 @@ impl Program {
 
     pub fn has_words(&self) -> bool {
         !self.told.is_empty()
+    }
+
+    /// What a list says about this function of the library, or about those that have been put into it (`within`): nobody sees their names any more.
+    pub fn list_says(&self, one: Fun) -> Needs {
+        if self.listed.is_empty() {
+            return Needs::NOTHING;
+        }
+        self.list_names(one).map_or(Needs::NOTHING, |one| one.1) | self.listed_within.get(&one).copied().unwrap_or_default()
+    }
+
+    /// The name that a list has for this function of the library, and what it says about that one alone.
+    pub fn list_names(&self, one: Fun) -> Option<(Text, Needs)> {
+        let unit = &self.units[one.0 as usize];
+        let function = function(unit, one);
+        let (name, needs) = self.listed.get_key_value(unit.name(function.symbol)).filter(|_| !function.is_ours)?;
+        Some((name.clone(), *needs))
+    }
+
+    pub fn has_list(&self) -> bool {
+        !self.listed.is_empty()
+    }
+
+    /// The search is over, and this is what it hasn't found in the bodies of functions, although a list says it.
+    pub fn hides(&mut self, all: Hidden) {
+        self.hidden = Some(Arc::new(all));
+    }
+
+    /// What this function needs according to a list, although its body doesn't show it. So whoever gets to it needs that, whatever he sees in there. `true`: nobody knows yet whether there's any.
+    pub fn hidden(&self, one: Fun) -> (Needs, bool) {
+        match &self.hidden {
+            Some(all) => (all.of.get(&one).copied().unwrap_or_default(), false),
+            None => (Needs::NOTHING, self.list_says(one) != Needs::NOTHING),
+        }
+    }
+
+    /// The same for a body that only a proof has fetched. There, all that says which function it is is its name. If nobody has searched in that one, nobody has found anything in it, and all that the list says counts.
+    pub fn hidden_by(&self, name: &str) -> (Needs, bool) {
+        let says = self.listed.get(name).copied().unwrap_or_default();
+        match &self.hidden {
+            Some(all) => (all.named.get(name).copied().unwrap_or(says), false),
+            None => (Needs::NOTHING, says != Needs::NOTHING),
+        }
+    }
+
+    /// Does this one go into its callers although it calls nobody?
+    pub fn goes_in(&self, one: Fun) -> bool {
+        self.goes_in.contains(&one)
     }
 
     /// Has this one such words?
@@ -234,7 +318,7 @@ impl Program {
     /// What this name means in this unit.
     pub fn target(&self, unit: u32, symbol: SymId) -> Target {
         let here = &self.units[unit as usize];
-        let found = match here.symbols[symbol as usize].is {
+        let found = match here.symbols[symbol.at()].is {
             Is::Function(at) => Target::Fun(Fun(unit, at)),
             Is::Global(at) => Target::Glob(Glob(unit, at)),
             Is::Elsewhere if self.links.is_empty() => self.named(here.name(symbol)),
@@ -242,7 +326,7 @@ impl Program {
         };
         match found {
             Target::Glob(one) if !self.instead.is_empty() => Target::Glob(self.instead.get(&one).copied().unwrap_or(one)),
-            _ => found,
+            Target::Fun(_) | Target::Glob(_) | Target::Outside => found,
         }
     }
 
@@ -257,7 +341,7 @@ impl Program {
         units.push(Arc::new(unit));
         self.kept.insert(number, globals.to_vec());
         self.instead.extend(std::iter::zip(globals, 0..).map(|(one, at)| (*one, Glob(number, at))));
-        self.links.extend(std::iter::zip(0.., links).filter_map(|(at, one)| Some(((number, at), one?))));
+        self.links.extend(std::iter::zip((0..).map(SymId::new), links).filter_map(|(at, one)| Some(((number, at), one?))));
     }
 
     /// Which global does this constant stand for?
@@ -315,12 +399,17 @@ impl Program {
 
     /// Every name that means something here, or that somebody knows something about.
     pub fn known_names(&self) -> impl Iterator<Item = Text> + '_ {
-        self.names.keys().chain(self.outer.keys()).chain(self.outside.keys()).cloned().chain([MORE_INPUTS.into(), HIDDEN_CODE.into()])
+        self.names.keys().chain(self.outer.keys()).chain(self.outside.keys()).chain(self.besides.iter().flat_map(|one| one.keys())).cloned().chain([MORE_INPUTS.into(), HIDDEN_CODE.into()])
     }
 
     /// The mark of the bodies that somebody can fetch, if there are any, see `Bodies::mark`.
     pub fn library(&self) -> Option<Option<u64>> {
         self.bodies.as_ref().map(|one| one.mark())
+    }
+
+    /// What's different if somebody fetches this name, see `Bodies::besides`. 0: nothing is.
+    pub fn library_of(&self, name: &str) -> Option<u64> {
+        self.besides.as_ref().map(|one| one.get(name).copied().unwrap_or(0))
     }
 
     /// For a name without a body: maybe somebody can fetch a unit that has one.
@@ -347,7 +436,7 @@ impl Program {
     pub fn outside(&self, name: &str) -> Option<&Outside> {
         // Whoever gets them as `...` finds something in there that could be anything, and what he does with that stands in his body. So all that's left to say is that he has them.
         // If he has no body, what he does himself is said where he gets called
-        static MORE: Outside = Outside { needs: Needs::NOTHING, open: None, calls: Calls::Nobody, runs: Runs::All, has: Has::Inputs, writes: Writes::Nothing, keeps: Keeps::Everything, is_alone: true, by_types: false, is_twice: false, does: Does::Anything, waits: false, does_no_more: false };
+        static MORE: Outside = Outside { needs: Needs::NOTHING, open: None, calls: Calls::Nobody, runs: Runs::All, has: Has::Inputs, writes: Writes::Nothing, keeps: Keeps::Everything, is_alone: true, by_types: false, hands_on: &[], is_twice: false, does: Does::Anything, waits: false, does_no_more: false, code_is_open: false };
         // Whoever knows the type that's hidden there calls it by its name
         static HIDDEN: Outside = Outside::quiet();
         match name {
@@ -355,6 +444,11 @@ impl Program {
             HIDDEN_CODE => Some(&HIDDEN),
             _ => self.outside.get(name),
         }
+    }
+
+    /// The global with this name, if a unit has one that everybody can see.
+    pub fn global_named(&self, name: &str) -> Option<Glob> {
+        if let Some(Target::Glob(one)) = self.names.get(name) { Some(*one) } else { None }
     }
 
     /// Has the language part heard of it, but nobody has said yet what it does?
@@ -393,8 +487,11 @@ pub fn lets_others_write(name: &str, one: &Outside) -> bool {
 /// of them by itself. Then the short cut isn't one, and the core takes `Does::Anything` for it, which is always right. Whoever adds a field has to say here what it means for that.
 fn is_consistent(one: &Outside) -> bool {
     // For `waits`, see `lets_others_write`. Whom exactly it calls, where it leaves what it gets, who gets a turn, and whether another program comes out of it are questions for the search for needs
-    let Outside { needs, open, calls: _, runs: _, has, writes, keeps: _, is_alone: _, by_types: _, is_twice: _, waits: _, does, does_no_more: _ } = one;
+    let Outside { needs, open, calls: _, runs: _, has, writes, keeps: _, is_alone: _, by_types: _, hands_on: _, is_twice: _, waits: _, does, does_no_more: _, code_is_open } = one;
     let brings = matches!(writes, Writes::There | Writes::Numbers);
+    if *code_is_open && *does != Does::Anything {
+        return false;
+    }
     match does {
         Does::Anything | Does::Undefined | Does::Ends => true,
         // Somebody may catch it, and until then it has done the rest. The search for needs doesn't look at those of a crash
@@ -432,6 +529,6 @@ pub fn names_in(val: &super::form::Val, see: &mut impl FnMut(SymId)) {
     match val {
         super::form::Val::Sym(one, _) => see(*one),
         super::form::Val::Many(all) => all.iter().for_each(|one| names_in(one, see)),
-        _ => {}
+        super::form::Val::Reg(_) | super::form::Val::Num(..) | super::form::Val::Float(..) | super::form::Val::Undefined(_) | super::form::Val::Unknown(..) => {}
     }
 }

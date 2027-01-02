@@ -93,8 +93,10 @@ char *from_the_top(char *to) { return realpath("/etc/..", to); } //= kept
 // holds: uses files
 char *from_here(char *to) { return realpath("..", to); } //= broken
 // Another one, or one that's there already
-// holds: uses nothing
+// holds: uses process
 int new_signals(const sigset_t *s) { return signalfd(-1, s, 0); } //= kept
+// holds: uses nothing
+int new_signals_too(const sigset_t *s) { return signalfd(-1, s, 0); } //= broken
 // holds: uses nothing
 int other_signals(int fd, const sigset_t *s) { return signalfd(fd, s, 0); } //= broken
 // holds: uses clock

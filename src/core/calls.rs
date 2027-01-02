@@ -7,7 +7,7 @@ use super::form::{Kind, SymId};
 use super::program::{Fun, function};
 use super::rooms::{ANYBODY, CIRCLE, How, Lies, Now, Piece, Room, Rooms, SOMEBODY};
 use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO};
-use crate::lang::{Calls, Does, Gets, Has, Items, Keeps, List, Outside, Runs, Writes};
+use super::look::{Calls, Does, Each, Gets, Has, Items, Keeps, List, Outside, Runs, Writes};
 use std::sync::Arc;
 
 /// What's there after a call. `None`: it never comes back, or it never crashes.
@@ -272,6 +272,7 @@ impl<'a> Follow<'a> {
         }
         let told = |follow: &Self, room: u32| match follow.rooms.room(room) {
             Room::Code(fun, is_table) if follow.program.is_told(fun) && (follow.by_words || follow.known.is_told(fun)) => Some(Room::Name(fun.0, function(&follow.rooms.units[fun.0 as usize], fun).symbol, is_table)),
+            // any other: then its own code gets followed, as everywhere else
             _ => None,
         };
         if !self.rooms.sets.atoms(who).iter().any(|atom| told(self, atom.room).is_some()) {
@@ -506,8 +507,11 @@ impl<'a> Follow<'a> {
         if self.is_shown {
             eprintln!("{}{} without a body on {way:x}: {:?}, {:?}, {:?}, {:?}, {:?}, {}, {:?}", "  ".repeat(self.active.len() + 1), program.shown(&text), known.calls, known.runs, known.has, known.writes, known.keeps, known.is_alone, known.does);
         }
-        let mut manner = Manner { keeps: known.keeps, writes: known.writes, is_alone: known.runs_alone(), by_types: known.by_types, has_anything: known.has == Has::Anything, is_later: false, is_twice: known.is_twice };
         let given = self.given(args);
+        if known.code_is_open && self.has_code(given.addresses) {
+            self.verdict.is_unsaid = true;
+        }
+        let mut manner = Manner { keeps: known.keeps, writes: known.writes, is_alone: known.runs_alone(), by_types: known.by_types, has_anything: known.has == Has::Anything, is_later: false, is_twice: known.is_twice };
         let is_plain = known.does == Does::Crashes && program.crashes_plainly(&text);
         if is_plain && (known.keeps, known.writes, manner.is_alone) == (Keeps::Nothing, Writes::Nothing, true) && !self.has_code(given.addresses) {
             // All that it gives to whoever catches that is a text
@@ -516,15 +520,17 @@ impl<'a> Follow<'a> {
         // He looks at the bytes that lie there, and if there's an address among them, something about it may come out in any way: by what he gives, writes or keeps. Whoever only moves them doesn't look
         let moves = matches!(known.does, Does::Room { .. } | Does::Frees(_) | Does::Resizes { .. } | Does::Crashes | Does::Ends | Does::Undefined);
         let is_silent = *kind == Kind::Nothing && (known.writes, known.keeps, known.calls) == (Writes::Nothing, Keeps::Nothing, Calls::Nobody);
+        let looked = if known.hands_on.is_empty() { given.addresses } else { self.given_but(args, known.hands_on).addresses };
         if !self.stays() && !moves && !is_silent {
             // `writev` sends out what the addresses in its list lead to, and not those themselves
-            let there = if known.keeps == Keeps::BytesBehind { self.rooms.load(given.addresses, Off::ANY, 8, How::ADDRESS) } else { given.addresses };
+            let there = if known.keeps == Keeps::BytesBehind { self.rooms.load(looked, Off::ANY, 8, How::ADDRESS) } else { looked };
             self.rooms.load(there, Off::START, ANY_SIZE, How::NUMBER);
             self.numbers_are_known();
         }
         // Somebody without a body calls what he has got as an address. A number may say where to write, if he takes one for an address, but not whom to call
         let to_call = given.addresses;
         let given = if manner.writes == Writes::Anything { Given { addresses: self.rooms.sets.and(given.addresses, given.numbers), ..given } } else { given };
+        let kept = Given { addresses: if known.hands_on.is_empty() { given.addresses } else { looked }, ..given };
         let itself = self.rooms.address(Room::Name(unit, name, false), Off::START);
         // Somebody finds his own things by an address that he gives, or leaves somewhere
         let is_seen = known.calls != Calls::Nobody || known.writes < Writes::There || super::begins::may_lead(kind);
@@ -542,7 +548,7 @@ impl<'a> Follow<'a> {
         // What those threw that he called
         let mut thrown = NEW;
         if known.calls == Calls::Nobody {
-            all = self.does(way, &manner, args, &given, begin, his);
+            all = self.does(way, &manner, args, &kept, begin, his);
         } else {
             let key = self.key(way, mark((unit, name, 1)));
             let mut found = NEW;
@@ -551,7 +557,7 @@ impl<'a> Follow<'a> {
                 self.rooms.now.join(&memory.now, &mut self.rooms.sets);
             }
             let has = self.rooms.sets.and(begin, found);
-            all = self.does(way, &manner, args, &given, has, his);
+            all = self.does(way, &manner, args, &kept, has, his);
             let (changes, before) = (self.rooms.changes, (found, thrown, manner, self.rooms.now.clone()));
             let who = if to_call == given.addresses {
                 all
@@ -573,7 +579,7 @@ impl<'a> Follow<'a> {
             found = self.rooms.sets.grow(found, more);
             if changes != self.rooms.changes || before != (found, thrown, manner, self.rooms.now.clone()) {
                 let has = self.rooms.sets.and(begin, found);
-                all = self.does(way, &manner, args, &given, has, his);
+                all = self.does(way, &manner, args, &kept, has, his);
             }
             let is_new = before != (found, thrown, manner, self.rooms.now.clone());
             let memory = self.memory.entry(key).or_default();
@@ -772,6 +778,18 @@ impl<'a> Follow<'a> {
         }
     }
 
+    /// The same without these inputs.
+    fn given_but(&mut self, args: &Args, but: &[u8]) -> Given {
+        match args {
+            Args::All(_) => self.given(args),
+            Args::Each(all) => {
+                let mut given = Given { addresses: NEW, numbers: NEW };
+                all.iter().zip(0..).filter(|one| !but.contains(&one.1)).for_each(|(one, _)| self.split(&one.held, &one.kind, &mut given));
+                given
+            }
+        }
+    }
+
     fn given(&mut self, args: &Args) -> Given {
         let mut given = Given { addresses: NEW, numbers: NEW };
         match args {
@@ -800,8 +818,9 @@ impl<'a> Follow<'a> {
     /// Somebody without a body calls others, and this is what comes back from them.
     #[allow(clippy::too_many_arguments)]
     fn run_his(&mut self, way: u32, runs: Runs, args: &Args, (who, all): (Set, Set), itself: Set, by: By, manner: &mut Manner, thrown: &mut Set) -> Set {
-        // He hands on whatever he has, and nobody can follow the library's own code with that. So for everybody who gets called in there, the table's words count
-        let was = std::mem::replace(&mut self.by_words, true);
+        // If he hands on whatever he has, nobody can follow the library's own code with that. So for everybody who gets called in there, the table's words count. If each input is known, it's a call like any other
+        let was = self.by_words;
+        self.by_words |= !runs.says_all();
         let found = self.run_his_by_words(way, runs, args, (who, all), itself, by, manner, thrown);
         self.by_words = was;
         found
@@ -810,21 +829,70 @@ impl<'a> Follow<'a> {
     fn run_his_by_words(&mut self, way: u32, runs: Runs, args: &Args, (who, all): (Set, Set), itself: Set, by: By, manner: &mut Manner, thrown: &mut Set) -> Set {
         let Args::Each(each) = args else { return self.run_all(way, (who, who), all, itself, manner, thrown) };
         let input = |at: u8| each.get(at as usize).cloned().unwrap_or(Arg { held: Held::One(Sets::marks(STRANGE)), kind: Kind::Address, exact: None });
-        let mut called = vec![];
+        // Each of them with the item that it stands in, if there's one
+        let (mut called, mut found) = (vec![], NEW);
         let gets = match runs {
             Runs::All => return self.run_all(way, (who, who), all, itself, manner, thrown),
+            Runs::Some(these) => {
+                for (one, at) in these.iter().zip(0..) {
+                    let way = self.way(way, 10, at);
+                    let more = self.run_his_by_words(way, *one, args, (who, all), itself, by, manner, thrown);
+                    found = self.rooms.sets.and(found, more);
+                }
+                return found;
+            }
             Runs::Inputs(which, gets) => {
                 for at in which {
-                    called.push(self.one(&input(*at).held));
+                    called.push((self.one(&input(*at).held), NEW));
                 }
                 gets
             }
             Runs::Behind(at, off, gets) => {
                 let from = self.one(&input(at).held);
-                called.push(self.rooms.load(from, Off::exactly(off as i64), 8, How::ADDRESS));
+                called.push((self.rooms.load(from, Off::exactly(off as i64), 8, How::ADDRESS), NEW));
+                gets
+            }
+            Runs::Each(Each { list: (at, behind), size, who, gets }) => {
+                // A text without any values has an odd number there, by which the library knows that (`fmt::Arguments::as_str`). No list lies at an odd place, nor at one that's nearly null. At any other fixed place there may be one
+                if behind.is_none() && input(at).exact.is_some_and(|one| one % 2 == 1 || one < 4096) {
+                    return found;
+                }
+                let mut list = self.one(&input(at).held);
+                if let Some(off) = behind {
+                    list = self.rooms.load(list, Off::exactly(off as i64), 8, How::ADDRESS);
+                }
+                for item in self.rooms.items(list, size) {
+                    called.push((self.rooms.load(item, Off::exactly(who as i64), 8, How::ADDRESS), item));
+                }
                 gets
             }
         };
+        for (at, (who, item)) in called.into_iter().enumerate() {
+            // Null: there's nobody to call
+            if self.rooms.sets.many(who) == 0 && self.rooms.sets.flags(who) & !(ZERO | SMALL) == 0 && who != NEW {
+                continue;
+            }
+            let handed = self.handed_by_him(each, gets, item, all);
+            let way = self.way(way, 3, at as u64);
+            let before = self.rooms.now.clone();
+            if self.is_later && self.is_seen_with(who, &handed) {
+                self.note(way, who, &handed, &Kind::Address, by, true);
+            }
+            let done = self.run(way, who, &handed, &Kind::Address, by);
+            self.is_back(before, &done);
+            *thrown = self.rooms.sets.and(*thrown, done.throws);
+            // A number isn't found by anybody, and neither is a part of an address
+            let gives = self.one(&done.gives);
+            let gives = self.rooms.sets.only(gives, STRANGE, |atom| !atom.off.is_bits());
+            found = self.rooms.sets.and(found, gives);
+        }
+        found
+    }
+
+    /// What somebody without a body hands the one that he calls. `item`: the one in which that one stands, if it's in a list.
+    fn handed_by_him(&mut self, each: &[Arg], gets: &[Gets], item: Set, all: Set) -> Args {
+        let input = |at: u8| each.get(at as usize).cloned().unwrap_or(Arg { held: Held::One(Sets::marks(STRANGE)), kind: Kind::Address, exact: None });
+        let address = |one: Set| Arg { held: Held::One(one), kind: Kind::Address, exact: None };
         let mut handed = vec![];
         let anything = Arg { held: Held::One(self.rooms.sets.and(all, Sets::marks(STRANGE))), kind: Kind::Address, exact: None };
         for one in gets {
@@ -843,32 +911,18 @@ impl<'a> Follow<'a> {
                     let from = self.one(&input(at).held);
                     Arg { held: Held::One(self.rooms.load(from, Off::exactly(off as i64), 8, How::ADDRESS)), kind: Kind::Address, exact: None }
                 }
+                Gets::InItem(off) => address(self.rooms.load(item, Off::exactly(off as i64), 8, How::ADDRESS)),
+                Gets::Own(name) => match self.program.global_named(name) {
+                    Some(one) => address(self.rooms.address(Room::Constant(one), Off::START)),
+                    None => anything.clone(),
+                },
                 Gets::Number => Arg { held: Held::One(Sets::marks(GIVEN)), kind: Kind::Num(64), exact: None },
                 Gets::Anything => anything.clone(),
             });
         }
         // Nobody has said what the others are
         handed.resize(handed.len().max(MOST_HANDED), anything);
-        let (handed, mut found) = (Args::Each(handed), NEW);
-        for (at, who) in called.into_iter().enumerate() {
-            // Null: there's nobody to call
-            if self.rooms.sets.many(who) == 0 && self.rooms.sets.flags(who) & !(ZERO | SMALL) == 0 && who != NEW {
-                continue;
-            }
-            let way = self.way(way, 3, at as u64);
-            let before = self.rooms.now.clone();
-            if self.is_later && self.is_seen_with(who, &handed) {
-                self.note(way, who, &handed, &Kind::Address, by, true);
-            }
-            let done = self.run(way, who, &handed, &Kind::Address, by);
-            self.is_back(before, &done);
-            *thrown = self.rooms.sets.and(*thrown, done.throws);
-            // A number isn't found by anybody, and neither is a part of an address
-            let gives = self.one(&done.gives);
-            let gives = self.rooms.sets.only(gives, STRANGE, |atom| !atom.off.is_bits());
-            found = self.rooms.sets.and(found, gives);
-        }
-        found
+        Args::Each(handed)
     }
 
     fn is_seen_with(&mut self, who: Set, args: &Args) -> bool {

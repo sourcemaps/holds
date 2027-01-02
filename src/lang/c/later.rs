@@ -172,7 +172,7 @@ pub fn see(val: &Val, found: &mut FxHashSet<SymId>) {
 /// All functions and variables whose address somebody takes, apart from those that are only called.
 pub fn handled(unit: &Unit) -> FxHashSet<SymId> {
     let mut found = FxHashSet::default();
-    unit.functions.iter().for_each(|one| handled_by(one, &mut found));
+    unit.functions.iter().for_each(|one| handled_by(&one.opened(), &mut found));
     unit.globals.iter().flat_map(|one| &one.parts).for_each(|one| see(&one.1, &mut found));
     found
 }
@@ -193,7 +193,7 @@ pub fn handled_by(function: &Function, found: &mut FxHashSet<SymId>) {
 /// Another limit that has a name: who registers something in a library that nobody reads here, or looks it up by a text that only comes about while the program runs, isn't seen.
 fn kept_in(unit: &Unit) -> BTreeSet<Text> {
     let keeps = |one: &str| ALL.iter().any(|all| words(all.keep).any(|name| name == one));
-    let known: FxHashSet<SymId> = (0..).zip(&unit.symbols).filter(|one| one.1.is == Is::Elsewhere && keeps(&one.1.name)).map(|one| one.0).collect();
+    let known: FxHashSet<SymId> = (0..).map(SymId::new).zip(&unit.symbols).filter(|one| one.1.is == Is::Elsewhere && keeps(&one.1.name)).map(|one| one.0).collect();
     let mut found: BTreeSet<Text> = if known.is_empty() { BTreeSet::new() } else { handled(unit).intersection(&known).map(|one| unit.name(*one).clone()).collect() };
     // `void (*error_print_progname)(void) = own_name;`: the library finds that one, too
     found.extend(unit.symbols.iter().filter(|one| matches!(one.is, Is::Global(_)) && !one.is_private && keeps(&one.name)).map(|one| one.name.clone()));
@@ -202,7 +202,10 @@ fn kept_in(unit: &Unit) -> BTreeSet<Text> {
     if found.iter().any(is_handler) {
         found.insert(ABORT_HANDLED.into());
     }
-    for step in unit.functions.iter().flat_map(|one| &one.blocks).flat_map(|one| &one.steps) {
+    // Most pieces have nothing of that, and if they come from Rust, their code may still be packed
+    let has_some = !known.is_empty() || unit.symbols.iter().any(|one| UNNAMED.contains(&&*one.name));
+    let opened: Vec<_> = unit.functions.iter().filter(|_| has_some).map(|one| one.blocks.opened()).collect();
+    for step in opened.iter().flat_map(|one| one.iter()).flat_map(|one| &one.steps) {
         let What::Call { who: Who::Known(name), args, .. } = &step.what else { continue };
         let text = unit.name(*name);
         match unnamed(unit, text, args) {
@@ -221,6 +224,9 @@ fn kept_in(unit: &Unit) -> BTreeSet<Text> {
     }
     found
 }
+
+/// The names that `unnamed` has something to say about.
+pub const UNNAMED: [&str; 3] = ["syscall", "dlsym", "dlvsym"];
 
 /// Somebody uses one of those that keep something without naming it: with the system's own number for `sigaction`, or one that nobody here knows, or with a constant text for `dlsym`.
 pub fn unnamed(unit: &Unit, name: &str, args: &[(Val, crate::core::form::Kind)]) -> Option<Text> {
@@ -256,7 +262,8 @@ pub struct Kept {
     pub changed: Vec<Text>,
     /// It makes streams that call its own functions.
     pub has_cookies: bool,
-    pub popens: bool,
+    /// It makes streams with `popen`, and why closing one is open then.
+    pub popens: Option<Text>,
     /// It puts other streams where the standard ones were.
     pub exchanges: bool,
     /// What's been kept for the end of a thread can run wherever one may be cancelled.
@@ -296,8 +303,8 @@ fn sets_off(one: &mut Outside, why: &str) {
 }
 
 /// Everybody who may set off what has been kept. `is_kept`: has somebody used one of these functions? `is_followed`: the search sees for itself whom the second one calls, if somebody has
-/// kept something with the first one. Gives the names of all that do more than before.
-fn set_off(outside: &mut FxHashMap<Text, Outside>, is_kept: impl Fn(&str) -> bool, is_followed: impl Fn(&str, &str) -> bool) -> Vec<Text> {
+/// kept something with the first one. `beyond`: only a file that nobody compiles here says this name, and that's why nobody knows more. Gives the names of all that do more than before.
+fn set_off(outside: &mut FxHashMap<Text, Outside>, is_kept: impl Fn(&str) -> bool, is_followed: impl Fn(&str, &str) -> bool, beyond: impl Fn(&str) -> Option<Text>) -> Vec<Text> {
     let mut found = vec![];
     let cancels = is_kept(CANCELS);
     for one in ALL {
@@ -306,6 +313,8 @@ fn set_off(outside: &mut FxHashMap<Text, Outside>, is_kept: impl Fn(&str) -> boo
             continue;
         }
         let ends = cancels && one.use_it.has("pthread_exit", Needs::NOTHING);
+        let all: Option<Vec<Text>> = keep.iter().map(|one| beyond(one)).collect();
+        let why: Text = all.filter(|_| !one.calls.is_empty()).and_then(|all| all.into_iter().next()).unwrap_or(one.calls.into());
         for (name, known) in outside.iter_mut().filter(|known| one.use_it.has(known.0, known.1.needs) || ends && (is_cancelled_at(known.0) || uses_streams(known.0, known.1.needs))) {
             if keep.iter().all(|keeper| is_followed(keeper, name)) {
                 // Whoever gets called there has nothing for the one who calls `name`, but he may change what others can get at
@@ -314,7 +323,7 @@ fn set_off(outside: &mut FxHashMap<Text, Outside>, is_kept: impl Fn(&str) -> boo
                     known.does = Does::Anything;
                 }
             } else {
-                sets_off(known, one.calls);
+                sets_off(known, &why);
             }
             found.push(name.clone());
         }
@@ -325,7 +334,7 @@ fn set_off(outside: &mut FxHashMap<Text, Outside>, is_kept: impl Fn(&str) -> boo
 /// The same for a project in another language that calls C's library. The compiler has read all of it, so there's nothing that nobody has seen. `is_followed`: see `set_off`.
 pub fn settle_elsewhere(units: &[Arc<Unit>], outside: &mut FxHashMap<Text, Outside>, is_followed: impl Fn(&str, &str) -> bool) {
     let kept: BTreeSet<Text> = units.iter().flat_map(|unit| kept_in(unit)).collect();
-    set_off(outside, |name| kept.contains(name), is_followed);
+    set_off(outside, |name| kept.contains(name), is_followed, |_| None);
 }
 
 /// By the letter: as if somebody had kept something everywhere. That's for comparing with what people have read.
@@ -333,7 +342,7 @@ pub fn settle_elsewhere(units: &[Arc<Unit>], outside: &mut FxHashMap<Text, Outsi
 pub fn set_off_all(outside: &mut FxHashMap<Text, Outside>) {
     let before = outside.clone();
     let calling: FxHashSet<Text> = ALL.iter().filter(|one| !one.calls.is_empty()).flat_map(|one| before.iter().filter(|known| one.use_it.has(known.0, known.1.needs)).map(|known| known.0.clone())).collect();
-    set_off(outside, |_| true, |_, _| false);
+    set_off(outside, |_| true, |_, _| false, |_| None);
     for (name, one) in outside.iter_mut() {
         one.open = before[name].open.clone();
         if calling.contains(name) {
@@ -346,22 +355,37 @@ pub fn set_off_all(outside: &mut FxHashMap<Text, Outside>) {
 /// `unread`: what stands in files that don't compile, or in texts for the assembler.
 pub fn settle(units: &[Arc<Unit>], made: &FxHashSet<Text>, unread: &[&Unread], outside: &mut FxHashMap<Text, Outside>) -> Kept {
     let symbols = || units.iter().flat_map(|one| &one.symbols);
-    let said = |name: &str| unread.iter().any(|one| one.may_use(name));
+    // For who handles a signal, a file counts only if the project compiles it: each `assert` may get to a handler, and `signal` is also what many call a variable or a field (240 functions in Booth)
+    let is_handler = |name: &str| words(HANDLERS).any(|one| one == name);
+    let said = |name: &str| unread.iter().any(|one| one.may_use(name) && (one.beyond.is_none() || !is_handler(name)));
+    // The first one that says so, if only files do that nobody compiles here
+    let beyond = |is_one: &dyn Fn(&Unread) -> bool| unread.iter().filter(|one| is_one(one)).min_by_key(|one| one.beyond.is_some()).and_then(|one| one.beyond.as_ref());
     // `names::link` has taken away those that go to a function of the project
     let mut kept: FxHashSet<&str> = symbols().filter_map(|one| one.name.strip_prefix(KEEPS)).collect();
+    let seen: FxHashSet<Text> = kept.iter().map(|one| Text::from(*one)).collect();
     ALL.iter().flat_map(|one| words(one.keep)).filter(|one| said(one)).for_each(|one| _ = kept.insert(one));
     if words(HANDLERS).any(said) {
         kept.insert(ABORT_HANDLED);
     }
     let exchanges = kept.contains("stdin") || super::streams::STANDARD.iter().any(|name| unread.iter().any(|one| one.may_set(name)));
-    if symbols().any(|one| one.name.starts_with(&format!("{AROUND}end:"))) || unread.iter().any(|one| one.runs_around_main()) {
+    let ends = symbols().any(|one| one.name.starts_with(&format!("{AROUND}end:")));
+    if ends || unread.iter().any(|one| one.runs_around_main()) {
         kept.insert("holds.ends_with");
     }
-    let mut found = set_off(outside, |name| kept.contains(name), |_, _| false);
+    let reason = |name: &str| -> Option<Text> {
+        if name == "holds.ends_with" {
+            return beyond(&|one| one.runs_around_main()).filter(|_| !ends).map(|file| super::beyond::why(file, "it may run something at the end of the program"));
+        }
+        let file = beyond(&|one| one.may_use(name)).filter(|_| name != ABORT_HANDLED && !is_handler(name) && !seen.contains(name))?;
+        Some(super::beyond::why(file, &format!("it may use `{name}`")))
+    };
+    let mut found = set_off(outside, |name| kept.contains(name), |_, _| false, reason);
     // `weak` or not: the linker takes the project's
     if OWN_ROOM.iter().any(|one| made.contains(*one) || unread.iter().any(|all| all.may_make(one))) {
+        let is_here = OWN_ROOM.iter().any(|one| made.contains(*one));
+        let own = beyond(&|all| OWN_ROOM.iter().any(|one| all.may_make(one))).filter(|_| !is_here).map_or(OWN_ALLOCATES.into(), |file| super::beyond::why(file, "it may have its own `malloc` or `free`"));
         for (name, one) in outside.iter_mut().filter(|one| allocates(one.0) || words(ALLOCATES).any(|name| *name == **one.0) || Users::End.has(one.0, one.1.needs)) {
-            sets_off(one, OWN_ALLOCATES);
+            sets_off(one, &own);
             found.push(name.clone());
         }
     }
@@ -384,7 +408,11 @@ pub fn settle(units: &[Arc<Unit>], made: &FxHashSet<Text>, unread: &[&Unread], o
     found.sort_unstable();
     found.dedup();
     let ends_by_cancel = kept.contains(CANCELS).then(|| outside.get("pause")?.open.clone()).flatten();
-    Kept { ends_by_cancel, changed: found, has_cookies: words(COOKIES).any(|one| kept.contains(one)), popens: kept.contains("popen"), exchanges, may_set_opterr: said("opterr") }
+    let popens = kept.contains("popen").then(|| {
+        let file = beyond(&|one| one.may_use("popen")).filter(|_| !seen.contains("popen"));
+        file.map_or(super::exact::CLOSES_ANY.into(), |file| super::beyond::why(file, "it may have made the stream with `popen`. Closing that waits for a program"))
+    });
+    Kept { ends_by_cancel, changed: found, has_cookies: words(COOKIES).any(|one| kept.contains(one)), popens, exchanges, may_set_opterr: said("opterr") }
 }
 
 #[cfg(test)]

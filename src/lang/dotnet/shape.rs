@@ -788,7 +788,7 @@ impl Types<'_> {
     /// The same type where nobody may have put anything yet, so that there are only zeros: null for each address in there, and the first case of a choice.
     fn or_unset(&mut self, id: TypeId) -> TypeId {
         let fields = |types: &mut Self, all: Vec<Field>| -> Vec<Field> { all.into_iter().map(|one| Field { ty: types.or_unset(one.ty), ..one }).collect() };
-        let new = match self.unit.types[id as usize].clone() {
+        let new = match self.unit.types[id.at()].clone() {
             Type::Address { to, may_be_null: false, access } => Type::Address { to, may_be_null: true, access },
             Type::Struct { name, size, fields: all } => Type::Struct { name, size, fields: fields(self, all) },
             Type::Choice { name, size, tag_at, tag_bits, cases } => {
@@ -797,7 +797,7 @@ impl Types<'_> {
             }
             _ => return id,
         };
-        if new == self.unit.types[id as usize] { id } else { self.unit.add_type(new) }
+        if new == self.unit.types[id.at()] { id } else { self.unit.add_type(new) }
     }
 
     fn fields(&mut self, ty: &Ty, deep: usize) -> Option<(u64, Vec<Field>)> {
@@ -810,7 +810,7 @@ impl Types<'_> {
             if comes_later {
                 let made = (one.is_fixed && self.shapes.world.class(one.of.0).whose == Whose::Ours).then(|| self.shapes.made(one.of.0));
                 let is_late = !one.is_fixed || made.as_ref().is_some_and(|made| made.late.contains(&one.of.1));
-                match self.unit.types[field as usize].clone() {
+                match self.unit.types[field.at()].clone() {
                     _ if made.as_ref().is_some_and(|made| made.asked.contains(&one.of.1)) => {
                         let (size, has_code) = (self.shapes.kind(&one.ty).size(), self.shapes.has_code(&one.ty));
                         field = self.unit.add_type(Type::Unknown { size, why: "is in an object that others may see before it's finished".into(), has_code });
@@ -841,7 +841,7 @@ impl Types<'_> {
         let is_open = class.name.strip_prefix(TUPLES[1]).is_some() || ["Microsoft.FSharp.Core.FSharpResult`2", "Microsoft.FSharp.Core.FSharpValueOption`1", "System.Collections.Generic.KeyValuePair`2"].contains(&&*class.name);
         if class.whose == Whose::System && *class.name == *"System.Nullable`1" && let Some((size, fields)) = self.fields(ty, deep) {
             // `GetValueOrDefault` doesn't ask whether there's something. It gives what lies there, and that's a zero
-            let nothing = match self.unit.types[fields[1].ty as usize].clone() {
+            let nothing = match self.unit.types[fields[1].ty.at()].clone() {
                 Type::Num { bits, signed, shown, .. } => Type::Num { bits, signed, only: Some([(0, 0)].into()), shown },
                 _ => Type::Unknown { size: size - fields[1].at, why: "is what lies in a null".into(), has_code: false },
             };

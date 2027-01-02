@@ -96,7 +96,7 @@ impl Dialect for Rusts<'_> {
         let param = |at: usize| params.get(at).and_then(|one| one.1);
         // Numbers of the library of which some never come up: the compiler relies on that
         if of.scope == "core::num::niche_types" || path == "core::time::Nanoseconds" {
-            let Type::Num { bits, signed, shown, .. } = types.fields(of.id).first().map(|one| types.all[one.ty as usize].clone())? else { return None };
+            let Type::Num { bits, signed, shown, .. } = types.fields(of.id).first().map(|one| types.all[one.ty.at()].clone())? else { return None };
             if bits > 127 && !signed {
                 return hidden(TOO_HIGH, false);
             }
@@ -125,7 +125,7 @@ impl Dialect for Rusts<'_> {
             }
             "core::num::nonzero::NonZero" => {
                 let number = types.of(param(0));
-                if let Type::Num { bits, signed, .. } = types.all[number as usize] {
+                if let Type::Num { bits, signed, .. } = types.all[number.at()] {
                     let (low, high) = if signed { (-1 << (bits - 1), i128::MAX >> (128 - bits)) } else if bits < 128 { (0, (1 << bits) - 1) } else { return hidden(TOO_HIGH, false) };
                     return Some(Type::Num { bits, signed, only: Some([(low, -1), (1, high)].into_iter().filter(|one| one.0 <= one.1).collect()), shown: Shown::Number });
                 }
@@ -148,7 +148,7 @@ impl Dialect for Rusts<'_> {
             // Only one thread ever has these, so nothing in there changes by itself: whoever gets to it through an address has it as `Many`
             "core::cell::Cell" => {
                 let inside = types.of(param(0));
-                return Some(types.all[inside as usize].clone());
+                return Some(types.all[inside.at()].clone());
             }
             "core::cell::RefCell" => {
                 let fields = types.fields(of.id);
@@ -271,4 +271,32 @@ fn access_to(types: &Types, id: Option<u32>) -> Option<Access> {
 
 fn has_cell(types: &Types, id: Option<u32>) -> bool {
     is_inside(id, |one| (!is_cell(types, one)).then(|| parts(types, one)))
+}
+
+/// What `memchr` has chosen once stays, and the same text in the project doesn't get believed that. Nothing in the answers shows this at the moment (`via_dep` in
+/// `tests/lost/rust.tsv`), so this looks at the word itself. Another dependency with a file of this name does get believed, and that's a fault.
+#[test]
+fn memchr_keeps_what_it_has_chosen_and_the_project_doesnt() {
+    use crate::lang::{Language, Passing};
+    let made = Passing::new(&std::env::temp_dir().join("holds-tests"));
+    let write = |file: &str, text: &str| {
+        let file = made.0.join("p").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let body = |name: &str| format!("use std::sync::atomic::{{AtomicPtr, Ordering}};\nfn real(x: u8) -> u8 {{ x }}\nstatic {name}: AtomicPtr<()> = AtomicPtr::new(real as *mut ());\n\
+        #[inline]\npub fn run(x: u8) -> u8 {{ let f: fn(u8) -> u8 = unsafe {{ std::mem::transmute({name}.load(Ordering::Relaxed)) }}; f(x) }}\n");
+    write("memchr/Cargo.toml", "[package]\nname = \"memchr\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    write("memchr/src/lib.rs", "pub mod arch { pub mod x86_64 { pub mod memchr; } }\n");
+    write("memchr/src/arch/x86_64/memchr.rs", &body("IN_MEMCHR"));
+    write("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nmemchr = { path = \"memchr\" }\n[workspace]\n");
+    write("src/arch/x86_64/memchr.rs", &body("IN_PROJECT"));
+    write("src/lib.rs", "mod arch { pub mod x86_64 { pub mod memchr; } }\n// holds: uses nothing\npub fn all(x: u8) -> u8 { memchr::arch::x86_64::memchr::run(x) ^ arch::x86_64::memchr::run(x) }\n");
+    let look = super::Rust.open(&made.0.join("p"), &made.0.join("kept")).look(&[], &[]);
+    assert!(look.troubles.is_empty(), "{:?}", look.troubles);
+    let has = |what: &str, all: &[&Text]| all.iter().any(|one| one.contains(what));
+    let there: Vec<&Text> = look.units.iter().flat_map(|unit| unit.globals.iter().map(|one| unit.name(one.symbol))).collect();
+    let steady: Vec<&Text> = look.units.iter().flat_map(|unit| unit.steady.iter().map(|one| unit.name(*one))).collect();
+    let names = ["IN_MEMCHR", "IN_PROJECT"];
+    assert_eq!(names.map(|one| (has(one, &there), has(one, &steady))), [(true, true), (true, false)], "{there:?} {steady:?}");
 }

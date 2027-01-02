@@ -12,7 +12,7 @@ use super::saved::Saved;
 use super::view::World;
 use super::words::Needs;
 use crate::alone;
-use crate::lang::{Fits, Look, On};
+use super::look::{Fits, Look, On};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,12 +31,8 @@ impl Clock {
 
     pub fn say(&mut self, what: &str) {
         // What's free goes back to the system: nobody will need as much again
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        if crate::lang::asks_once() {
-            unsafe extern "C" {
-                fn malloc_trim(rest: usize) -> i32;
-            }
-            unsafe { malloc_trim(0) };
+        if super::look::asks_once() {
+            alone::give_back();
         }
         self.say_from(0, what);
     }
@@ -45,6 +41,7 @@ impl Clock {
     pub fn say_from(&mut self, least: u128, what: &str) {
         if let Some(from) = self.0.as_mut().filter(|one| one.elapsed().as_millis() >= least) {
             eprintln!("{:7.1} ms {:5} MB  {what}", from.elapsed().as_secs_f64() * 1000.0, alone::room() >> 20);
+            crate::times::say_sums();
             *from = std::time::Instant::now();
         }
     }
@@ -52,7 +49,7 @@ impl Clock {
 
 /// Where nobody checks an address, a function relies on whoever calls it. People should see that.
 fn points(unit: &Unit, fun: Fun) -> Option<String> {
-    let is_followed = |one: &&Input| unit.raw_addresses && matches!(unit.types[one.ty as usize], Type::Address { .. });
+    let is_followed = |one: &&Input| unit.raw_addresses && matches!(unit.types[one.ty.at()], Type::Address { .. });
     let names: Vec<&str> = function(unit, fun).inputs.as_ref().ok()?.iter().filter(is_followed).map(|one| &*one.name).collect();
     let (last, others) = names.split_last()?;
     if others.is_empty() {
@@ -85,6 +82,9 @@ pub fn answers_with(look: &Look, saved: &mut Saved, early: Option<&mut dyn FnMut
     let missing = found.as_ref().err().copied().unwrap_or(BROKE_DOWN);
     let found = found.ok();
     program.starts_need(|one| found.as_ref()?.needs(one));
+    if let Some(found) = &found {
+        program.hides(found.hidden.clone());
+    }
     clock.say("needs");
     let mut all: Vec<Answer> = vec![];
     for (at, one) in listed.iter().enumerate() {
@@ -148,11 +148,11 @@ fn whole(look: &Look, program: &Program, book: &Book, forbidden: &[Needs], mut a
         for (limit, one) in listed[at].limits.iter().enumerate() {
             let verdict = match (one.on, &one.fits) {
                 // Another body answers for that. Here it's only there for those who rely on it
-                (On::Answer, fits) if listed[at].only_needs && !matches!(fits, Fits::Unknown(_)) => None,
+                (On::Answer, Fits::Ranges(_) | Fits::Asks(_)) if listed[at].only_needs => None,
                 (On::Answer, _) => proof.answers.iter().find(|one| one.0 == limit).map(|one| one.1.clone()),
                 // What goes in is asked where it's called. Only if nobody can read the line, there's something to say here
                 (On::Input(_), Fits::Unknown(why)) => Some(Verdict::Unsure(why.clone())),
-                (On::Input(_), _) => None,
+                (On::Input(_), Fits::Ranges(_) | Fits::Asks(_)) => None,
             };
             if let Some(verdict) = verdict {
                 all[at].add(Question { line: one.line, what: one.what.clone(), verdict });

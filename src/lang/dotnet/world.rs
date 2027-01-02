@@ -51,6 +51,9 @@ const PLAIN: [(u8, &str, &str); 17] = [
     (0x19, "System.UIntPtr", "unativeint"), (0x1C, "System.Object", "obj"),
 ];
 
+/// Nobody in F# can say it, and nobody here follows what's in one.
+pub const TYPED_REFERENCE: &str = "System.TypedReference";
+
 /// Bits in the flags of classes, methods and fields.
 pub mod flag {
     pub const INTERFACE: u32 = 0x20;
@@ -239,6 +242,10 @@ pub struct World {
     documents: Vec<String>,
     /// What somebody has put into .NET's own places.
     pub hooks: super::hooks::Hooks,
+    /// The list for exactly this .NET, if there's one.
+    pub list: Option<super::listed::Found>,
+    /// What a name says about the inputs of a call, see `listed::BY_INPUT`.
+    pub given: FxHashMap<String, super::inputs::Given>,
 }
 
 impl World {
@@ -315,6 +322,12 @@ impl World {
         });
         self.places.insert(name.into(), at);
         at
+    }
+
+    /// Does this one lie in the folder of .NET itself, and not somewhere else under the same name?
+    pub fn is_dotnets(&self, at: u32) -> bool {
+        let one = &self.all[at as usize];
+        one.whose == Whose::System && self.own.contains_key(&one.name) && !self.files.contains_key(&one.name)
     }
 
     pub fn find(&mut self, assembly: &str, name: &str) -> Option<Key> {
@@ -413,6 +426,7 @@ impl World {
                 self.read_type(at, from)
             }
             0x41 | 0x45 => self.read_type(at, from),
+            0x16 => Ty::Lost(TYPED_REFERENCE.into()),
             _ => Ty::Lost("a type that nobody can read".into()),
         }
     }

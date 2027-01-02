@@ -1008,8 +1008,8 @@ pthread_rwlockattr_setpshared	Nobody	Inputs	Typed	Nothing	alone	-
 pthread_self	Nobody	Inputs	Nothing	Nothing	alone	-
 pthread_setaffinity_np	Nobody	Inputs	Nothing	Bytes	others	process
 pthread_setattr_default_np	Nobody	Inputs	Nothing	Bytes	others	process
-pthread_setcancelstate	Nobody	Inputs	Anything	Bytes	others	-
-pthread_setcanceltype	Nobody	Inputs	Anything	Bytes	others	-
+pthread_setcancelstate	Nobody	Inputs	Anything	Bytes	others	threads
+pthread_setcanceltype	Nobody	Inputs	Anything	Bytes	others	threads
 pthread_setconcurrency	Nobody	Inputs	Nothing	Bytes	others	process
 pthread_setname_np	Nobody	Inputs	Nothing	Bytes	others	process
 pthread_setschedparam	Nobody	Inputs	Nothing	Bytes	others	process

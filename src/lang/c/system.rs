@@ -345,7 +345,13 @@ impl Bodies for Without {
     }
 
     fn mark(&self) -> Option<u64> {
-        Some(hash_bytes(format!("{:?}{:?}{:?}", self.library.mark()?, self.names, self.exact).as_bytes()))
+        self.library.mark()
+    }
+
+    /// Somebody may call `flock` in another way in `b.c`, and that's nothing that the proofs of `a.c` lean on.
+    fn besides(&self) -> Option<Vec<(Text, u64)>> {
+        let mark = |other: Option<&Text>, name: &Text| hash_bytes(format!("{other:?}{}", self.names.contains(name)).as_bytes());
+        Some(self.names.iter().map(|one| (one.clone(), mark(None, one))).chain(self.exact.iter().map(|(new, old)| (new.clone(), mark(Some(old), old)))).collect())
     }
 }
 
@@ -359,14 +365,14 @@ impl Bodies for Library {
             let stops = stops.map(|(name, why)| (unit.symbols.iter().position(|one| *one.name == *name), why));
             for step in unit.functions.iter_mut().flat_map(|one| &mut one.blocks).flat_map(|one| &mut one.steps) {
                 if let What::Call { who: Who::Known(name), .. } = &step.what
-                    && let Some((_, why)) = stops.iter().find(|one| one.0 == Some(*name as usize))
+                    && let Some((_, why)) = stops.iter().find(|one| one.0 == Some(name.at()))
                 {
                     step.what = What::Unknown { to: None, kind: Kind::Nothing, why: (*why).into(), is_harmless: false };
                 }
             }
             // Others get on wherever it may wait. Whether there are any, `later::settle` says
             let others = unit.symbol(super::calls::OTHERS);
-            for one in unit.functions.iter_mut().filter(|one| matches!(&unit.symbols[one.symbol as usize], Symbol { name, is_private: false, .. } if !super::later::is_alone(name))) {
+            for one in unit.functions.iter_mut().filter(|one| matches!(&unit.symbols[one.symbol.at()], Symbol { name, is_private: false, .. } if !super::later::is_alone(name))) {
                 let what = What::Call { to: None, kind: Kind::Nothing, who: Who::Known(others), args: vec![], if_crash: None };
                 one.blocks[0].steps.insert(0, Step { place: one.place, what });
             }

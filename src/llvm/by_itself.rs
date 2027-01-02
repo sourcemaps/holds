@@ -251,7 +251,7 @@ pub fn is_harmless(units: &[Arc<Unit>], first: (usize, u32), is_quiet: &dyn Fn(&
         let unit = &units[at];
         let Some(called) = only_works(unit, &unit.functions[function as usize]) else { return false };
         for symbol in called {
-            let Symbol { name, is, .. } = &unit.symbols[symbol as usize];
+            let Symbol { name, is, .. } = &unit.symbols[symbol.at()];
             let next = match is {
                 Is::Function(function) => Some((at, *function)),
                 _ => bodies.get(&**name).copied(),
@@ -275,7 +275,7 @@ const OTHER: u8 = 4;
 fn only_works(unit: &Unit, function: &Function) -> Option<Vec<SymId>> {
     let (mut regs, mut inside, mut called) = (vec![0u8; function.registers as usize], 0u8, vec![]);
     for (reg, _) in &function.params {
-        *regs.get_mut(*reg as usize)? |= HANDED;
+        *regs.get_mut(reg.at())? |= HANDED;
     }
     loop {
         let before = (regs.clone(), inside);
@@ -316,14 +316,14 @@ fn only_works(unit: &Unit, function: &Function) -> Option<Vec<SymId>> {
                         inside |= if all & OWN != 0 { OTHER } else { 0 };
                         called.push(*who);
                         // `errno` belongs to nobody in particular
-                        (*to, if unit.symbols[*who as usize].name.ends_with("errno_location") { HANDED } else { OTHER })
+                        (*to, if unit.symbols[who.at()].name.ends_with("errno_location") { HANDED } else { OTHER })
                     }
                     What::Unknown { to, is_harmless: true, .. } => (*to, OTHER),
                     What::Assume { .. } => continue,
                     What::Room { .. } | What::Free { .. } | What::Call { .. } | What::Unknown { .. } => return None,
                 };
                 if let Some(to) = to {
-                    *regs.get_mut(to as usize)? |= now;
+                    *regs.get_mut(to.at())? |= now;
                 }
             }
             let jumps: Vec<&Jump> = match &block.end {
@@ -333,9 +333,9 @@ fn only_works(unit: &Unit, function: &Function) -> Option<Vec<SymId>> {
                 End::Give(_) | End::Crash(..) | End::Never => vec![],
             };
             for jump in jumps {
-                for ((reg, _), val) in std::iter::zip(&function.blocks.get(jump.to as usize)?.params, &jump.with) {
+                for ((reg, _), val) in std::iter::zip(&function.blocks.get(jump.to.at())?.params, &jump.with) {
                     let now = leads(val, &regs);
-                    *regs.get_mut(*reg as usize)? |= now;
+                    *regs.get_mut(reg.at())? |= now;
                 }
             }
         }
@@ -347,7 +347,7 @@ fn only_works(unit: &Unit, function: &Function) -> Option<Vec<SymId>> {
 
 fn leads(val: &Val, regs: &[u8]) -> u8 {
     match val {
-        Val::Reg(reg) => regs.get(*reg as usize).copied().unwrap_or(OTHER),
+        Val::Reg(reg) => regs.get(reg.at()).copied().unwrap_or(OTHER),
         Val::Num(..) | Val::Float(..) | Val::Undefined(_) => 0,
         Val::Many(all) => all.iter().fold(0, |sum, one| sum | leads(one, regs)),
         Val::Sym(..) | Val::Unknown(..) => OTHER,
@@ -364,7 +364,7 @@ pub fn call(unit: &mut Unit, function: usize, who: &str, params: &[Kind], gives:
     let place = function.place;
     for kind in params {
         args.push((if *kind == Kind::Address {
-            let to = function.registers;
+            let to = Reg::after(function.registers);
             function.registers += 1;
             steps.push(Step { place, what: What::Room { to, size: Val::Num(MANY.into(), 64), align: 16, is_local: true, is_zero: true } });
             steps.push(Step { place, what: What::Fill { at: Val::Reg(to), byte: Val::Unknown(Kind::Num(8), why.clone()), size: Val::Num(MANY.into(), 64) } });
@@ -373,7 +373,7 @@ pub fn call(unit: &mut Unit, function: usize, who: &str, params: &[Kind], gives:
             Val::Unknown(kind.clone(), why.clone())
         }, kind.clone()));
     }
-    let to = (gives != Kind::Nothing).then_some(function.registers);
+    let to = (gives != Kind::Nothing).then_some(Reg::after(function.registers));
     function.registers += to.is_some() as u32;
     steps.push(Step { place, what: What::Call { to, kind: gives, who: Who::Known(who), args, if_crash: None } });
     if let Some(first) = function.blocks.first_mut() {

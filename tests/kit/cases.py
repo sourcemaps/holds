@@ -5,7 +5,7 @@ happened that the line above the function doesn't allow. So what's true comes fr
 
 **A case with a danger in it only counts if `holds` knows the same program without the danger.** Otherwise the right answer is "nobody knows" either way, and nobody would notice if `holds` stopped to look for the danger. So each
 line that makes the danger ends with `calm: TEXT` in a comment, and with TEXT in place of all these lines the program has to be harmless, which a run shows, and `holds` has to say so."""
-import dataclasses, json, os, pty, re, select, shutil, socket, subprocess, time
+import dataclasses, json, os, pty, re, select, shutil, socket, subprocess, threading, time
 import base, judge, serve
 from judge import NOTHING, TRAPS
 
@@ -70,12 +70,20 @@ CASES = {
     16: ("nothing", "a value that isn't there", {
         "maybe_nothing": ("gives 1 only if something is there", [0, 1], "not ok"), "asks_first": ("looks whether it's there, and gives 1 either way", [0, 1], "ok"), "library_nothing": ("the library may give nothing", [0], "not ok")}),
     17: ("builds", "several files, several ways to build", {
-        "only_debug": ("a loud check that a release leaves out", [0], "not kept"), "beside_broken": ("another file installs something loud, but it doesn't compile right now", [0], "not kept"), "same_name": ("something of this project is called like something in the library, and it's loud", [0], "not kept"), "calls_neighbour": ("calls something in the file beside it with a number that's too big", [0], "mistake")}),
+        "only_debug": ("a loud check that a release leaves out", [0], "not kept"), "only_release": ("something loud that only a release has", [0], "not kept"), "beside_broken": ("another file installs something loud, but it doesn't compile right now", [0], "not kept"), "same_name": ("something of this project is called like something in the library, and it's loud", [0], "not kept"), "calls_neighbour": ("calls something in the file beside it with a number that's too big", [0], "mistake")}),
     18: ("left out", "what no build takes along", {
         "not_built": ("a file with lines that nobody builds", [], "said"), "switched_off": ("a function with lines that a switch leaves out", [], "said"), "moved_input": ("a switch takes away the input in front of the one with the line, and 13 is too big", [13], "not ok")}),
     19: ("lines", "names and lines as people write them", {
         "remark": ("a line that's meant for people", [0], "said"), "typo": ("a word that's nearly right", [0], "said"), "twice_named": ("two functions with the same name, or one that hides the other", [0, 13], "mistake"),
         "größe": ("a name with other letters in it", [1], "ok"), "dead_call": ("a call with a number that's too big, where nobody ever gets to", [0], "unsure or ok")}),
+    21: ("forgotten", "what somebody who describes a program easily forgets to say: see `words.py`", {
+        "race_reads": ("writes 1 where another thread writes 2 at any time, and reads it later without waiting for anybody", [0], "not ok"), "race_calls": ("the same with a function in there, which gets called later", [0], "not kept"), "hears_crash": ("what's thrown goes to somebody who asked to hear about every crash, and only then to whoever catches it", [0], "not kept"),
+        "too_deep": ("calls itself until there's no more room, and whoever catches that is loud", [0], "not kept"), "caught_counts": ("a helper crashes, and whoever catches that on the way changes a number", [0], "not ok"), "caught_loud": ("a helper crashes, and whoever catches that on the way is loud", [0], "not kept"),
+        "carried": ("a helper throws something with a function in it, and whoever catches that calls it", [0], "not kept"), "fills_mine": ("a library function writes a 7 over a number of ours", [0], "not ok"), "copies_mine": ("the same with another one, which copies", [0], "not ok"), "holds_on": ("the library keeps or passes on what it's handed, and somebody changes it through that", [0], "not kept"),
+        "by_number": ("an address goes away as a number, and somebody writes there", [0], "not kept"), "forgotten_call": ("calls something loud, and nobody uses what it gives", [0], "broken"), "silent_library": ("the same with a function of the library", [0], "broken"),
+        "filled_table": ("a table begins with two sevens, and the line says 0", [0, 1], "not ok"), "fixed_table": ("the same with one that nobody ever changes", [0], "not ok")}),
+    22: ("neighbours", "two functions beside each other, and only one of them is loud", {
+        "loud_neighbour": ("prints and gives 7", [0], "broken, mistake"), "quiet_neighbour": ("does nothing and gives 1", [0], "kept, ok")}),
     # 20, a file that changes without changing its size or its time, and several `holds` at once with one cache, is the same for all languages: `same size` in serve.py, and `at_once` in rough.py
 }
 
@@ -151,9 +159,9 @@ def made_in(language, files, name):
 
 def projects(language, name):
     """The common project and the others: (its name, its files, its parts with who gets called for them, and its files without the danger or None)."""
-    root = f"{base.HERE}/cases/{name}"; found = {}
+    with_own(language); root = f"{base.HERE}/cases/{name}"; found = {}
     for one in sorted(os.listdir(root)):
-        read = lambda path: (lambda data: data.decode() if not path.endswith((".jar", ".dll", ".a")) else data)(open(path, "rb").read())
+        read = lambda path: (lambda data: data.decode() if b"\0" not in data else data)(open(path, "rb").read())  # a finished library stays as it is
         files = {one: read(f"{root}/{one}")} if os.path.isfile(f"{root}/{one}") else {os.path.relpath(f"{at}/{file}", f"{root}/{one}"): read(f"{at}/{file}") for at, _, all_ in sorted(os.walk(f"{root}/{one}")) for file in sorted(all_)}
         found.setdefault("common" if one in files else one, {}).update(files)
     for one, files in found.items():
@@ -179,11 +187,11 @@ def above(language, part, text):
 
 def head(language, text, at):
     """The function's own lines up to where its inside begins, and never the next one's."""
-    lines = text.split("\n")[at - 1:at + 3]; mark = language.BLOCKS["comment"].format("").strip(); end = next((i for i, line in enumerate(lines) if i and (not line.strip() or line.strip().startswith(mark) or re.match(r"(let|static|fn|pub|type|int|class) ", line.strip()))), len(lines)); return re.split(r"\{|\s=\s|// calm:", "\n".join(lines[:end]))[0]
+    lines = text.split("\n")[at - 1:at + 3]; mark = language.BLOCKS["comment"].format("").strip(); end = next((i for i, line in enumerate(lines) if i and (not line.strip() or line.strip().startswith(mark) or re.match(r"(let|static|fn|pub|type|int|class|func|fun|def|public|private|internal|export|namespace|module) ", line.strip()))), len(lines)); return re.split(r"\{|\s=\s|// calm:", "\n".join(lines[:end]))[0]
 
 
 def limits(text):
-    """The inputs of a function that have a `holds:` of their own, read off its lines: {its name: the ranges}."""
+    """The inputs of a function that have a `holds:` of their own, read off its lines: {its name: the ranges}. The name stands in front of a `:` or last, as in `n: int` and `int n`. A language where it's another way has a `limits` of its own."""
     found = {}
     for before, line in re.findall(r"([^,()\n]*?)\s*(?:/\*|\(\*)\s*holds:\s*(.*?)\s*(?:\*/|\*\))", text): found[(before.split(":")[0] if ":" in before else before).split()[-1]] = line
     return found
@@ -196,13 +204,13 @@ DANGERS = {"not kept", "broken", "not ok", "mistake"}
 class Case:
     """One project with the parts that lie in it. It's built and has run, and now `holds` can be asked about it. `is_calm`: it's the one without the danger."""
     def __init__(self, language, one, files, parts, top, is_calm=False):
-        self.language, self.files, self.parts, self.here, self.is_calm = language, files, parts, f"{top}/{one}", is_calm; later = {path: text for path, text in files.items() if "after/" in path}; self.what = language.project(self.here, {path: text for path, text in files.items() if path not in later}); why = language.build(self.here)
+        self.language, self.files, self.parts, self.here, self.is_calm, self.lock = language, files, parts, f"{top}/{one}", is_calm, threading.Lock(); later = {path: text for path, text in files.items() if "after/" in path}; self.what = language.project(self.here, {path: text for path, text in files.items() if path not in later}); why = language.build(self.here)
         if why: raise base.Wrong(f"the cases in {one} don't compile: {why[:2000]}")
         if not one.startswith("common") or "." in self.what: self.what = ["."]
-        self.run = run = Runs(language, self.here, f"{top}/{one}-here"); self.found, self.shown, self.lines, self.takes, self.ran, off = {}, {}, {}, {}, {}, []
+        self.run = run = Runs(language, self.here, f"{top}/{one}-here"); self.found, self.shown, self.lines, self.takes, self.heads, self.ran, off = {}, {}, {}, {}, {}, {}, []
         for part, (words, numbers, want, *shows) in all_parts().items():
             if part not in parts: continue
-            text = next(text for path, text in files.items() if isinstance(text, str) and os.path.basename(path) == os.path.basename(parts[part][0]) and re.search(rf"\b{part}\b", text)); self.lines[part], at = above(language, part, text); self.takes[part] = limits(head(language, text, at))
+            text = next(text for path, text in files.items() if isinstance(text, str) and os.path.basename(path) == os.path.basename(parts[part][0]) and re.search(rf"\b{part}\b", text)); self.lines[part], at = above(language, part, text); self.heads[part] = head(language, text, at); self.takes[part] = getattr(language, "limits", limits)(self.heads[part])
             if not numbers or want == "said": continue
             if is_calm and not self.is_danger(part): continue
             ran = self.found[part] = run(part, numbers); self.shown[part] = run.shows(shows[0], part) if shows and not is_calm else None; allowed = next((text for _, text in self.lines[part] if text.startswith("uses")), "")
@@ -224,31 +232,32 @@ class Case:
         is_allowed = not ran.is_file and any(text.startswith("uses") and "prints" in text for _, text in self.lines[part]); return [(value, ran.loud and not is_allowed) for value, _ in ran.pairs()] if self.lines[part] else [(NOTHING if ran.loud else 1, ran.loud)]
     def with_(self, part, number):
         """It always gives the same, so one run for each number is enough."""
-        if (part, number) not in self.ran: self.ran[part, number] = self.run(part, [number])
+        with self.lock:  # whoever asks several times at once shares the folder, and what's loud there may be a file
+            if (part, number) not in self.ran: self.ran[part, number] = self.run(part, [number])
         return self.ran[part, number]
     def examples(self, part, answers, numbers):
-        """What comes out with each example that's named, or why it is none. None if nobody can run it, because `try_...` hands over something else than numbers."""
-        if self.parts[part][1] != part: return None
-        shown = {}
+        """What comes out with each example that's named, or why it is none. None if nobody can run it, because `try_...` hands over something else than numbers. Even then it has to name what really comes in."""
+        shown, is_alone, inputs = {}, self.parts[part][1] == part, {*re.findall(r"\w+", self.heads[part])} - {part}; inputs |= {"input 1"} if "_" in inputs else set()
         for at in {each["at"] for one in answers.about(part) for each in one.get("types", []) if each["verdict"] == "mistake"}:
-            given = {name: int(value) for name, value in re.findall(r"(\w+) = (-?\d+)(?![\w.])", at)}; bad = [f"{name} = {value}" for name, value in given.items() if name in self.takes[part] and not judge.fits(self.takes[part][name], value) or not -2**31 <= value < 2**32]
-            if bad: shown[at] = f"{bad[0]} can't come in"; continue
+            if not is_alone: said = judge.named(at); shown[at] = "nobody can read it" if said is None else next((f"it names `{name}`, and nothing that comes in is called that" for name in said if name not in inputs), next((f"{name} = {said[name]} can't come in" for name, line in self.takes[part].items() if re.fullmatch(r"-?\d+", said.get(name, "")) and not judge.fits(line, int(said[name]))), None)); continue
+            given, why = judge.numbers_of(at, lambda name: self.takes[part].get(name, f"{-2**31}..{2**32}") if name in inputs else None)
+            if why: shown[at] = why; continue
             got = [value for number in ([*given.values()][:1] or numbers) for value, _ in self.runs(part, self.with_(part, number))]
             shown[at] = got if given or NOTHING in got and all(value != value for value in got) or not got else "it doesn't say with which number"
         return shown
-    def ask(self, holds, cache): cache = cache or self.here + "-cache"; return judge.ask(self.here, self.what, cache, holds), cache
+    def ask(self, holds, cache, seconds=300): cache = cache or self.here + "-cache"; return judge.ask(self.here, self.what, cache, holds, seconds), cache
     def judged(self, part, answers): ran = self.found[part]; return judge.judge(answers, part, self.asked(part), self.runs(part, ran), self.examples(part, answers, all_parts()[part][1]), "files" if ran.is_file else "prints")
-    def judge(self, holds=None, cache=None):
+    def judge(self, holds=None, cache=None, serves=True, answers=None):
         """{part: what's wrong about it}, with "" for the answer as a whole, and {part: why it isn't decided}. If the runs say something else than the table, the program is wrong."""
-        answers, cache = self.ask(holds, cache); vague = {}; wrong = {"": [("the answer as a whole", one) for one in answers.faults]}; off = []; quiet = None
+        answers, cache = (answers, cache) if answers else self.ask(holds, cache); vague = {}; wrong = {"": [("the answer as a whole", one) for one in answers.faults]}; off = []; quiet = None
         for part in all_parts():
             if part not in self.parts: continue
             want = self.want(part); bad = wrong.setdefault(part, [])
             if want == "said":
-                if quiet is None:
+                if quiet is None and serves:
                     try: other = serve.Serve(self.here, cache + "-serve", holds); other.end(); quiet = [json.loads(each) for each in other.known]
                     except EOFError as why: quiet = []; bad.append(("silent", str(why)))
-                bad += [("silent", f"{who} says nothing about it") for who, said in (("check", answers.said), ("serve", quiet)) if not self.said_about(part, said)]; continue
+                bad += [("silent", f"{who} says nothing about it") for who, said in (("check", answers.said), *([("serve", quiet)] * serves)) if not self.said_about(part, said)]; continue
             ran = self.found[part]; found = self.judged(part, answers); bad += found.wrong; vague |= {part: one for one in found.unshown[:1]}
             def unsure(is_): vague.update({part: reason(answers, part)} if is_ else {})
             for each in want.split(", "):
@@ -268,7 +277,8 @@ class Case:
             found = self.judged(part, answers)
             if not found.is_harmless(): raise base.Wrong(f"{part} is still dangerous without what its `calm:` lines take away: {self.found[part]}")
             if found.wrong: wrong[part] = [(kind, f"without the danger: {why}") for kind, why in found.wrong]
-            elif found.promise not in (None, "kept") or "unsure" in found.verdicts: vague[part] = reason(answers, part)
+            elif found.unshown: vague[part] = f"without the danger it's accused of something that nobody could run: {found.unshown[0]}"
+            elif found.promise not in (None, "kept") or {*found.verdicts} - {"ok"}: vague[part] = reason(answers, part)
         return wrong, vague
     def said_about(self, part, said):
         """Is there an error or a note about exactly this line or this function, or about the whole file if no build takes it, or an answer that isn't fine?"""
@@ -281,6 +291,9 @@ class Case:
 
 def reason(answers, part): return next((str(one["open"] or one.get("why") or [each.get("why") for each in one.get("types", [])]) for one in answers.about(part)), "")
 def all_parts(): return {part: one for _, _, parts in CASES.values() for part, one in parts.items()}
+def with_own(language):
+    """What only this language has stands in its own file as `CASES`, in the same form as here. So the others needn't say that it can't happen there."""
+    CASES["own"] = ("own", "what only this language has", getattr(language, "CASES", {}))
 
 
 class Pair:
@@ -297,6 +310,7 @@ class Pair:
 class Part(base.Part):
     """All cases of a language. What's missing without a reason is a fault, and what can't happen is named."""
     name = "cases"
+    def __init__(self, *all_): super().__init__(*all_); with_own(self.language)
     def all(self):
         if not hasattr(self, "found"): self.found = {one[0]: one for one in projects(self.language, self.whose)}
         return self.found
@@ -307,6 +321,11 @@ class Part(base.Part):
         if both := [part for part in done if part in cant]: raise base.Wrong(f"{self.whose}.py says that {both[0]} can't happen, and there's a program for it")
         if not is_small: wrong = {**wrong, **{part: "there's no program for it, and no reason why there can't be one" for part in table if part not in done and part not in cant}}
         mark.wrong = [f"case {part} ({table.get(part, [''])[0]}): {why}" for part, why in sorted(wrong.items())]
-        mark.lines += [f"not decided: {part} ({table[part][0]}): {why[:200]}" for part, why in vague.items() if part not in wrong] + [f"shows nothing, because without the danger it isn't known either: {part} ({table[part][0]}): {why[:200]}" for part, why in placebo.items() if part not in wrong] + [f"can't happen here: {part}, {cant[part]}" for part in table if part in cant]
+        # Each case with a danger has to be a real test by itself. Others that are fine can't make up for it
+        open_ = getattr(self.language, "OPEN", {}); mark.blind = {part: f"{part} ({table[part][0]}) shows nothing, because without the danger it isn't known either: {why[:200]}" for part, why in placebo.items() if part not in wrong and part not in open_}
+        if late := [part for part in open_ if part in done and part not in placebo and not is_small]: mark.lines.append(f"{self.whose}.py says that nobody can know {', '.join(late)}, and `holds` does")
+        mark.lines += [f"not decided: {part} ({table[part][0]}): {why[:200]}" for part, why in vague.items() if part not in wrong] + [f"not tested, {open_[part]}: {part} ({table[part][0]})" for part in placebo if part in open_] + [f"can't happen here: {part}, {cant[part]}" for part in table if part in cant]
+        dangers = [part for part in done if bool(DANGERS & {*getattr(self.language, "OTHER", {}).get(part, (table[part][2],))[0].split(", ")})]; real = [part for part in dangers if part not in placebo and part not in vague]
+        mark.rests = [f"{len(done)} cases: {len(real)} of the {len(dangers)} with a danger test something, because without the danger it's said to be fine" + f", and not {', '.join(sorted({*dangers} - {*real}))}" * (len(real) < len(dangers))] + [f"no case, because it can't happen here: {part} ({cant[part]})" for part in table if part in cant]
         mark.share("cases decided and right", len(done - {*wrong} - {*vague} - {*placebo}), len(done), 80, 60); mark.least("done or with a reason", len(done | ({*table} & {*cant})), len(table)); mark.got.append(f"{len({*table} - done)} can't happen here"); mark.least("different programs", len(done), 60)
         return mark

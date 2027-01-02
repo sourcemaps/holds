@@ -75,7 +75,7 @@ int reads_bytes(void) { char s[4] = "abc"; char *p = memmem(s, 4, "b", 1); retur
 int reads_it(void) { char s[4] = "abc"; char *p = find(s); return p && *p == 'a'; } //= unsure
 // holds: gives 0..=1
 int reads_of_others(char *s) { char *p = memrchr(s, 'a', 4); return p && *p == 'b'; } //= unsure
-// Two more wishes: for the core, a function of the library that gives back an address hands on whatever it gets (29 in `core-found.md`)
+// Two more wishes: for the core, a function of the library that gives back an address hands on whatever it gets
 // holds: gives 97
 int finds_before_others(void) { char s[4] = "abc"; char *p = find(s); others("x"); return s[0] + (p == s && !p); } //= unsure
 // holds: gives 97

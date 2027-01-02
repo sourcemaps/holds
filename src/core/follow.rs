@@ -6,10 +6,10 @@
 
 use super::calls::{Heap, Memory};
 use super::effects::{Arg, Args, By, Call, Effects, Held, Known, MOST_QUESTIONS, Question, Telling, Turns, mark};
-use super::form::{Big, CAUGHT, Compare, End, Function, Jump, Kind, Math, OWN_ERROR, Part, Reg, Thrown, Turn, Type, TypeId, Unit, Val, What, Who};
+use super::form::{Big, BlockId, CAUGHT, Compare, End, Function, Jump, Kind, Math, OWN_ERROR, Part, Reg, Thrown, Turn, Type, TypeId, Unit, Val, What, Who};
 use super::program::{Fun, Program, function};
 use super::rooms::{ANYBODY, Constants, How, Lies, Now, Piece, Room, Rooms, number};
-use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO, gcd};
+use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO, gcd, up_to_limit};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +19,8 @@ use std::sync::Arc;
 pub struct Verdict {
     /// It comes from a place that others may change.
     pub is_strange: bool,
+    /// It hands a function to somebody in the library, and nobody has said what becomes of it. See `Outside::code_is_open`.
+    pub is_unsaid: bool,
     /// Out of a constant table of a function of the project, that another one has got.
     pub is_table: bool,
     /// It has to do with something that it was handed. Whoever calls it knows more.
@@ -29,7 +31,7 @@ pub struct Verdict {
 
 impl std::fmt::Debug for Verdict {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let all = [(self.is_strange, " STRANGE"), (self.is_table, " TABLE"), (self.is_handed, " HANDED"), (self.is_much, " MUCH")];
+        let all = [(self.is_strange, " STRANGE"), (self.is_unsaid, " UNSAID"), (self.is_table, " TABLE"), (self.is_handed, " HANDED"), (self.is_much, " MUCH")];
         all.iter().filter(|one| one.0).try_for_each(|one| f.write_str(one.1))
     }
 }
@@ -38,6 +40,9 @@ impl std::fmt::Debug for Verdict {
 const MOST_PASSES: u32 = 40;
 /// So much work for one function, see `Sets::work`: first with everything kept apart that can be, and then with less of that. It's about 100 for each microsecond.
 const MOST_WORK: [u64; 2] = [10_000_000, 40_000_000];
+/// The limit gets looked at between two steps. But a single one can go through thousands of rooms again and again: one of `serde_json` was still at it after 13 minutes, and the whole project waited for that. So with this many times as much, it's over in
+/// the middle of a step. Nobody else gets another answer by that: a function with that much is open anyway.
+const AT_MOST: u64 = 4;
 
 /// The way to a call of a call, and so on.
 pub struct Way {
@@ -77,7 +82,7 @@ pub struct Follow<'a> {
     exact: Vec<Option<u64>>,
     starts: Vec<Option<Now>>,
     /// The blocks as the program goes through them, and where each one is in there.
-    order: Vec<u32>,
+    order: Vec<BlockId>,
     places: Vec<u32>,
     first: Vec<u32>,
     at: u32,
@@ -149,7 +154,7 @@ enum Is {
 /// So many of the lowest bits of each register are surely 0, up to three of them.
 fn low_zeros(function: &Function) -> Vec<u8> {
     let mut all = vec![3; function.registers as usize];
-    function.params.iter().for_each(|one| all[one.0 as usize] = 0);
+    function.params.iter().for_each(|one| all[one.0.at()] = 0);
     loop {
         let old = all.clone();
         for block in &function.blocks {
@@ -162,15 +167,16 @@ fn low_zeros(function: &Function) -> Vec<u8> {
                     What::Math { op: Math::And, a, b, .. } => of(a).max(of(b)),
                     What::Choose { yes, no, .. } => of(yes).min(of(no)),
                     What::Turn { how: Turn::Cut | Turn::WiderU | Turn::WiderS, into: Kind::Num(8..), a, .. } | What::Turn { how: Turn::Same, into: Kind::Num(_), a, .. } => of(a),
+                    // any other: nothing is known about its lowest bits
                     _ => 0,
                 };
                 if let Some(to) = super::needs::written(&step.what) {
-                    all[to as usize] = all[to as usize].min(many);
+                    all[to.at()] = all[to.at()].min(many);
                 }
             }
             let mut goes = |jump: &Jump| {
-                for ((to, _), val) in function.blocks[jump.to as usize].params.iter().zip(&jump.with) {
-                    all[*to as usize] = all[*to as usize].min(zeros_of(val, &all));
+                for ((to, _), val) in function.blocks[jump.to.at()].params.iter().zip(&jump.with) {
+                    all[to.at()] = all[to.at()].min(zeros_of(val, &all));
                 }
             };
             match &block.end {
@@ -179,9 +185,9 @@ fn low_zeros(function: &Function) -> Vec<u8> {
                 End::Switch { cases, other, .. } => cases.iter().map(|one| &one.1).chain([other]).for_each(goes),
                 End::Give(_) | End::Crash(..) | End::Never => {}
             }
-            block.steps.iter().filter_map(|step| if let What::Call { if_crash: Some(jump), .. } = &step.what { Some(jump) } else { None }).for_each(|jump| {
-                for ((to, _), val) in function.blocks[jump.to as usize].params.iter().zip(&jump.with) {
-                    all[*to as usize] = all[*to as usize].min(zeros_of(val, &all));
+            block.steps.iter().filter_map(|step| step.what.if_crash()).for_each(|jump| {
+                for ((to, _), val) in function.blocks[jump.to.at()].params.iter().zip(&jump.with) {
+                    all[to.at()] = all[to.at()].min(zeros_of(val, &all));
                 }
             });
         }
@@ -201,8 +207,9 @@ fn regs_in(val: &Val, into: &mut Vec<Reg>) {
 
 fn zeros_of(val: &Val, all: &[u8]) -> u8 {
     match val {
-        Val::Reg(reg) => all[*reg as usize],
+        Val::Reg(reg) => all[reg.at()],
         Val::Num(one, _) => one.trailing_zeros().min(3) as u8,
+        // any other: nothing is known about its lowest bits
         _ => 0,
     }
 }
@@ -234,7 +241,7 @@ pub fn flat(one: &Held, into: &mut Vec<Set>) {
     }
 }
 
-fn next_of(function: &Function, block: usize, see: &mut impl FnMut(u32)) {
+fn next_of(function: &Function, block: usize, see: &mut impl FnMut(BlockId)) {
     let block = &function.blocks[block];
     match &block.end {
         End::Goto(jump) => see(jump.to),
@@ -249,7 +256,7 @@ fn next_of(function: &Function, block: usize, see: &mut impl FnMut(u32)) {
         End::Give(_) | End::Crash(..) | End::Never => {}
     }
     for step in &block.steps {
-        if let What::Call { if_crash: Some(jump), .. } = &step.what {
+        if let Some(jump) = step.what.if_crash() {
             see(jump.to);
         }
     }
@@ -328,6 +335,24 @@ impl<'a> Follow<'a> {
     }
 
     fn follow_once(&mut self, fun: Fun, is_coarse: bool) -> (Effects, Verdict) {
+        let most = MOST_WORK[is_coarse as usize];
+        self.rooms.sets.limit(AT_MOST * most);
+        let found = up_to_limit(|| self.follow_to_the_end(fun, is_coarse));
+        self.rooms.sets.limit(u64::MAX);
+        found.unwrap_or_else(|| {
+            self.spent += self.rooms.sets.spent();
+            self.verdict.is_much = true;
+            super::counts::followed(fun, is_coarse, self.rooms.sets.spent(), 0, self.rooms.passes(), self.verdict, false, (0, 0), self.work, None, 0);
+            (Self::anything(), self.verdict)
+        })
+    }
+
+    /// Everybody who leans on it is open, so it doesn't matter what's in here.
+    fn anything() -> Effects {
+        Effects { gives: Some(Held::One(Sets::marks(STRANGE))), throws: Some(Sets::marks(STRANGE)), turns: Turns { back: true, crash: true, ever: true }, ..Effects::default() }
+    }
+
+    fn follow_to_the_end(&mut self, fun: Fun, is_coarse: bool) -> (Effects, Verdict) {
         let began = std::time::Instant::now();
         let cpu = super::counts::cpu();
         (self.rooms.is_coarse, self.rooms.most_work) = (is_coarse, MOST_WORK[is_coarse as usize]);
@@ -346,7 +371,7 @@ impl<'a> Follow<'a> {
                 if self.rooms.is_over() {
                     break;
                 }
-                if let Some(now) = &self.starts[block as usize] {
+                if let Some(now) = &self.starts[block.at()] {
                     self.rooms.now = now.clone();
                     self.block(block);
                     let now = std::mem::take(&mut self.rooms.now);
@@ -366,13 +391,11 @@ impl<'a> Follow<'a> {
         let is_unknown = |one: &Call| self.rooms.sets.atoms(one.who).iter().any(|atom| self.rooms.is_open(atom.room));
         self.verdict.is_handed = self.calls.iter().any(|one| is_unknown(&one.1));
         if self.verdict.is_much || self.rooms.is_done {
-            // Everybody who leans on it is open, so it doesn't matter what's in here
             if self.shows_sizes && self.verdict.is_much {
                 eprintln!("TOO MUCH {:?} us, {} work, {} passes: {}", began.elapsed().as_micros(), self.rooms.sets.spent(), self.rooms.passes(), self.program.shown(self.unit.name(self.function.symbol)));
             }
             super::counts::followed(fun, is_coarse, self.rooms.sets.spent(), super::counts::cpu() - cpu, self.rooms.passes(), self.verdict, self.rooms.is_done, self.rooms.sizes(), self.work, None, 0);
-            let turns = Turns { back: true, crash: true, ever: true };
-            return (Effects { gives: Some(Held::One(Sets::marks(STRANGE))), throws: Some(Sets::marks(STRANGE)), turns, ..Effects::default() }, self.verdict);
+            return (Self::anything(), self.verdict);
         }
         let questions = self.all_questions();
         let ends = [self.back.as_mut(), self.crash.as_mut(), Some(&mut self.ever)];
@@ -434,18 +457,18 @@ impl<'a> Follow<'a> {
         self.order.clear();
         self.places.clear();
         self.places.resize(blocks, u32::MAX);
-        let mut todo = if blocks == 0 { vec![] } else { vec![(0, false)] };
+        let mut todo = if blocks == 0 { vec![] } else { vec![(BlockId::new(0), false)] };
         while let Some((block, is_done)) = todo.pop() {
             if is_done {
                 self.order.push(block);
-            } else if self.places[block as usize] == u32::MAX {
-                self.places[block as usize] = 0;
+            } else if self.places[block.at()] == u32::MAX {
+                self.places[block.at()] = 0;
                 todo.push((block, true));
-                next_of(self.function, block as usize, &mut |next| todo.push((next, false)));
+                next_of(self.function, block.at(), &mut |next| todo.push((next, false)));
             }
         }
         self.order.reverse();
-        self.order.iter().zip(0..).for_each(|(block, at)| self.places[*block as usize] = at);
+        self.order.iter().zip(0..).for_each(|(block, at)| self.places[block.at()] = at);
         self.first.clear();
         let mut many = 0;
         for block in &self.function.blocks {
@@ -470,7 +493,7 @@ impl<'a> Follow<'a> {
         self.types.clear();
         for (at, (reg, kind)) in self.function.params.iter().enumerate() {
             let held = self.input(kind, &mut slot);
-            self.held[*reg as usize] = held;
+            self.held[reg.at()] = held;
             kinds_in(kind, &mut |one| self.rooms.numbers_in.push(matches!(one, Kind::Num(_) | Kind::Float(_))));
             let part = self.function.inputs.iter().flatten().find_map(|input| {
                 input.parts.iter().find_map(|part| match part {
@@ -529,17 +552,17 @@ impl<'a> Follow<'a> {
         if self.is_ours() { By::Ours } else { By::Library }
     }
 
-    fn block(&mut self, block: u32) {
+    fn block(&mut self, block: BlockId) {
         let function = self.function;
-        let here = &function.blocks[block as usize];
-        for (step, number) in here.steps.iter().zip(self.first[block as usize]..) {
+        let here = &function.blocks[block.at()];
+        for (step, number) in here.steps.iter().zip(self.first[block.at()]..) {
             self.is_inside = super::within::is_inside(step);
             self.uses_masked(&step.what);
             let goes_on = self.step(number, &step.what);
             self.numbers_are_known();
             if self.is_shown {
-                let to = super::needs::written(&step.what).map_or(String::new(), |to| self.text(&self.held[to as usize]));
-                eprintln!("{block}/{number} {:?}\n        {to}{}{:?} out [{}]", step.what, if goes_on { "" } else { " never comes back" }, self.verdict, self.rooms.now.text());
+                let to = super::needs::written(&step.what).map_or(String::new(), |to| self.text(&self.held[to.at()]));
+                eprintln!("{block:?}/{number} {:?}\n        {to}{}{:?} out [{}]", step.what, if goes_on { "" } else { " never comes back" }, self.verdict, self.rooms.now.text());
             }
             if !goes_on {
                 return;
@@ -606,7 +629,7 @@ impl<'a> Follow<'a> {
     }
 
     fn go(&mut self, jump: &Jump, now: Now) {
-        let to = jump.to as usize;
+        let to = jump.to.at();
         let mut is_new = match &mut self.starts[to] {
             Some(old) => old.join(&now, &mut self.rooms.sets),
             none => {
@@ -617,9 +640,9 @@ impl<'a> Follow<'a> {
         let function = self.function;
         for ((reg, _), val) in function.blocks[to].params.iter().zip(&jump.with) {
             let more = self.val(val);
-            let sum = self.join(&self.held[*reg as usize].clone(), &more);
-            if sum != self.held[*reg as usize] {
-                self.held[*reg as usize] = sum;
+            let sum = self.join(&self.held[reg.at()].clone(), &more);
+            if sum != self.held[reg.at()] {
+                self.held[reg.at()] = sum;
                 is_new = true;
             }
         }
@@ -693,7 +716,7 @@ impl<'a> Follow<'a> {
 
     pub fn val(&mut self, val: &Val) -> Held {
         match val {
-            Val::Reg(reg) => self.held[*reg as usize].clone(),
+            Val::Reg(reg) => self.held[reg.at()].clone(),
             Val::Num(one, _) => Held::One(number(*one)),
             Val::Float(one, _) => Held::One(number(*one as u128)),
             Val::Sym(name, plus) => Held::One(self.rooms.symbol(self.fun.0, *name, *plus, false)),
@@ -712,7 +735,7 @@ impl<'a> Follow<'a> {
     pub fn exact(&self, val: &Val) -> Option<u64> {
         match val {
             Val::Num(one, _) => u64::try_from(*one).ok(),
-            Val::Reg(reg) => self.exact[*reg as usize],
+            Val::Reg(reg) => self.exact[reg.at()],
             Val::Float(..) | Val::Sym(..) | Val::Many(_) | Val::Undefined(_) | Val::Unknown(..) => None,
         }
     }
@@ -724,21 +747,21 @@ impl<'a> Follow<'a> {
     }
 
     pub fn set(&mut self, to: Reg, held: Held) {
-        self.held[to as usize] = held;
+        self.held[to.at()] = held;
     }
 
     /// False if it doesn't go on from here.
     fn step(&mut self, number_of_step: u32, what: &'a What) -> bool {
         match what {
             What::Math { to, op, bits, a, b, big } => {
-                let is_big = matches!(big, Big::CrashesS | Big::CrashesU) && !matches!(op, Math::And | Math::Or | Math::Xor | Math::Ones | Math::Leading | Math::Reversed);
+                let is_big = big.crashes() && !matches!(op, Math::And | Math::Or | Math::Xor | Math::Ones | Math::Leading | Math::Reversed);
                 let is_by_zero = *big == Big::Wraps && matches!(op, Math::DivU | Math::DivS | Math::RemU | Math::RemS) && self.exact(b).is_none_or(|one| one == 0);
                 if is_big || is_by_zero {
                     self.may_crash();
                 }
                 // What was always the same on the way so far needn't be that any more
-                self.exact[*to as usize] = self.calculated(*op, *bits, a, b).or_else(|| self.lowest_bits(*op, *bits, a, b));
-                if let Some(known) = self.exact[*to as usize] {
+                self.exact[to.at()] = self.calculated(*op, *bits, a, b).or_else(|| self.lowest_bits(*op, *bits, a, b));
+                if let Some(known) = self.exact[to.at()] {
                     self.set(*to, Held::One(number(known as u128)));
                     return true;
                 }
@@ -753,8 +776,8 @@ impl<'a> Follow<'a> {
                 self.set(*to, Held::One(made));
             }
             What::Compare { to, op, bits, a, b } => {
-                self.exact[*to as usize] = if let (Some(a), Some(b), ..=64) = (self.exact(a), self.exact(b), *bits) { Some(compare(*op, *bits, a, b) as u64) } else { None };
-                if let Some(known) = self.exact[*to as usize] {
+                self.exact[to.at()] = if let (Some(a), Some(b), ..=64) = (self.exact(a), self.exact(b), *bits) { Some(compare(*op, *bits, a, b) as u64) } else { None };
+                if let Some(known) = self.exact[to.at()] {
                     self.set(*to, Held::One(number(known as u128)));
                     return true;
                 }
@@ -778,11 +801,11 @@ impl<'a> Follow<'a> {
                 if let (Turn::Cut, Kind::Num(bits), Kind::Num(many)) = (how, from, into)
                     && let Some(known) = self.cut_to_lowest(*bits, *many, a)
                 {
-                    self.exact[*to as usize] = Some(known);
+                    self.exact[to.at()] = Some(known);
                     self.set(*to, Held::One(number(known as u128)));
                     return true;
                 }
-                self.exact[*to as usize] = match (how, into) {
+                self.exact[to.at()] = match (how, into) {
                     (Turn::Cut, Kind::Num(bits)) => self.exact(a).map(|one| one & mask(*bits)),
                     (Turn::WiderU, _) => self.exact(a),
                     (Turn::WiderS, Kind::Num(bits @ ..=64)) => if let Kind::Num(old) = from { self.exact(a).map(|one| signed(*old, one) as u64 & mask(*bits)) } else { None },
@@ -807,7 +830,7 @@ impl<'a> Follow<'a> {
                 // Java says that nobody knows an object if it's of another class. It's still the same one, and it comes from where that comes from
                 let is_other = |one: &Val| self.program.numbers_stay_numbers && matches!(one, Val::Unknown(Kind::Address, _));
                 let when = self.decided(when, true);
-                self.exact[*to as usize] = match when {
+                self.exact[to.at()] = match when {
                     Some(when) => self.exact(if when != 0 { yes } else { no }),
                     None => self.exact(yes).filter(|one| self.exact(no) == Some(*one)),
                 };
@@ -832,10 +855,12 @@ impl<'a> Follow<'a> {
                 let held = self.put(into, at, val);
                 self.set(*to, held);
             }
-            What::Room { to, size: _, align, is_local, is_zero } => {
+            What::Room { to, size, align, is_local, is_zero } => {
                 let room = Room::Own(number_of_step);
                 let made = if *is_local { self.rooms.local(room) } else { self.rooms.address(room, Off::START) };
                 self.rooms.lies_at_multiple(made, u64::from(*align));
+                let size = self.exact(size);
+                self.rooms.is_as_large_as(made, size);
                 if *is_zero {
                     self.rooms.store(made, Off::START, ANY_SIZE, Sets::marks(ZERO));
                 }
@@ -1029,7 +1054,7 @@ impl<'a> Follow<'a> {
             return match into {
                 Kind::Address if matches!(from, Kind::Num(_)) && self.exact(a) != Some(0) => Held::One(Sets::marks(STRANGE)),
                 Kind::Address => held,
-                _ => self.shape(into, &mut |_, _| Sets::marks(SMALL)),
+                Kind::Nothing | Kind::Num(_) | Kind::Float(_) | Kind::Many(..) => self.shape(into, &mut |_, _| Sets::marks(SMALL)),
             };
         }
         match how {
@@ -1126,7 +1151,7 @@ impl<'a> Follow<'a> {
             _ if self.masked.is_empty() => true,
             What::Math { op: Math::And, bits, a, b, .. } => self.lowest_bits(Math::And, *bits, a, b).is_some(),
             What::Turn { how: Turn::Cut, from: Kind::Num(bits), into: Kind::Num(many), a, .. } => self.cut_to_lowest(*bits, *many, a).is_some(),
-            _ => false,
+            What::Math { .. } | What::Compare { .. } | What::FloatMath { .. } | What::FloatCompare { .. } | What::Turn { .. } | What::Choose { .. } | What::Pick { .. } | What::Put { .. } | What::Room { .. } | What::Free { .. } | What::Move { .. } | What::Load { .. } | What::Store { .. } | What::Copy { .. } | What::Fill { .. } | What::Call { .. } | What::Unknown { .. } | What::Assume { .. } => false,
         };
         if is_asked {
             return;
@@ -1157,7 +1182,7 @@ impl<'a> Follow<'a> {
         }
         let address = match address {
             Val::Reg(one) if self.looks.contains_key(one) => self.looks[one],
-            one => self.whole(one),
+            one @ (Val::Reg(_) | Val::Num(..) | Val::Float(..) | Val::Sym(..) | Val::Many(_) | Val::Undefined(_) | Val::Unknown(..)) => self.whole(one),
         };
         self.rooms.lowest_bits(address, mask)
     }
@@ -1169,30 +1194,11 @@ impl<'a> Follow<'a> {
 
     /// A number that's always the same, because it's made of such numbers.
     fn calculated(&self, op: Math, bits: u8, a: &Val, b: &Val) -> Option<u64> {
-        if bits > 64 {
-            return None;
-        }
         // Nothing is left of the other one
-        if matches!(op, Math::And | Math::Mul) && (self.exact(a) == Some(0) || self.exact(b) == Some(0)) {
+        if bits <= 64 && matches!(op, Math::And | Math::Mul) && (self.exact(a) == Some(0) || self.exact(b) == Some(0)) {
             return Some(0);
         }
-        let a = self.exact(a)?;
-        let alone = matches!(op, Math::Ones | Math::Leading | Math::Reversed);
-        let b = if alone { 0 } else { self.exact(b)? };
-        let made = match op {
-            Math::Add => a.wrapping_add(b),
-            Math::Sub => a.wrapping_sub(b),
-            Math::Mul => a.wrapping_mul(b),
-            Math::DivU => a.checked_div(b)?,
-            Math::RemU => a.checked_rem(b)?,
-            Math::And => a & b,
-            Math::Or => a | b,
-            Math::Xor => a ^ b,
-            Math::Shl if b < bits as u64 => a << b,
-            Math::ShrU if b < bits as u64 => a >> b,
-            Math::Shl | Math::ShrU | Math::ShrS | Math::DivS | Math::RemS | Math::Ones | Math::Leading | Math::Reversed => return None,
-        };
-        Some(made & mask(bits))
+        made_of(op, bits, self.exact(a)?, self.exact(b)?)
     }
 
     /// What's worked out from two values. An address goes along, whatever happens to it.
@@ -1389,7 +1395,7 @@ impl<'a> Follow<'a> {
                             found.push(Is::Harmless);
                             continue;
                         }
-                        Is::Type(ty) => match &self.unit.types[ty as usize] {
+                        Is::Type(ty) => match &self.unit.types[ty.at()] {
                             Type::Address { to, .. } => *to,
                             Type::Num { .. } | Type::Float { .. } | Type::List { .. } | Type::Array { .. } | Type::Struct { .. } | Type::Choice { .. } | Type::Code | Type::Unknown { .. } => return None,
                         },
@@ -1420,15 +1426,36 @@ fn is_most(mask: u64) -> bool {
     mask != 0 && low <= 12 && high <= 16 && mask.count_ones() + low + high == 64
 }
 
-fn mask(bits: u8) -> u64 {
+/// What comes out of these two numbers, if this is one of the plain ways to calculate.
+pub fn made_of(op: Math, bits: u8, a: u64, b: u64) -> Option<u64> {
+    if bits > 64 {
+        return None;
+    }
+    let made = match op {
+        Math::Add => a.wrapping_add(b),
+        Math::Sub => a.wrapping_sub(b),
+        Math::Mul => a.wrapping_mul(b),
+        Math::DivU => a.checked_div(b)?,
+        Math::RemU => a.checked_rem(b)?,
+        Math::And => a & b,
+        Math::Or => a | b,
+        Math::Xor => a ^ b,
+        Math::Shl if b < bits as u64 => a << b,
+        Math::ShrU if b < bits as u64 => a >> b,
+        Math::Shl | Math::ShrU | Math::ShrS | Math::DivS | Math::RemS | Math::Ones | Math::Leading | Math::Reversed => return None,
+    };
+    Some(made & mask(bits))
+}
+
+pub fn mask(bits: u8) -> u64 {
     if bits >= 64 { u64::MAX } else { (1 << bits) - 1 }
 }
 
-fn signed(bits: u8, one: u64) -> i64 {
+pub fn signed(bits: u8, one: u64) -> i64 {
     if bits == 0 || bits >= 64 { one as i64 } else { (one << (64 - bits)) as i64 >> (64 - bits) }
 }
 
-fn compare(op: super::form::Compare, bits: u8, a: u64, b: u64) -> bool {
+pub fn compare(op: super::form::Compare, bits: u8, a: u64, b: u64) -> bool {
     use super::form::Compare;
     let signed = |one: u64| signed(bits, one);
     match op {
@@ -1453,7 +1480,7 @@ fn size_of(unit: &Unit, ty: TypeId, depth: u32) -> Option<u64> {
     if depth > 20 {
         return None;
     }
-    match &unit.types[ty as usize] {
+    match &unit.types[ty.at()] {
         Type::Num { bits, .. } | Type::Float { bits } => Some((*bits as u64).div_ceil(8)),
         Type::Address { .. } | Type::Code => Some(8),
         Type::List { size, .. } | Type::Struct { size, .. } | Type::Choice { size, .. } | Type::Unknown { size, .. } => Some(*size),
@@ -1468,7 +1495,7 @@ fn types_in(unit: &Unit, ty: TypeId, from: u64, off: Off, found: &mut Vec<Is>, d
     if size == 0 || !is_there(from, size) {
         return true;
     }
-    match &unit.types[ty as usize] {
+    match &unit.types[ty.at()] {
         Type::Num { .. } | Type::Float { .. } | Type::Address { .. } | Type::Code => found.push(Is::Type(ty)),
         Type::List { address_at, item, .. } => {
             if is_there(from + address_at, 8) {
@@ -1494,7 +1521,7 @@ fn has_code(unit: &Unit, one: TypeId, seen: &mut Vec<TypeId>) -> bool {
         return false;
     }
     seen.push(one);
-    match &unit.types[one as usize] {
+    match &unit.types[one.at()] {
         Type::Num { .. } | Type::Float { .. } => false,
         Type::Address { to: item, .. } | Type::List { item, .. } | Type::Array { item, .. } => has_code(unit, *item, seen),
         Type::Struct { fields, .. } => fields.iter().any(|field| has_code(unit, field.ty, seen)),

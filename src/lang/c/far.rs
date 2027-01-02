@@ -199,7 +199,7 @@ impl Sums {
         let rooms: FxHashSet<Reg> = function.blocks.iter().flat_map(|one| &one.steps).filter_map(|one| if let What::Room { to, .. } = one.what { Some(to) } else { None }).collect();
         let mut comes: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
         for (block, one) in function.blocks.iter().enumerate() {
-            jumps(&one.end).into_iter().for_each(|one| comes.entry(one.to as usize).or_default().push(block));
+            jumps(&one.end).into_iter().for_each(|one| comes.entry(one.to.at()).or_default().push(block));
         }
         let mut left: Vec<Kept> = vec![];
         for (block, one) in function.blocks.iter().enumerate() {
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn sums() {
-        let reg = |one, bits| Sum { bits, of: vec![(Part::Reg(one), 1)], plus: 0 };
+        let reg = |one, bits| Sum { bits, of: vec![(Part::Reg(Reg::new(one)), 1)], plus: 0 };
         let used = reg(1, 32).wider(true);
         // `64 - used + used`, with 64 bits, and as an `int`
         assert_eq!(Sum::number(64, 64).and(&used, u64::MAX).and(&used, 1), Sum::number(64, 64));

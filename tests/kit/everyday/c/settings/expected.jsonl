@@ -1,0 +1,13 @@
+{"file": "src/rules.c", "function": "cut", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/rules.c", "function": "cut_far", "needs": [], "open": false, "types": "ok"}
+{"file": "src/rules.c", "function": "noted", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/rules.c", "function": "quietly", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/rules.c", "function": "stepped", "needs": [], "open": false, "types": "ok"}
+{"file": "src/rules.c", "function": "stepped_far", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/shelf.c", "function": "put", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/shelf.c", "function": "both", "needs": ["prints"], "open": false, "promise": "broken"}
+{"file": "src/shelf.h", "function": "first_of", "needs": [], "open": false, "promise": "kept"}
+{"file": "src/fast.c", "function": "first", "needs": [], "open": false, "types": "ok"}
+{"file": "src/fast.c", "function": "first_signed", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/fast.c", "function": "is_nan", "needs": [], "open": false, "types": "mistake"}
+{"file": "src/fast.c", "function": "middle", "needs": [], "open": false, "promise": "kept"}

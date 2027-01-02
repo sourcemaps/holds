@@ -110,7 +110,7 @@ impl<'a, 'd> Types<'a, 'd> {
 
     pub fn add(&mut self, one: Type) -> TypeId {
         self.all.push(one);
-        self.all.len() as TypeId - 1
+        TypeId::new(self.all.len() - 1)
     }
 
     pub fn unknown(&mut self, size: u64, why: &str) -> TypeId {
@@ -142,7 +142,7 @@ impl<'a, 'd> Types<'a, 'd> {
             let ty = self.add(one);
             one = Type::Struct { name: name.into(), size, fields: vec![Field { name: "".into(), at: 0, ty }] };
         }
-        self.all[number as usize] = one;
+        self.all[number.at()] = one;
         number
     }
 
@@ -208,7 +208,7 @@ impl<'a, 'd> Types<'a, 'd> {
             // another name for the same type
             _ => {
                 let same = self.of(base);
-                self.all[same as usize].clone()
+                self.all[same.at()].clone()
             }
         }
     }
@@ -220,7 +220,7 @@ impl<'a, 'd> Types<'a, 'd> {
                 return false;
             }
             seen.push(one);
-            match &types[one as usize] {
+            match &types[one.at()] {
                 Type::Num { .. } | Type::Float { .. } => false,
                 Type::Address { to: item, .. } | Type::List { item, .. } | Type::Array { item, .. } => look(types, *item, seen),
                 Type::Struct { size: 0, fields, .. } if fields.is_empty() => false,
@@ -286,7 +286,7 @@ impl<'a, 'd> Types<'a, 'd> {
         if tag == "DW_TAG_enumeration_type" {
             // A number, and only those that have a name
             let base = self.of(one.id("baseType"));
-            let Type::Num { bits, signed, .. } = self.all[base as usize] else { return Type::Unknown { size, why: "is an odd enum".into(), has_code: false } };
+            let Type::Num { bits, signed, .. } = self.all[base.at()] else { return Type::Unknown { size, why: "is an odd enum".into(), has_code: false } };
             let mut only: Vec<(i128, i128)> = elements.into_iter().flatten().filter_map(|id| self.metadata.get(id).raw("value")?.parse().ok()).map(|one| (one, one)).collect();
             only.sort_unstable();
             return Type::Num { bits, signed, only: Some(only.into()), shown: Shown::Number };
@@ -416,7 +416,7 @@ impl<'a, 'd> Places<'a, 'd> {
 
     /// Does Rust's own library make a number of an address here (`addr()`, a `transmute`, `offset_from`)? By Rust's rules, nobody may get back to the address by that. Only `expose_provenance` says that one may, and
     /// so does every `as usize` in the project. Whoever asks for `addr()` in the project's own text has the number as well. Rust's documentation says that he can't get back by it, but without optimizing he does, as with two
-    /// addresses that get compared (core-found 95), so that counts. Whoever hashes an address hands its number to a hasher, and that may be anybody's: nothing in Rust's documentation says that he can't get back by it, so that counts too.
+    /// addresses that get compared, so that counts. Whoever hashes an address hands its number to a hasher, and that may be anybody's: nothing in Rust's documentation says that he can't get back by it, so that counts too.
     /// For the number behind `!dbg`.
     pub fn only_looks(&self, id: u32) -> bool {
         let Some((file, name)) = self.in_library(self.metadata.get(id).id("scope")) else { return false };

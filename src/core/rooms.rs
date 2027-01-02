@@ -133,6 +133,8 @@ struct Place {
     is_taken: bool,
     /// Its address is a multiple of this. 1: nobody has said anything about that, as with everything that comes from a caller.
     align: u64,
+    /// So many bytes are in it. `i64::MAX`: nobody has said that.
+    ends: i64,
 }
 
 /// Who has the address of a room? Nobody else, those behind an input or in a function that somebody handed over, or anybody.
@@ -409,10 +411,10 @@ impl<'a> Rooms<'a> {
             Room::Own(_) | Room::Made(..) | Room::In(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => (0, number as u32),
         };
         if number == self.all.len() {
-            self.all.push(Place { room, depth, root, behind: 0, lies: vec![], read_in: 0, is_mixed: false, is_in_heap: false, is_local: false, is_taken: false, align: 1 });
+            self.all.push(Place { room, depth, root, behind: 0, lies: vec![], read_in: 0, is_mixed: false, is_in_heap: false, is_local: false, is_taken: false, align: 1, ends: i64::MAX });
         } else {
             let place = &mut self.all[number];
-            (place.room, place.depth, place.root, place.behind, place.read_in, place.is_mixed, place.is_in_heap, place.is_local, place.is_taken, place.align) = (room, depth, root, 0, 0, false, false, false, false, 1);
+            (place.room, place.depth, place.root, place.behind, place.read_in, place.is_mixed, place.is_in_heap, place.is_local, place.is_taken, place.align, place.ends) = (room, depth, root, 0, 0, false, false, false, false, 1, i64::MAX);
             place.lies.clear();
         }
         self.all[root as usize].behind += 1;
@@ -462,12 +464,51 @@ impl<'a> Rooms<'a> {
         self.sets.one(number, Off::START)
     }
 
+    /// The address of each item in this list. If nobody can tell them apart, it's one address that may be any of them. None: there's no list, only a number in its place.
+    pub fn items(&mut self, list: Set, size: u16) -> Vec<Set> {
+        if self.sets.many(list) == 0 && self.sets.flags(list) & !(ZERO | SMALL | COUNTED) == 0 {
+            return vec![];
+        }
+        // If anything more comes in there, this has to be looked at again
+        self.load(list, Off::START, 8, How::ADDRESS);
+        let size = size.max(1) as i64;
+        let end = match (self.sets.many(list), self.sets.atom(list, 0)) {
+            (1, Some(Atom { room, off })) if self.sets.flags(list) == 0 && self.is_own(room) => {
+                let place = &self.all[self.same(room) as usize];
+                let end = |one: &Piece| Some(one.at.exact()? + if one.size == ANY_SIZE { return None } else { one.size as i64 });
+                let end = if place.is_mixed { None } else { place.lies.iter().map(end).try_fold(0, |most, one| Some(most.max(one?))) };
+                off.exact().and_then(|at| Some((end? - at).max(0) as u64)).map(|bytes| bytes.div_ceil(size as u64)).filter(|many| *many <= 32)
+            }
+            _ => None,
+        };
+        match end {
+            Some(many) => (0..many as i64).map(|at| self.further(list, Off::exactly(at * size))).collect(),
+            None => vec![self.further(list, Off::many(size as u64, u64::MAX))],
+        }
+    }
+
     /// A new room lies at a multiple of this.
     pub fn lies_at_multiple(&mut self, one: Set, align: u64) {
         if let Some(atom) = self.sets.atom(one, 0) {
             let room = self.same(atom.room) as usize;
             self.all[room].align = align.max(1);
         }
+    }
+
+    /// A new room has so many bytes. `None`: nobody here knows how many.
+    pub fn is_as_large_as(&mut self, one: Set, size: Option<u64>) {
+        if let Some(atom) = self.sets.atom(one, 0) {
+            let room = self.same(atom.room) as usize;
+            self.all[room].ends = size.and_then(|one| i64::try_from(one).ok()).unwrap_or(i64::MAX);
+        }
+    }
+
+    /// Is that behind the end of a room, or before its beginning, while the same address may be inside as well? Whoever walks over a list stands there at the last, and doesn't read there. If it's nowhere else, something is wrong, and then
+    /// it counts. (`WORDS.md`, limit 2: by moving an address, nobody gets from one thing into another.)
+    fn has_passed(&self, from: Set, atom: Atom, further: Off) -> bool {
+        let (room, ends) = (self.same(atom.room), self.all[self.same(atom.room) as usize].ends);
+        let is_outside = |one: &Atom| one.off.and(further).exact().is_some_and(|at| !(0..ends).contains(&at));
+        ends != i64::MAX && is_outside(&atom) && self.sets.atoms(from).iter().any(|one| self.same(one.room) == room && !is_outside(one))
     }
 
     /// Some of the lowest bits of these addresses, if everybody knows them: by how the room lies, and by where in it that is. `mask`: which ones.
@@ -614,6 +655,7 @@ impl<'a> Rooms<'a> {
             let room = match self.room(atom.room) {
                 Room::Code(fun, _) => format!("fn {}", self.program.shown(self.units[fun.0 as usize].name(function(&self.units[fun.0 as usize], fun).symbol))),
                 Room::Name(unit, name, _) => format!("fn {}", self.program.shown(self.units[unit as usize].name(name))),
+                // any other: only for whoever reads it
                 other => format!("{}:{other:?}", atom.room),
             };
             all.push(format!("{room}{}", if atom.off == Off::START { String::new() } else { format!("+{:?}", atom.off) }));
@@ -672,7 +714,7 @@ impl<'a> Rooms<'a> {
             Room::Each(_, step) if step == off => return from,
             // One more like the last two: that's a list, and from there on nobody tells apart which one it is
             Room::Behind(before, step, _) if step == off && matches!(self.room(before), Room::Behind(_, step, _) if step == off) => Room::Each(from, off),
-            _ => Room::Behind(from, off, how),
+            Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Code(..) | Room::Name(..) | Room::Constant(_) | Room::Own(_) | Room::Made(..) | Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Answer(..) | Room::Thrown(_) | Room::Apart(..) => Room::Behind(from, off, how),
         };
         if let Some(known) = self.numbers.get(&wanted) {
             return *known;
@@ -775,6 +817,9 @@ impl<'a> Rooms<'a> {
         let mut found = self.led_by(from, !how.is_number);
         for at in 0.. {
             let Some(atom) = self.sets.atom(from, at) else { break };
+            if self.has_passed(from, atom, further) {
+                continue;
+            }
             let one = self.lies_at(atom.room, atom.off.and(further), size, How { is_late: self.now.is_late, ..how });
             found = self.sets.and(found, one);
             if self.is_wild(atom.room) {
@@ -1071,11 +1116,12 @@ impl<'a> Rooms<'a> {
         let mut lies = vec![];
         for one in others {
             let other = &mut self.all[*one as usize];
-            let (is_local, is_taken, align) = (other.is_local, other.is_taken, other.align);
+            let (is_local, is_taken, align, ends) = (other.is_local, other.is_taken, other.align, other.ends);
             lies.append(&mut other.lies);
             self.all[*first as usize].is_local &= is_local;
             self.all[*first as usize].is_taken |= is_taken;
             self.all[*first as usize].align = self.all[*first as usize].align.min(align);
+            self.all[*first as usize].ends = self.all[*first as usize].ends.max(ends);
         }
         self.all[*first as usize].is_in_heap = true;
         self.blur(*first);
@@ -1275,7 +1321,7 @@ impl<'a> Rooms<'a> {
         match self.room(room) {
             Room::Constant(one) => self.constant(one, Off::ANY, ANY_SIZE, true),
             _ if self.is_own(room) && self.is_in_heap(room) => self.theirs(),
-            _ => {
+            Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Code(..) | Room::Name(..) | Room::Own(_) | Room::Made(..) | Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => {
                 let there = self.behind(room, if off.is_exact() { Off::ANY } else { off }, How { is_late, ..BEYOND });
                 self.sets.one(there, self.anywhere())
             }

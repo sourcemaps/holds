@@ -45,8 +45,9 @@ let half = Listed { file: "a.x".into(), name: "half".into(), first: 1, last: 1, 
 let look = Look { units: vec![Arc::new(unit)], functions: vec![half], ..Look::default() };
 ```
 The core answers `{"file": "a.x", "function": "half", .., "needs": [], "open": null, "types": [{"line": 1, "what": "gives 0..=100", "verdict": "mistake", "at": "n = .."}]}`.
+If a list knows more exactly what it needs, there's `"kinds": ["environment(change)", "files"]` behind `needs`. A word without a kind in there: nobody knows which one. Nothing gets decided by that.
 
-## What you hand over (`src/lang/mod.rs`)
+## What you hand over (`src/core/look.rs`)
 **`Language`** says which files are yours, whether a folder is a project of yours, and which project a file belongs to. `open` gives a **`Project`**, and its `look` is called again and again:
 - `named`: the files that somebody asked about. Empty: the whole project. You may hand over more than that; what nobody asked about isn't shown.
 - `changed`: these files aren't the same as at the last look, **whatever their times and sizes say**.
@@ -70,6 +71,7 @@ The core answers `{"file": "a.x", "function": "half", .., "needs": [], "open": n
 |---|---|
 | `units` | The compiled code in the inner form, one `Unit` or many. Your code, and as much of the library's as you like |
 | `outside` | For each name without a body that counts: an `Outside`. **A name that isn't in here and has no body is open** |
+| `listed` | What a list says that functions of the library need, by name. It counts beside `outside` and beside their bodies, see *Lists* |
 | `bodies` | If you can fetch bodies of the library later, when a proof wants one. Otherwise `None` |
 | `functions` | One `Listed` for each function that people see in the source. Tests are left out |
 | `loose` | Lines with `holds:` about something that belongs to no function. They end as errors with a reason |
@@ -144,6 +146,17 @@ bytes from the beginning of the value (`Loaded`), or the address of the whole va
 - An `Outside` counts more than a body with the same name, unless that body is `is_ours`.
 - **If two of these contradict each other, the more careful one counts** (`is_consistent` in `src/core/program.rs`): the core takes such a function for `Anything`. `Room` and `Frees` are only for what does nothing else. An allocator that calls what
   it's handed, or that runs code of others, isn't one of those.
+
+- **`code_is_open`**: only a list knows this one, and that says nothing about a function that it's handed. Whoever hands it one is open, and everybody else isn't.
+
+### Lists (`src/lang/lists.rs`)
+A list says what each function of one version of a runtime needs, with kinds: `environment(change)`. `lists::of(["C", "glibc", "2.39"])` gives the one for exactly that version, or none, and then everything is as if there were no lists.
+- **It answers that one question only.** What a function gives, writes and keeps stays your business, and so does everything that needs more than a constant to see it.
+- Your table or the code says something about a function as well: put what the list says into `Look::listed`, and both count. Only the list knows it: put `Line::outside` into `outside`, where the worst counts for everything else.
+- `List::says(name, today)`: `today` are the words that your table has for this very function. They keep their meaning, and the kinds stand beside them.
+- **No proof takes away what a list says**, unless it shows that nobody gets to that call (`Program::hidden`). If the search finds the same word in the body itself, a proof may look into that.
+- By argument: `Line::with` adds up all lines that fit. What you can't tell is `Value::Unknown`, or `None` for a named test, and then the line for that counts.
+- A list is made by `tests/lists/make.py` out of a store, and never by hand.
 
 **Decide by whole names, never by how one begins.** `panic_log` isn't `panic`, and a project may have its own `System`. This was the most frequent way to a wrong "fine" in the two older versions.
 

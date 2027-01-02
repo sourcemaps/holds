@@ -13,10 +13,10 @@ mod safe;
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Scoped temporary workspace inside the repository directory so tests never touch outside paths.
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp").join(format!("{tag}-{}-{id}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -40,7 +40,7 @@ impl Drop for TempDir {
     }
 }
 
-fn check_one(tag: &str, code: &str) -> (Look, Vec<Answer>) {
+pub(super) fn check_one(tag: &str, code: &str) -> (Look, Vec<Answer>) {
     let tmp = TempDir::new(tag);
     let file = tmp.write("a.c", code);
     let kept = tmp.0.join(".kept");
@@ -53,7 +53,7 @@ fn check_one(tag: &str, code: &str) -> (Look, Vec<Answer>) {
     (look, ans)
 }
 
-fn check_proj(tag: &str, files: &[(&str, &str)]) -> (Look, Vec<Answer>) {
+pub(super) fn check_proj(tag: &str, files: &[(&str, &str)]) -> (Look, Vec<Answer>) {
     let tmp = TempDir::new(tag);
     for (rel, content) in files {
         tmp.write(rel, content);
@@ -1008,6 +1008,244 @@ fn files_that_count_for_all() {
         let root = C.project_of(&file).unwrap_or(file);
         assert_eq!(by_name(&answers(&C.open(&root, &tmp.0.join(".kept")).look(&[], &[])), "b").promise(), Some(right), "{code}{others:?}");
     }
+}
+
+/// Until core-found 271 is done, a file that nobody compiles here counts for nothing, whatever stands in it: most are stand-ins for other systems, and git lost 340 answers by one of them. So these are
+/// `kept`, as in 0.0.6-pre.1, and for `lib/own.c` in this `Makefile` that's wrong. The same file beside the `Makefile` belongs to the project, and if it doesn't compile, it still counts for everybody.
+#[test]
+fn what_nobody_compiles_counts_for_nothing() {
+    let work = "#include <assert.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n// holds: uses nothing\nint rooms(void) { char *a = malloc(3); int b = a != 0; free(a); return b; }\n\
+        // holds: uses nothing\nint copies(const char *a) { char *b = strdup(a); return b != 0; }\n// holds: uses nothing\nint numbers(const char *a) { return atoi(a); }\n\
+        // holds: uses exit\nvoid ends(void) { exit(1); }\n// holds: uses open\nint closes(FILE *f) { return fclose(f); }\n\
+        // holds: uses nothing\nvoid clears(char *to, unsigned n) { for (unsigned i = 0; i < n; i++) to[i] = 0; }\n// holds: uses nothing\nint half(int n) { assert(n > 0); return n / 2; }\n";
+    let main = "int half(int n);\n// holds: uses nothing\nint main(void) { return half(4); }\n";
+    let own = "#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic char room[999];\nvoid *malloc(size_t n) { return room; }\nvoid free(void *a) { puts(\"LOUD\"); }\n\
+        char *strdup(const char *a) { puts(\"LOUD\"); return 0; }\nint atoi(const char *a) { puts(\"LOUD\"); return 1; }\nvoid *memset(void *a, int c, size_t n) { return a; }\nstruct packet { int clone; };\n\
+        static void loud(void) { puts(\"LOUD\"); }\nstatic void on(int n) { loud(); }\n__attribute__((constructor)) static void begins(void) { atexit(loud); signal(SIGABRT, on); }\n\
+        FILE *opens(void) { return popen(\"echo LOUD\", \"r\"); }\n";
+    for (at, more, right) in [("lib/own.c", "", "kept"), ("compat/deep/own.c", "", "kept"), ("own.c", "int gone(void) { return nobody_has_this; }\n", "open")] {
+        let build = format!("prog: main.c work.c {at}\n\tcc -o prog main.c work.c {at}\n");
+        let (_, all) = check_proj("nothing", &[("Makefile", &build), ("main.c", main), ("work.c", work), (at, &format!("{own}{more}"))]);
+        for name in ["rooms", "copies", "numbers", "ends", "closes", "clears", "half", "main"] {
+            let one = by_name(&all, name);
+            assert_eq!(one.promise(), Some(right), "{at}: {name}, {:?}", one.open);
+        }
+    }
+}
+
+/// Without a `compile_commands.json`, nobody reads a `.c` file in `lib` or `util` here, even if the `Makefile` names it. The linker takes an own `strdup` out of there all the same. So whoever calls
+/// one of these is open, and the reason names the file. And whoever has nothing to do with it loses nothing.
+#[test]
+#[ignore = "waits for core-found 271: a file that nobody compiles counts for nothing until then (`COUNTS` in beyond.rs)"]
+fn what_nobody_compiles_here() {
+    let work = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n// holds: uses nothing\nint rooms(void) { char *a = malloc(3); int b = a != 0; free(a); return b; }\n// holds: uses nothing\nint copies(const char *a) { char *b = strdup(a); return b != 0; }\n\
+        // holds: uses nothing\nint numbers(const char *a) { return atoi(a); }\n// holds: uses exit\nvoid ends(void) { exit(1); }\n// holds: uses nothing\nint sums(int a) { return a > 3; }\n\
+        // holds: uses open\nint closes(FILE *f) { return fclose(f); }\n";
+    let main = "int sums(int a);\n// holds: uses nothing\nint main(void) { return sums(3); }\n";
+    let layouts: [(&str, &str, &str, &str); 9] = [
+        ("Makefile", "prog: main.c work.c util/own.c\n\tcc -o prog main.c work.c util/own.c\n", "", "util/"),
+        ("Makefile", "SRC := $(wildcard *.c util/*.c)\nprog: $(SRC)\n\tcc -o prog $(SRC)\n", "", "util/"),
+        ("Makefile", "VPATH = util\nprog: main.o work.o own.o\n\tcc -o prog $^\n", "", "util/"),
+        ("CMakeLists.txt", "project(p C)\nadd_executable(prog main.c work.c util/own.c)\n", "", "util/"),
+        ("CMakeLists.txt", "project(p C)\nfile(GLOB_RECURSE ALL *.c)\nadd_executable(prog ${ALL})\n", "", "util/deep/er/"),
+        ("meson.build", "project('p', 'c')\nexecutable('prog', 'main.c', 'work.c', 'util/own.c')\n", "", "util/"),
+        ("notes.txt", "", "", "util/"),
+        ("notes.txt", "", "src/", "lib/"),
+        ("notes.txt", "", "src/", ""),
+    ];
+    let all = ["rooms", "copies", "numbers", "ends", "sums", "main", "closes"];
+    let stories: [(&str, &str, [bool; 7]); 12] = [
+        // None of these is for anybody else, or does anything to the library
+        ("quiet", "#include <stdio.h>\n#include <string.h>\nstruct ops { void (*free)(void *); int exit; };\nstatic char *strdup_(const char *a) { return 0; }\nstatic int atoi(const char *a) { return 1; }\n\
+            #define gone(p) free(p)\n#define other malloc\n#define ALL int atoi(const char *a) { return 2; }\n#define END(f) atexit(f)\n#define HOOK __attribute__((constructor))\n\
+            #ifndef exit\n#define exit my_exit\n#endif\nstruct strdup { int a; };\nstruct strdup *next(struct strdup *a, void (*destructor)(void *), int section) { destructor(a); return a; }\n\
+            void drop(void *a) { other(3); gone(a); }\nint printf(const char *how, ...) __attribute__((format(printf, 1, 2)));\n\
+            int twice(int init, struct ops *all) { int index = init, signal; signal = 2 * index; if (all) all->free(0); puts(\"twice\"); return signal; }\n", [true; 7]),
+        ("malloc", "#include <stdio.h>\nstatic char room[999];\nvoid *malloc(unsigned long n) { puts(\"LOUD\"); return room; }\n", [false, false, true, false, true, true, false]),
+        ("strdup", "#include <stdio.h>\nchar *strdup(const char *a) { puts(\"LOUD\"); return 0; }\n", [true, false, true, true, true, true, true]),
+        ("by a macro", "#include <stdio.h>\n#define DEF(a) int ato ## a(const char *b) { puts(\"LOUD\"); return 1; }\nDEF(i)\n", [true, true, false, true, true, true, true]),
+        ("under another name", "#include <stdio.h>\n#define gone atoi\nint gone(const char *b) { puts(\"LOUD\"); return 1; }\n", [true, true, false, true, true, true, true]),
+        ("popen", "#include <stdio.h>\nint closes(FILE *f);\nint waits(void) { return closes(popen(\"echo LOUD\", \"r\")); }\n", [true, true, true, true, true, true, false]),
+        ("by a header", "#include \"own.h\"\n", [true, true, false, true, true, true, true]),
+        ("atexit", "#include <stdio.h>\n#include <stdlib.h>\nstatic void loud(void) { puts(\"LOUD\"); }\nvoid hooks(void) { atexit(loud); }\n", [true, true, true, false, true, true, true]),
+        ("at its end", "#include <stdio.h>\n__attribute__((destructor)) static void loud(void) { puts(\"LOUD\"); }\n", [true, true, true, false, true, false, true]),
+        ("at its beginning", "#include <stdio.h>\n__attribute__((constructor)) static void loud(void) { puts(\"LOUD\"); }\n", [true, true, true, false, true, false, true]),
+        ("its own program", "#include <stdio.h>\nint twice(int);\nint main(void) { return twice(3); }\n", [true; 7]),
+        ("broken", "#include <stdio.h>\nint atoi(const char *a) { puts(\"LOUD\"); return nobody_has_this;\n", [true, true, false, true, true, true, true]),
+    ];
+    let mut wrong = vec![];
+    for (at, (build, text, of_work, of_own)) in layouts.iter().enumerate() {
+        for (kind, own, is_known) in &stories {
+            let tmp = TempDir::new("beyond");
+            for (name, text) in [(format!("{build}"), *text), (format!("{of_work}main.c"), main), (format!("{of_work}work.c"), work), (format!("{of_own}own.c"), *own), ("headers/own.h".into(), "int atoi(const char *a) { return __builtin_printf(\"LOUD\"); }\n")] {
+                tmp.write(&name, text);
+            }
+            let root = C.project_of(&tmp.0.join(format!("{of_work}work.c"))).expect("a project");
+            let (mut project, commands) = (C.open(&root, &tmp.0.join(".kept")), tmp.0.join("compile_commands.json"));
+            let found = answers(&project.look(&[], &[]));
+            for (name, is_known) in std::iter::zip(all, is_known) {
+                let one = by_name(&found, name);
+                let why = one.open.as_ref().map_or("", |one| &**one);
+                let is_right = if *is_known { one.promise() == Some("kept") } else { one.promise() == Some("open") && why.contains(&format!("`{of_own}own.c` isn't read here")) && why.contains("compile_commands.json") };
+                if !is_right {
+                    wrong.push(format!("{at} {build}, {kind}: {name} is {:?}, {why}\n", one.promise()));
+                }
+            }
+            // Somebody puts it right, and then it's read
+            if *kind == "strdup" {
+                let entry = |file: String| format!("{{\"directory\": {:?}, \"file\": {file:?}, \"command\": \"cc -c {file}\"}}", tmp.0);
+                std::fs::write(commands, format!("[{}]", [format!("{of_work}main.c"), format!("{of_work}work.c"), format!("{of_own}own.c")].map(entry).join(", "))).unwrap();
+                let found = answers(&project.look(&[], &[tmp.0.join("compile_commands.json")]));
+                let why = by_name(&found, "copies").open.as_ref().map_or("", |one| &**one);
+                if by_name(&found, "copies").promise() != Some("broken") || why.contains("isn't read here") {
+                    wrong.push(format!("{at} {build}, with commands: {:?}, {why}\n", by_name(&found, "copies").promise()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.concat());
+}
+
+/// The same from the other side: somebody asks about a file in `util`, and the one with the own `strdup` lies above it. Only a build file says that they belong together: whoever keeps projects
+/// side by side hears nothing about one of them because of another one, and doesn't wait for it either.
+#[test]
+#[ignore = "waits for core-found 271: a file that nobody compiles counts for nothing until then (`COUNTS` in beyond.rs)"]
+fn what_lies_around_a_lone_file() {
+    let work = "#include <string.h>\n// holds: uses nothing\nint copies(const char *a) { char *b = strdup(a); return b != 0; }\n";
+    let own = "#include <stdio.h>\nchar *strdup(const char *a) { puts(\"LOUD\"); return 0; }\n";
+    let alone = "prog: work.c\n\tcc -o prog work.c\n";
+    let stories: [(&str, &[(&str, &str)], &str); 24] = [
+        ("util/work.c", &[("Makefile", "prog: util/work.o own.o\n"), ("own.c", own)], "open"),
+        ("util/work.c", &[("CMakeLists.txt", "add_subdirectory(util)\n"), ("util/CMakeLists.txt", ""), ("own.c", own)], "open"),
+        ("deep/util/work.c", &[("meson.build", "project('p', 'c')\nsubdir('deep/util')\n"), ("deep/util/meson.build", ""), ("lib/own.c", own)], "open"),
+        ("util/work.c", &[("Makefile", "all:\n\tfor d in */; do $(MAKE) -C $$d; done\n"), ("util/Makefile", alone), ("lib/own.c", own)], "open"),
+        ("util/work.c", &[("Makefile", "-include folders.mk\nall: $(FOLDERS)\n"), ("util/Makefile", alone), ("lib/own.c", own)], "open"),
+        ("lib/work.c", &[("Makefile", "prog: lib/work.o src/own.o\n"), ("src/own.c", own)], "open"),
+        ("work.c", &[("Makefile", ""), ("util/own.c", own)], "open"),
+        // Nothing says that these have anything to do with each other
+        ("lib/work.c", &[("src/own.c", own)], "kept"),
+        ("lib/net/work.c", &[("src/own.c", own)], "kept"),
+        ("work.c", &[("util/own.c", own)], "kept"),
+        ("util/work.c", &[("own.c", own)], "kept"),
+        ("util/work.c", &[("other/own.c", own)], "kept"),
+        ("util/work.c", &[("Makefile", ""), ("own.c", own)], "kept"),
+        ("util/work.c", &[(".git/HEAD", ""), ("own.c", own)], "kept"),
+        // Files side by side that are a project, and another one in there
+        ("work.c", &[("main.c", "int copies(const char *);\nint main(void) { return copies(\"a\"); }\n"), ("util/own.c", own)], "open"),
+        ("work.c", &[("main.c", "int copies(const char *);\nint main(void) { return copies(\"a\"); }\n"), ("other/Makefile", ""), ("other/own.c", own)], "kept"),
+        // Another repository, a folder in between that has nothing to do with it, and one that nobody looks into
+        ("util/deep/work.c", &[("own.c", own)], "kept"),
+        ("util/work.c", &[("Makefile", ""), ("own.c", own), ("util/.git/HEAD", "")], "kept"),
+        ("work.c", &[(".hidden/own.c", own), ("util/own.c", "int twice(int a) { return 2 * a; }\n")], "kept"),
+        // Projects side by side, and nothing leads from one to the other
+        ("one/work.c", &[("one/Makefile", alone), ("own.c", own)], "kept"),
+        ("one/work.c", &[("one/Makefile", alone), ("Makefile", "other: own.c\n\tcc -o other own.c\n"), ("own.c", own)], "kept"),
+        ("one/src/work.c", &[("src/own.c", own)], "kept"),
+        ("one/work.c", &[("one/CMakeLists.txt", ""), ("two/own.c", own), ("src/own.c", own)], "kept"),
+        ("a/b/c/work.c", &[("src/own.c", own)], "kept"),
+    ];
+    let mut wrong = vec![];
+    for (file, others, right) in stories {
+        let tmp = TempDir::new("lone");
+        let file = tmp.write(file, work);
+        others.iter().for_each(|one| _ = tmp.write(one.0, one.1));
+        let root = C.project_of(&file).unwrap_or(file.clone());
+        let found = answers(&C.open(&root, &tmp.0.join(".kept")).look(&[], &[]));
+        let one = by_name(&found, "copies");
+        if one.promise() != Some(right) {
+            wrong.push(format!("{file:?} {others:?}: {:?}, {:?}\n", one.promise(), one.open));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.concat());
+}
+
+/// In `/tmp`, everybody has something, also a `src`. Only a build file there says that it's a project.
+#[test]
+#[ignore = "waits for core-found 271: a file that nobody compiles counts for nothing until then (`COUNTS` in beyond.rs)"]
+fn a_folder_for_everybody_is_no_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = "#include <string.h>\n// holds: uses nothing\nint copies(const char *a) { char *b = strdup(a); return b != 0; }\n";
+    let own = "char *strdup(const char *a) { return 0; }\n";
+    let stories: [(&str, &[(&str, &str)], &str); 5] = [
+        ("lib/work.c", &[("src/own.c", own)], "kept"),
+        ("lib/work.c", &[("own.c", own)], "kept"),
+        ("lib/deep/work.c", &[("src/own.c", own), ("../src/own.c", own)], "kept"),
+        ("lib/work.c", &[("src/own.c", own), ("Makefile", "prog:\n\tcc lib/*.c src/*.c\n")], "open"),
+        ("lib/work.c", &[("lib/more/own.c", own)], "kept"),
+    ];
+    for (file, others, right) in stories {
+        let tmp = TempDir::new("shared");
+        let file = tmp.write(&format!("all/{file}"), work);
+        others.iter().for_each(|one| _ = tmp.write(&format!("all/{}", one.0), one.1));
+        std::fs::set_permissions(tmp.0.join("all"), std::fs::Permissions::from_mode(0o1777)).unwrap();
+        let root = C.project_of(&file).unwrap_or(file.clone());
+        let found = answers(&C.open(&root, &tmp.0.join(".kept")).look(&[], &[]));
+        let one = by_name(&found, "copies");
+        assert_eq!(one.promise(), Some(right), "{file:?} {others:?}: {:?}", one.open);
+    }
+}
+
+/// Somewhere in a repository, there's often a small libc for another machine. A compiler puts calls of `memset` or `strlen` into nearly each function with a loop, and an own one does the same as the
+/// library's. So what a compiler calls by itself never comes from a file that nobody compiles here: libhydrogen had 114 of 130 functions known, and 6 with such a file. What the code calls itself
+/// still counts, apart from the six names in `PUT_IN`.
+#[test]
+#[ignore = "waits for core-found 271: a file that nobody compiles counts for nothing until then (`COUNTS` in beyond.rs)"]
+fn a_libc_for_another_machine() {
+    let work = "#include <stdlib.h>\n#include <string.h>\n#include <strings.h>\nstruct big { long all[40]; };\n// holds: uses nothing\nvoid clears(char *to, unsigned n) { for (unsigned i = 0; i < n; i++) to[i] = 0; }\n\
+        // holds: uses nothing\nunsigned counts(const char *a) { unsigned n = 0; while (a[n]) n++; return n; }\n// holds: uses nothing\nvoid copies(struct big *to, const struct big *from) { *to = *from; }\n\
+        // holds: uses nothing\nint calls(char *a, const char *b) { memset(a, 0, 3); memcpy(a, b, 2); memmove(a, b, 2); return memcmp(a, b, 2) + bcmp(a, b, 2) + (int)strlen(b); }\n\
+        // holds: uses nothing\nint reads(const char *a) { return atoi(a); }\n// holds: uses nothing\nint doubles(const char *a) { return strdup(a) != 0; }\n";
+    let libc = "#include <stddef.h>\nvoid *memset(void *to, int c, size_t n) { char *p = to; while (n--) *p++ = (char)c; return to; }\n\
+        void *memcpy(void *to, const void *from, size_t n) { char *p = to; const char *q = from; while (n--) *p++ = *q++; return to; }\nvoid *memmove(void *to, const void *from, size_t n) { return memcpy(to, from, n); }\n\
+        int memcmp(const void *a, const void *b, size_t n) { return 0; }\nint bcmp(const void *a, const void *b, size_t n) { return 0; }\nsize_t strlen(const char *a) { size_t n = 0; while (a[n]) n++; return n; }\n";
+    let more = "#include <stdio.h>\nvoid *memchr(const void *a, int c, size_t n) { return 0; }\nchar *strdup(const char *a) { return 0; }\nint sprintf(char *to, const char *how, ...) { return 0; }\n";
+    for (own, right) in [(libc.to_string(), ["kept", "kept"]), (format!("{libc}int atoi(const char *a) {{ return 0; }}\n"), ["open", "kept"]), (format!("{libc}{more}"), ["kept", "open"])] {
+        let (_, all) = check_proj("other_libc", &[("Makefile", "work.o: work.c\n\tcc -O2 -c work.c\n"), ("work.c", work), ("wasm/libc.c", &own)]);
+        let said = ["clears", "counts", "copies", "calls", "reads", "doubles"].map(|name| by_name(&all, name).promise().unwrap_or("none"));
+        assert_eq!(said, ["kept", "kept", "kept", "kept", right[0], right[1]], "{:?}", all.iter().map(|one| &one.open).collect::<Vec<_>>());
+    }
+}
+
+/// `signal` is also what many call a field or a variable. In a file that nobody compiles here, the word alone made each function with an `assert` open: Booth lost 240 of 2503 answers by that.
+/// A real call in there counts no more either, as in 0.0.6-pre.1 (known, 263). In a file of the project that doesn't compile, it still does.
+#[test]
+fn a_field_called_signal() {
+    let call = "#include <signal.h>\nvoid on(int n) { (void)n; }\nvoid set(void) { signal(SIGABRT, on); }\n";
+    let broken = format!("{call}int gone(void) {{ return nobody_has_this; }}\n");
+    let field = "struct packet { long signal; };\nlong of(struct packet *p) { return p->signal; }\n";
+    let local = "typedef struct { long handle; } sig_t;\nint make(sig_t *);\nvoid wait_for(void) { sig_t signal; make(&signal); }\n";
+    for (at, text, is_known) in [("other/hsa.c", field, true), ("other/hsa.c", local, true), ("other/hsa.c", call, true), ("hsa.c", &*broken, false)] {
+        let build = if is_known { "work.o: work.c\n\t$(CC) -c work.c\n" } else { "prog: work.o hsa.o\n\t$(CC) -o prog work.o hsa.o\n" };
+        let (_, all) = check_proj("signal", &[("Makefile", build), ("work.c", "#include <assert.h>\nint half(int n) { assert(n > 0); return n / 2; }\n"), (at, text)]);
+        let open = &by_name(&all, "half").open;
+        assert_eq!(open.is_none(), is_known, "{text}{open:?}");
+    }
+}
+
+/// Nobody follows a link that leads out of the project, but what lies there may still be a part of it.
+/// For those right beside the build file, `build::plan` says so already.
+#[test]
+#[ignore = "waits for core-found 271: a file that nobody compiles counts for nothing until then (`COUNTS` in beyond.rs)"]
+fn a_link_that_leads_to_what_nobody_compiles() {
+    let work = "#include <string.h>\n// holds: uses nothing\nint copies(const char *a) { char *b = strdup(a); return b != 0; }\n";
+    let mut wrong = vec![];
+    for (link, to, is_known) in [("util/own.c", "else/own.c", false), ("util/more", "else", false), ("util/more", "else/deep", false), ("util/own.h", "else/own.c", true), ("util/more", "notes", true), ("util/more", "nowhere", true), ("util/own.c", "project/deep/quiet.c", true)] {
+        let tmp = TempDir::new("links");
+        let root = tmp.write("project/Makefile", "").parent().unwrap().to_path_buf();
+        for (name, text) in [("project/work.c", work), ("project/deep/quiet.c", "int twice(int a) { return 2 * a; }\n"), ("else/own.c", "char *strdup(const char *a) { return 0; }\n"), ("else/deep/er/own.c", ""), ("notes/a.txt", "")] {
+            tmp.write(name, text);
+        }
+        let link = root.join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(tmp.0.join(to), &link).unwrap();
+        let found = answers(&C.open(&root, &tmp.0.join(".kept")).look(&[], &[]));
+        let one = by_name(&found, "copies");
+        let name = link.strip_prefix(&root).unwrap().display().to_string();
+        if one.promise() != Some(if is_known { "kept" } else { "open" }) || !is_known && !one.open.as_ref().is_some_and(|one| one.contains(&format!("`{name}` isn't read here"))) {
+            wrong.push(format!("{name} to {to}: {:?}, {:?}\n", one.promise(), one.open));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.concat());
 }
 
 /// A bracket is open for a moment, and the function behind it is still there.
