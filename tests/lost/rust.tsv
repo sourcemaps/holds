@@ -180,6 +180,8 @@ every_way_outside_has_its_word	waits__condvar	needs waits	open	proof	97	1.85 1.8
 every_way_outside_has_its_word	waits__each	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	waits__once	needs waits	open	proof	97	1.86 1.97 1.100 1.101
 every_way_outside_has_its_word	waits__until	needs waits	open	proof	97	1.85 1.86 1.97 1.100 1.101
+every_way_outside_has_its_word	nothing__text	kept	open	proof	126	1.88 1.89 1.90 1.91 1.92 1.93 1.94
+every_way_outside_has_its_word	exit	needs exit	open	proof	126	1.90 1.91 1.92
 memchr_dispatch_is_steady_only_as_dependency	via_dep	kept	open	proof	97	1.85 1.86 1.97 1.100 1.101
 serving_forgets_the_macros_of_what_is_gone	shared	kept	open	proof	97	1.85 1.86
 what_a_macro_makes_stands_where_it_is_used	src/lib.rs: k_local	kept	open	proof	97	1.85

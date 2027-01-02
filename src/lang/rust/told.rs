@@ -19,7 +19,7 @@ pub struct Line {
     pub is_alone: Option<bool>,
     pub needs: Option<Needs>,
     /// What the compiled code shows beyond this line, and `why` says how that fits together: words for needs, functions behind which nobody follows it,
-    /// and with a `*` functions of which only their own call by a register is meant.
+    /// and with a `*` functions of which only their own call by a register is meant. One that ends with `with 1.91 1.92` only says so for these versions.
     pub but: Vec<&'static str>,
     /// Who has read that where, or has decided it.
     pub why: &'static str,
@@ -45,6 +45,15 @@ impl Line {
     pub fn alone(&self) -> Option<Outside> {
         let is_whole = self.calls.is_some() && self.has.is_some() && self.writes.is_some() && self.keeps.is_some() && self.is_alone.is_some() && self.needs.is_some();
         is_whole.then(|| self.on(Outside { by_types: true, ..Outside::quiet_with_functions() }))
+    }
+}
+
+/// What a line names in `but`, if that goes for this version, such as `1.91`.
+#[cfg(test)]
+pub fn in_version(one: &'static str, version: &str) -> Option<&'static str> {
+    match one.split_once(" with ") {
+        Some((name, versions)) => versions.split(' ').any(|one| one == version).then_some(name),
+        None => Some(one),
     }
 }
 
@@ -111,6 +120,14 @@ mod tests {
             ("core::ptr::drop_glue::<core::result::Result<u32, std::io::error::Error>>", "core::ptr::drop_glue::<core::result::Result<u32, std::io::error::Error>>"),
         ] {
             assert_eq!(usual(of), wanted);
+        }
+    }
+
+    /// What's true for one version excuses nothing in another one.
+    #[test]
+    fn a_name_counts_in_its_versions() {
+        for (one, version, wanted) in [("a::b", "1.91", Some("a::b")), ("a::b* with 1.91 1.92", "1.92", Some("a::b*")), ("a::b with 1.91 1.92", "1.9", None), ("a::b with 1.91 1.92", "1.97", None), ("a::b with 1.91", "", None)] {
+            assert_eq!(in_version(one, version), wanted, "{one} {version}");
         }
     }
 

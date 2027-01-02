@@ -1312,7 +1312,9 @@ mod tests {
     /// and that only numbers get written, and where, stands in `why`.
     #[test]
     fn no_line_says_less_than_the_code() {
-        use super::super::told::{lines, usual};
+        use super::super::told::{in_version, lines, usual};
+        let said = String::from_utf8(std::process::Command::new("rustc").arg("-V").output().unwrap().stdout).unwrap();
+        let version = said.trim_start_matches("rustc ").split('.').take(2).collect::<Vec<_>>().join(".");
         // What the library keeps to itself has no place in the table. It gets one here
         let read = || {
             let mut all = of_this_compiler();
@@ -1328,9 +1330,10 @@ mod tests {
             if meant.is_empty() {
                 bad.push(format!("{name}: this compiler has no such function"));
             }
-            let named = line.but.iter().filter_map(|one| Needs::word(one)).fold(Needs::NOTHING, |all, one| all | one);
+            let but: Vec<&str> = line.but.iter().filter_map(|one| in_version(one, &version)).collect();
+            let named = but.iter().filter_map(|one| Needs::word(one)).fold(Needs::NOTHING, |all, one| all | one);
             let mut rest = read();
-            let is_named = |more: &str| -> Vec<bool> { rest.names.iter().map(|one| line.but.contains(&&*(usual(&shown(one)) + more))).collect() };
+            let is_named = |more: &str| -> Vec<bool> { rest.names.iter().map(|one| but.contains(&&*(usual(&shown(one)) + more))).collect() };
             let (ends, calls_itself) = (is_named(""), is_named("*"));
             rest.links.retain(|one| !ends[one.0 as usize]);
             rest.outer.retain(|one| !ends[one.0 as usize]);

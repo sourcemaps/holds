@@ -33,6 +33,15 @@ It doesn't guess. It reads what the Rust compiler makes from your code, follows 
 
 ## Install
 
+**This page describes 0.0.6-pre.1, a pre-release.** This gets it:
+
+```
+npm install -g holds@next
+curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | HOLDS_VERSION=0.0.6-pre.1 sh
+```
+
+And this gets the last version before it, which only knows Rust:
+
 ```
 curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | sh
 ```

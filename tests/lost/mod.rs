@@ -10,7 +10,7 @@
 //!
 //! Rust's answers also depend on the compiler, and the public tests run with many. So a line can have a seventh column: the versions in which it's needed, such as `1.85 1.86`.
 //! `Lost::with("rust", "name_of_the_test", "1.85")` reads it. With one of these, the line has to be needed. With another one of `MEASURED`, it doesn't count. With any other
-//! version, nobody has looked, so `open` is allowed and the line needn't be needed.
+//! version, nobody has looked, so `open` is allowed and the line needn't be needed. But a line that names one of `PUBLIC` counts in its versions and in no others.
 //!
 //! Tests in `tests/*.rs` get this with `mod lost;`. Those in `src` get it with `#[cfg(test)] #[path = "../../../tests/lost/mod.rs"] mod lost;` in `src/lang/LANGUAGE/tests.rs` or `mod.rs`,
 //! at the top and not within a `mod tests { .. }`, since a path in there begins somewhere else.
@@ -21,6 +21,8 @@ use std::path::Path;
 const HEAD: &str = "test\tfunction\tright\ttoday\tlost\tnumber";
 /// The versions of Rust with which somebody has looked at every line.
 const MEASURED: [&str; 5] = ["1.85", "1.86", "1.97", "1.100", "1.101"];
+/// Those that only the public tests run with. A line that names one of them has been looked at with all versions, so it counts exactly in its own.
+const PUBLIC: [&str; 12] = ["1.87", "1.88", "1.89", "1.90", "1.91", "1.92", "1.93", "1.94", "1.95", "1.96", "1.98", "1.99"];
 
 struct Line {
     test: String,
@@ -56,7 +58,7 @@ fn read(text: &str) -> Result<Vec<Line>, String> {
             [test, function, right, today, lost, number, with] => (test, function, right, today, lost, number, with.split(' ').map(String::from).collect()),
             _ => return Err(format!("these aren't six columns, or seven with the versions of Rust: {line:?}")),
         };
-        if let Some(one) = with.iter().find(|one| !MEASURED.contains(&&***one)) {
+        if let Some(one) = with.iter().find(|one| !MEASURED.contains(&&***one) && !PUBLIC.contains(&&***one)) {
             return Err(format!("nobody has measured with Rust {one:?}: {line:?}"));
         }
         // Whoever believes something wrong hasn't lost an answer, and no list makes that right
@@ -106,11 +108,9 @@ impl Lost {
 
     fn in_version(mut self, version: &str) -> Lost {
         let mut all = std::mem::take(&mut self.0);
-        if MEASURED.contains(&version) {
-            all.retain(|one| one.with.is_empty() || one.with.iter().any(|one| one == version));
-        } else {
-            all.iter_mut().for_each(|one| one.is_free = !one.with.is_empty());
-        }
+        let is_exact = |one: &Line| MEASURED.contains(&version) || one.with.iter().any(|one| PUBLIC.contains(&&**one));
+        all.retain(|one| one.with.is_empty() || !is_exact(one) || one.with.iter().any(|one| one == version));
+        all.iter_mut().for_each(|one| one.is_free = !one.with.is_empty() && !is_exact(one));
         Lost(all)
     }
 
@@ -183,9 +183,9 @@ mod tests {
 
     #[test]
     fn a_line_counts_in_its_versions() {
-        let text = format!("{HEAD}\na_test\tf\tkept\topen\tproof\t75\t1.85 1.86\n");
         // Whether `open` and `kept` are allowed there, and whether the test may end if the answer is right again
-        let asks = |version: &str| {
+        let asks_with = |with: &str, version: &str| {
+            let text = format!("{HEAD}\na_test\tf\tkept\topen\tproof\t75\t{with}\n");
             let is_fine = |today: &str| {
                 let lost = Lost::in_text(&text, "a_test").unwrap().in_version(version);
                 let is_allowed = lost.allows("f", "kept", today);
@@ -194,10 +194,15 @@ mod tests {
             };
             (is_fine("open"), is_fine("kept"), is_fine("broken"))
         };
+        let asks = |version: &str| asks_with("1.85 1.86", version);
         assert_eq!(asks("1.85"), (true, false, false));
         assert_eq!(asks("1.97"), (false, true, false));
         assert_eq!(asks("1.90"), (true, true, false));
-        for with in ["1.90", "1.8", "", "1.85  1.86", "1.85.0"] {
+        // One with a version of the public tests is exact everywhere
+        for (version, wanted) in [("1.90", (true, false, false)), ("1.91", (true, false, false)), ("1.89", (false, true, false)), ("1.97", (false, true, false)), ("1.102", (false, true, false))] {
+            assert_eq!(asks_with("1.90 1.91", version), wanted, "{version}");
+        }
+        for with in ["1.84", "1.102", "1.8", "", "1.85  1.86", "1.85.0"] {
             assert!(read(&format!("{HEAD}\na_test\tf\tkept\topen\tproof\t75\t{with}\n")).is_err(), "{with}");
         }
     }

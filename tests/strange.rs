@@ -454,7 +454,9 @@ fn what_lies_too_deep_isnt_read() {
     };
     all(&texts, &[], "deep");
     // Nobody goes up through all of them for a line that counts in there. The compiler needs more room for this one, and it gets that from whoever says so
-    let many = built(format!("pub type Day = u8; // holds: 1..=5\npub fn two(_: Day) {{}}\n#[cfg(any())] fn three() -> {} {{ None }}\n", nested("Option<", 40_000, ">").replacen("<>", "<Day>", 1)), "kept", "");
+    // 1.99 needs more than all others, and says so itself
+    let (wanted, word) = if version() == "1.99" { ("open", "you can increase rustc's stack size by setting RUST_MIN_STACK") } else { ("kept", "") };
+    let many = built(format!("pub type Day = u8; // holds: 1..=5\npub fn two(_: Day) {{}}\n#[cfg(any())] fn three() -> {} {{ None }}\n", nested("Option<", 40_000, ">").replacen("<>", "<Day>", 1)), wanted, word);
     all(&[many], &[("RUST_MIN_STACK", "268435456")], "deeper");
 }
 
