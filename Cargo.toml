@@ -1,6 +1,6 @@
 [package]
 name = "cargo-holds"
-version = "0.0.7-pre.1"
+version = "0.0.8-pre.1"
 edition = "2024"
 default-run = "holds"
 description = "Checks short comments in your code, and says where they aren't true"

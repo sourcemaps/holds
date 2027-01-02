@@ -35,6 +35,19 @@ pub struct Off {
     len: u16,
 }
 
+impl Off {
+    /// Only for `between.rs`.
+    pub fn raw(self) -> [u8; 8] {
+        let Off { at, step, len } = self;
+        ((at as u32 as u64) | (step as u64) << 32 | (len as u64) << 48).to_le_bytes()
+    }
+
+    pub fn of_raw(raw: [u8; 8]) -> Off {
+        let all = u64::from_le_bytes(raw);
+        Off { at: all as u32 as i32, step: (all >> 32) as u16, len: (all >> 48) as u16 }
+    }
+}
+
 /// `16`, `16..%8` (from there on, every eighth), `16..48%8`, `4%8` (in both directions), or `bits`.
 impl std::fmt::Debug for Off {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {

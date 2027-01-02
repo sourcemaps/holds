@@ -5,10 +5,11 @@
 //! isn't written down here can't happen: each `match` names everything there is, so that something new doesn't compile.
 
 use super::calls::{Heap, Memory};
-use super::effects::{Arg, Args, By, Call, Effects, Held, Known, MOST_QUESTIONS, Question, Telling, Turns, mark};
-use super::form::{Big, BlockId, CAUGHT, Compare, End, Function, Jump, Kind, Math, OWN_ERROR, Part, Reg, Thrown, Turn, Type, TypeId, Unit, Val, What, Who};
-use super::program::{Fun, Program, function};
-use super::rooms::{ANYBODY, Constants, How, Lies, Now, Piece, Room, Rooms, number};
+use super::effects::{Arg, Args, By, Call, Effects, Held, MOST_QUESTIONS, Question, Telling, Turns, mark};
+use super::form::{Big, BlockId, CAUGHT, Compare, End, Jump, Kind, Math, OWN_ERROR, Part, Reg, Thrown, Turn, Type, TypeId, Unit, Val, What, Who};
+use super::gate::{Asks, Body};
+use super::program::Fun;
+use super::rooms::{ANYBODY, How, Lies, Now, Piece, Room, Rooms, number};
 use super::values::{ANY_SIZE, Atom, COUNTED, GIVEN, MADE, NEW, Off, PLAIN, SMALL, STEADY, STRANGE, Set, Sets, ZERO, gcd, up_to_limit};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -27,6 +28,18 @@ pub struct Verdict {
     pub is_handed: bool,
     /// Nobody could follow it to the end.
     pub is_much: bool,
+}
+
+impl Verdict {
+    pub fn bits(self) -> u8 {
+        let Verdict { is_strange, is_unsaid, is_table, is_handed, is_much } = self;
+        [is_strange, is_unsaid, is_table, is_handed, is_much].iter().rev().fold(0, |all, one| all << 1 | *one as u8)
+    }
+
+    pub fn of_bits(bits: u8) -> Verdict {
+        let at = |bit: u8| bits >> bit & 1 != 0;
+        Verdict { is_strange: at(0), is_unsaid: at(1), is_table: at(2), is_handed: at(3), is_much: at(4) }
+    }
 }
 
 impl std::fmt::Debug for Verdict {
@@ -58,10 +71,9 @@ pub const FURTHER: u32 = 1 << 31;
 
 pub struct Follow<'a> {
     pub rooms: Rooms<'a>,
-    pub program: &'a Program,
-    pub known: &'a Known,
+    pub asks: &'a Asks<'a>,
     /// What's known if the table's words count for every function of the library that has some. `None`: then that's what gets found out right now.
-    pub words: Option<&'a Known>,
+    pub has_words_of: bool,
     /// Do those words count here? Otherwise it's the library's own code. So it is for whatever somebody without a body calls, and in everything that's called from there.
     pub by_words: bool,
     /// The step that it's at has come out of the library, see `within.rs`.
@@ -75,8 +87,7 @@ pub struct Follow<'a> {
     /// How much work has it been so far, for all of them?
     pub spent: u64,
     pub fun: Fun,
-    pub unit: &'a Unit,
-    pub function: &'a Function,
+    pub function: Body<'a>,
     held: Vec<Held>,
     /// Numbers that are always the same.
     exact: Vec<Option<u64>>,
@@ -152,12 +163,12 @@ enum Is {
 }
 
 /// So many of the lowest bits of each register are surely 0, up to three of them.
-fn low_zeros(function: &Function) -> Vec<u8> {
+fn low_zeros(function: Body) -> Vec<u8> {
     let mut all = vec![3; function.registers as usize];
     function.params.iter().for_each(|one| all[one.0.at()] = 0);
     loop {
         let old = all.clone();
-        for block in &function.blocks {
+        for block in function.blocks {
             for step in &block.steps {
                 let of = |one: &Val| zeros_of(one, &all);
                 let many = match &step.what {
@@ -241,7 +252,7 @@ pub fn flat(one: &Held, into: &mut Vec<Set>) {
     }
 }
 
-fn next_of(function: &Function, block: usize, see: &mut impl FnMut(BlockId)) {
+fn next_of(function: Body, block: usize, see: &mut impl FnMut(BlockId)) {
     let block = &function.blocks[block];
     match &block.end {
         End::Goto(jump) => see(jump.to),
@@ -263,21 +274,19 @@ fn next_of(function: &Function, block: usize, see: &mut impl FnMut(BlockId)) {
 }
 
 impl<'a> Follow<'a> {
-    pub fn new(program: &'a Program, units: &'a [Arc<Unit>], constants: &'a Constants, known: &'a Known, words: Option<&'a Known>, first: Fun) -> Self {
+    pub fn new(asks: &'a Asks<'a>, is_second: bool, first: Fun) -> Self {
         Follow {
-            rooms: Rooms::new(program, units, constants),
-            program,
-            known,
-            words,
-            by_words: words.is_none(),
+            rooms: Rooms::new(asks),
+            asks,
+            has_words_of: is_second,
+            by_words: !is_second,
             is_inside: false,
             circle: FxHashMap::default(),
             goes_far: false,
             is_coarse: false,
             spent: 0,
             fun: first,
-            unit: &units[first.0 as usize],
-            function: function(&units[first.0 as usize], first),
+            function: asks.body(first),
             held: vec![],
             exact: vec![],
             starts: vec![],
@@ -363,7 +372,7 @@ impl<'a> Follow<'a> {
             (self.back, self.crash, self.gives, self.throws) = (None, None, Held::default(), NEW);
             self.verdict = Verdict::default();
             if self.is_shown {
-                eprintln!("==== pass {pass} of {}", self.program.shown(self.unit.name(self.function.symbol)));
+                eprintln!("==== pass {pass} of {}", self.asks.shown_fun(self.fun));
             }
             for at in 0..self.order.len() {
                 self.at = at as u32;
@@ -392,7 +401,7 @@ impl<'a> Follow<'a> {
         self.verdict.is_handed = self.calls.iter().any(|one| is_unknown(&one.1));
         if self.verdict.is_much || self.rooms.is_done {
             if self.shows_sizes && self.verdict.is_much {
-                eprintln!("TOO MUCH {:?} us, {} work, {} passes: {}", began.elapsed().as_micros(), self.rooms.sets.spent(), self.rooms.passes(), self.program.shown(self.unit.name(self.function.symbol)));
+                eprintln!("TOO MUCH {:?} us, {} work, {} passes: {}", began.elapsed().as_micros(), self.rooms.sets.spent(), self.rooms.passes(), self.asks.shown_fun(self.fun));
             }
             super::counts::followed(fun, is_coarse, self.rooms.sets.spent(), super::counts::cpu() - cpu, self.rooms.passes(), self.verdict, self.rooms.is_done, self.rooms.sizes(), self.work, None, 0);
             return (Self::anything(), self.verdict);
@@ -402,21 +411,21 @@ impl<'a> Follow<'a> {
         ends.into_iter().flatten().for_each(|one| one.settle(&self.rooms.sets));
         let marks = |room: Room| match room {
             Room::Made(way, which) => self.mark_of(way, Some(which)),
-            Room::Own(step) => mark((fun, step)),
+            Room::Own(step) => mark((self.asks.id(fun), step)),
             Room::World | Room::Numbers | Room::Steady | Room::Anywhere | Room::Code(..) | Room::Name(..) | Room::Constant(_) => 0,
             Room::In(_) | Room::Behind(..) | Room::Each(..) | Room::Far(_) | Room::Answer(..) | Room::Thrown(_) | Room::Theirs | Room::Apart(..) => 0,
         };
         let back = self.back.as_ref().map(|now| (now, &self.gives));
         let crash = self.crash.as_ref().map(|now| (now, self.throws));
         let mut effects = Telling::new(&self.rooms, marks).finish(&self.calls, back, crash, &self.ever, self.shown, self.indexes, &questions, self.is_twice);
-        effects.is_by_words = self.words.is_none();
+        effects.is_by_words = !self.has_words_of;
         if self.shows_sizes {
             let (own, open) = self.rooms.sizes();
-            eprintln!("SIZE {:?} us, {} work, {} passes, {own} own, {open} open, {} calls, {} told, {} noted: {}", began.elapsed().as_micros(), self.rooms.sets.spent(), self.rooms.passes(), self.work, effects.rooms.len(), effects.calls.len(), self.program.shown(self.unit.name(self.function.symbol)));
+            eprintln!("SIZE {:?} us, {} work, {} passes, {own} own, {open} open, {} calls, {} told, {} noted: {}", began.elapsed().as_micros(), self.rooms.sets.spent(), self.rooms.passes(), self.work, effects.rooms.len(), effects.calls.len(), self.asks.shown_fun(self.fun));
         }
         super::counts::followed(fun, is_coarse, self.rooms.sets.spent(), super::counts::cpu() - cpu, self.rooms.passes(), self.verdict, self.rooms.is_done, self.rooms.sizes(), self.work, Some(&effects), self.calls.iter().filter(|one| one.1.is_later).count());
         if self.is_shown {
-            eprintln!("{}: {}\n{:?}", self.program.shown(self.unit.name(self.function.symbol)), effects.text(), self.verdict);
+            eprintln!("{}: {}\n{:?}", self.asks.shown_fun(self.fun), effects.text(), self.verdict);
         }
         (effects, self.verdict)
     }
@@ -431,9 +440,8 @@ impl<'a> Follow<'a> {
     fn begin(&mut self, fun: Fun) {
         self.rooms.clear();
         self.fun = fun;
-        self.unit = &self.rooms.units[fun.0 as usize];
-        self.function = function(self.unit, fun);
-        self.is_shown = self.explains.as_ref().is_some_and(|one| self.program.shown(self.unit.name(self.function.symbol)).contains(one));
+        self.function = self.asks.body(fun);
+        self.is_shown = self.explains.as_ref().is_some_and(|one| self.asks.shown_fun(self.fun).contains(one));
         let blocks = self.function.blocks.len();
         self.held.clear();
         self.held.resize(self.function.registers as usize, Held::default());
@@ -471,7 +479,7 @@ impl<'a> Follow<'a> {
         self.order.iter().zip(0..).for_each(|(block, at)| self.places[block.at()] = at);
         self.first.clear();
         let mut many = 0;
-        for block in &self.function.blocks {
+        for block in self.function.blocks {
             self.first.push(many);
             many += block.steps.len() as u32;
         }
@@ -541,7 +549,7 @@ impl<'a> Follow<'a> {
 
     /// In this language, a number is never an address.
     pub fn stays(&self) -> bool {
-        self.program.numbers_stay_numbers
+        self.asks.flags.numbers_stay_numbers
     }
 
     pub fn is_ours(&self) -> bool {
@@ -668,7 +676,7 @@ impl<'a> Follow<'a> {
     pub fn crashes(&mut self, if_crash: Option<&Jump>, mut now: Now, throws: Set) {
         if let Some(jump) = if_crash {
             // In Rust, a function that anybody may have set (`set_hook`) runs before somebody cleans up or catches it
-            if self.program.has_crash_hook() {
+            if self.asks.flags.has_crash_hook {
                 now.turn();
             }
             now.caught = self.rooms.sets.and(now.caught, throws);
@@ -828,7 +836,7 @@ impl<'a> Follow<'a> {
             }
             What::Choose { to, kind: _, when, yes, no } => {
                 // Java says that nobody knows an object if it's of another class. It's still the same one, and it comes from where that comes from
-                let is_other = |one: &Val| self.program.numbers_stay_numbers && matches!(one, Val::Unknown(Kind::Address, _));
+                let is_other = |one: &Val| self.asks.flags.numbers_stay_numbers && matches!(one, Val::Unknown(Kind::Address, _));
                 let when = self.decided(when, true);
                 self.exact[to.at()] = match when {
                     Some(when) => self.exact(if when != 0 { yes } else { no }),
@@ -1368,7 +1376,7 @@ impl<'a> Follow<'a> {
         let from = if let Room::Far(from) = self.rooms.room(room) { from } else { room };
         let found = self.types_of(from).is_none_or(|all| all.iter().any(|one| {
             match one {
-                Is::Type(ty) | Is::Address(ty) => has_code(self.unit, *ty, &mut vec![]),
+                Is::Type(ty) | Is::Address(ty) => has_code(self.asks.types(self.fun), *ty, &mut vec![]),
                 Is::Harmless => false,
             }
         }));
@@ -1395,13 +1403,13 @@ impl<'a> Follow<'a> {
                             found.push(Is::Harmless);
                             continue;
                         }
-                        Is::Type(ty) => match &self.unit.types[ty.at()] {
+                        Is::Type(ty) => match &self.asks.types(self.fun).types[ty.at()] {
                             Type::Address { to, .. } => *to,
                             Type::Num { .. } | Type::Float { .. } | Type::List { .. } | Type::Array { .. } | Type::Struct { .. } | Type::Choice { .. } | Type::Code | Type::Unknown { .. } => return None,
                         },
                     };
                     // It may be one of many
-                    let size = size_of(self.unit, to, 0)?;
+                    let size = size_of(self.asks.types(self.fun), to, 0)?;
                     let off = if size == 0 || off.exact().is_some_and(|at| (0..size as i64).contains(&at)) { off } else { off.and(Off::many(size, 0)) };
                     found.extend(self.types_at(to, off)?);
                 }
@@ -1415,7 +1423,7 @@ impl<'a> Follow<'a> {
     /// The values of 8 bytes that lie at this place in there.
     fn types_at(&self, ty: TypeId, off: Off) -> Option<Vec<Is>> {
         let mut found = vec![];
-        let is_known = types_in(self.unit, ty, 0, off, &mut found, 0);
+        let is_known = types_in(self.asks.types(self.fun), ty, 0, off, &mut found, 0);
         (is_known && !found.is_empty()).then_some(found)
     }
 }

@@ -2,16 +2,20 @@
 //! `tests/stale.py` does the same with real projects in all languages.
 
 use super::answer::Answer;
+use super::between::Tests;
 use super::check::{answers_with, in_parallel};
-use super::form::{Text, Unit, Unread};
+use super::form::{Block, End, Global, Kind, Place, Reg, Step, SymId, Text, Unit, Unread, Val, What, Who};
+use super::gate::Ask;
 use super::saved::Saved;
 use super::words::Needs;
-use super::look::{Bodies, Calls, Does, Look, Outside, Passing};
+use super::look::{Bodies, Calls, Does, Gets, Look, Outside, Own, Passing, Runs};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Everything that's kept of a search counts as well, without any of it being searched anew, or dice could hide a fault.
 fn lines(look: &Look, saved: &mut Saved) -> Vec<String> {
+    saved.is_about_with(1, Tests::Never, None);
     answers_with(look, saved, None).iter().flat_map(Answer::lines).collect()
 }
 
@@ -21,7 +25,7 @@ fn folder() -> Passing {
 
 /// How many proofs lie there.
 fn count(folder: &Path) -> usize {
-    std::fs::read_dir(folder).unwrap().map(|one| std::fs::read_to_string(one.unwrap().path()).unwrap().lines().filter(|one| !one.is_empty()).count()).sum()
+    std::fs::read_dir(folder).unwrap().map(|one| one.unwrap().path()).filter(|one| one.is_file()).map(|one| std::fs::read_to_string(one).unwrap().lines().filter(|one| !one.is_empty()).count()).sum()
 }
 
 /// `after` comes after `before`, or the other way round. The change has to make a difference, or this would show nothing.
@@ -468,4 +472,205 @@ fn whatever_changes() {
     eprintln!("{} of {rounds} are wrong. {changed} changes made a difference, and after {kept} nothing had to be proven again", wrong.len());
     assert!(wrong.is_empty(), "{}", wrong.iter().take(3).cloned().collect::<Vec<_>>().join("\n"));
     assert!(changed > rounds as usize && kept > rounds as usize / 2, "that shows nothing");
+}
+
+// ---- what the search has asked (`gate.rs`) ----
+
+/// `f` is the one that somebody asks about. All the others get their code from here, and the toy language only says which functions there are.
+struct Made(Look);
+
+fn load(to: u32, name: SymId) -> What {
+    What::Load { to: reg(to), kind: Kind::Address, at: Val::Sym(name, 0), null_crashes: false, is_head: false }
+}
+
+fn reg(at: u32) -> Reg {
+    Reg::after(at)
+}
+
+fn calls(to: Option<u32>, who: Who, args: Vec<Val>) -> What {
+    What::Call { to: to.map(reg), kind: if to.is_some() { Kind::Address } else { Kind::Nothing }, who, args: args.into_iter().map(|one| (one, Kind::Address)).collect(), if_crash: None }
+}
+
+fn called(at: u32) -> Who {
+    Who::Value(Val::Reg(reg(at)))
+}
+
+impl Made {
+    fn new(source: &str) -> Made {
+        Made(look(source))
+    }
+
+    fn name(&mut self, name: &str) -> SymId {
+        unit(&mut self.0).symbol(name)
+    }
+
+    /// This function gets so many addresses, and does that.
+    fn does(mut self, name: &str, params: u32, steps: impl FnOnce(&mut Unit) -> Vec<What>, gives: Option<Val>) -> Self {
+        let unit = unit(&mut self.0);
+        let steps = steps(unit).into_iter().map(|what| Step { place: Place { file: 0, line: 1 }, what }).collect();
+        let symbol = unit.symbol(name);
+        let one = unit.functions.iter_mut().find(|one| one.symbol == symbol).unwrap();
+        (one.params, one.registers, one.inputs) = ((0..params).map(|at| (reg(at), Kind::Address)).collect(), 9, Ok(vec![]));
+        one.blocks = vec![Block { params: vec![], steps, end: End::Give(Some(gives.unwrap_or(Val::Num(1, 32)))) }].into();
+        self
+    }
+
+    fn global(mut self, name: &str, is_constant: bool, has: Option<&str>) -> Self {
+        let has = has.map(|one| Val::Sym(self.name(one), 0));
+        let unit = unit(&mut self.0);
+        let symbol = unit.symbol(name);
+        unit.add_global(Global { symbol, size: 8, align: 8, parts: has.into_iter().map(|one| (0, one, Kind::Address)).collect(), is_constant, may_get_code: true, place: Place::default() });
+        self
+    }
+
+    fn is_library(mut self, name: &str) -> Self {
+        let unit = unit(&mut self.0);
+        let symbol = unit.symbol(name);
+        unit.functions.iter_mut().filter(|one| one.symbol == symbol).for_each(|one| one.is_ours = false);
+        self.0.functions.retain(|one| one.name != name);
+        self
+    }
+
+    fn says(mut self, name: &str, what: Outside) -> Self {
+        Arc::make_mut(&mut self.0.outside).insert(name.into(), what);
+        self
+    }
+
+    fn with_own(mut self, library: Made) -> Self {
+        self.0.own = Some(Arc::new(Own { units: library.0.units, ..Own::default() }));
+        self
+    }
+}
+
+/// Two programs that only one kind of question tells apart. What's kept has to say the same as from nothing, one way and the other. And without that kind, it has to be wrong one way at least: then the question is needed, and this test
+/// would notice if nobody asked it.
+fn only(ask: Ask, both: [Made; 2]) {
+    let [one, other] = both;
+    let mut is_noticed = false;
+    for (before, after) in [(&one.0, &other.0), (&other.0, &one.0)] {
+        let fresh = lines(after, &mut Saved::default());
+        assert_ne!(lines(before, &mut Saved::default()), fresh, "{ask:?}: that changes nothing");
+        for forgets in [None, Some(ask)] {
+            let folder = folder();
+            let run = |look: &Look| {
+                let mut saved = Saved::open(folder.0.clone());
+                saved.is_about_with(1, Tests::Never, forgets);
+                let said = answers_with(look, &mut saved, None).iter().flat_map(Answer::lines).collect::<Vec<_>>();
+                assert!(saved.search().unwrap().size() > 0, "{ask:?}: nothing gets kept");
+                said
+            };
+            run(before);
+            let kept = run(after);
+            match forgets {
+                None => assert_eq!(kept, fresh, "{ask:?}"),
+                Some(_) => is_noticed |= kept != fresh,
+            }
+        }
+    }
+    assert!(is_noticed, "{ask:?}: nobody notices if that isn't asked");
+}
+
+/// `h` is harmless, and `any` is a place where anybody may put a function. Whoever calls what lies there is open.
+const TWO: &str = "fn h() = 1\nfn g() = 1\nfn f() uses nothing = 1";
+
+#[test]
+fn the_code_itself() {
+    let of = |from: &'static str| Made::new(TWO).global("table", true, Some("h")).global("any", false, None).does("f", 0, |unit| vec![load(0, unit.symbol(from)), calls(None, called(0), vec![])], None);
+    only(Ask::Body, [of("table"), of("any")]);
+}
+
+/// A table with functions counts if it goes to another function of the project, and not if it goes to the library's.
+#[test]
+fn whose_function_it_is() {
+    let of = |is_library: bool| {
+        let mut all = Made::new(TWO).global("table", true, Some("h"));
+        all = all.does("g", 1, |_| vec![What::Load { to: reg(1), kind: Kind::Address, at: Val::Reg(reg(0)), null_crashes: false, is_head: false }, calls(None, called(1), vec![])], None);
+        all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("g")), vec![Val::Sym(unit.symbol("table"), 0)])], None);
+        all.0.tables_are_open = true;
+        all.0.functions.retain(|one| one.name != "g");
+        if is_library { all.is_library("g") } else { all }
+    };
+    only(Ask::Face, [of(true), of(false)]);
+}
+
+/// A function of the library calls what lies there. That's fine if nobody ever exchanges it.
+#[test]
+fn what_kind_of_place_it_is() {
+    let of = |is_steady: bool| {
+        let mut all = Made::new(TWO).global("place", false, None).does("g", 0, |unit| vec![load(0, unit.symbol("place")), calls(None, called(0), vec![])], None).is_library("g");
+        all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("g")), vec![])], None);
+        let place = all.name("place");
+        unit(&mut all.0).steady.extend(is_steady.then_some(place));
+        all
+    };
+    only(Ask::Manner, [of(true), of(false)]);
+}
+
+#[test]
+fn what_lies_in_a_constant() {
+    let of = |has: Option<&str>| Made::new(TWO).global("table", true, has).does("f", 0, |unit| vec![load(0, unit.symbol("table")), calls(None, called(0), vec![])], None);
+    only(Ask::Parts, [of(Some("h")), of(None)]);
+}
+
+/// Nobody has said what becomes of a function that's handed to it.
+#[test]
+fn what_the_table_says() {
+    let of = |code_is_open: bool| {
+        let all = Made::new(TWO).says("takes", Outside { does: Does::Anything, code_is_open, ..Outside::quiet() });
+        all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("takes")), vec![Val::Sym(unit.symbol("h"), 0)])], None)
+    };
+    only(Ask::Outside, [of(true), of(false)]);
+}
+
+/// It calls what it's handed with a global that only the table's line names. `k` calls what lies in there.
+#[test]
+fn a_global_that_only_the_table_names() {
+    let of = |is_there: bool| {
+        let all = Made::new("fn h() = 1\nfn k() = 1\nfn f() uses nothing = 1").says("lends", Outside { calls: Calls::Now, runs: Runs::Inputs(&[0], &[Gets::Own("own")]), does: Does::Anything, ..Outside::quiet() });
+        let all = all.does("k", 1, |_| vec![What::Load { to: reg(1), kind: Kind::Address, at: Val::Reg(reg(0)), null_crashes: false, is_head: false }, calls(None, called(1), vec![])], None);
+        let all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("lends")), vec![Val::Sym(unit.symbol("k"), 0)])], None);
+        if is_there { all.global("own", true, Some("h")) } else { all }
+    };
+    only(Ask::Named, [of(true), of(false)]);
+}
+
+/// It calls what `g` gives.
+#[test]
+fn what_came_out_for_another_one() {
+    let of = |from: &'static str| {
+        let all = Made::new(TWO).global("table", true, Some("h")).global("any", false, None).does("g", 0, |unit| vec![load(0, unit.symbol(from))], Some(Val::Reg(reg(0))));
+        all.does("f", 0, |unit| vec![calls(Some(0), Who::Known(unit.symbol("g")), vec![]), calls(None, called(0), vec![])], None)
+    };
+    only(Ask::Result, [of("table"), of("any")]);
+}
+
+fn nobody_has_looked() -> Outside {
+    Outside { open: Some("nobody has looked".into()), ..Outside::quiet() }
+}
+
+/// On the second way (that's why there's `plus`), the words still count for everybody whom somebody without a body calls: `k`, and so what they say about `calm`.
+#[test]
+fn what_came_out_by_the_tables_words() {
+    let of = |is_open: bool| {
+        let all = Made::new("fn k() = calm()\nfn f() uses nothing = plus(3) + each(k)").with_own(Made::new("fn plus(n: number) = n + 1\nfn calm() = 1").is_library("plus").is_library("calm"));
+        all.says("plus", nobody_has_looked()).says("calm", if is_open { nobody_has_looked() } else { Outside::quiet() })
+    };
+    only(Ask::Words, [of(true), of(false)]);
+}
+
+/// The table says that `t` does nothing. Its code calls what it's handed with something strange, and if that's all, the code counts. But if it also calls somebody whom nobody knows, it says too little, and then the words do.
+#[test]
+fn whether_its_own_code_says_enough() {
+    let of = |is_open: bool| {
+        let library = Made::new("fn plus(n: number) = n + 1\nfn t() = 1").global("any", false, None);
+        let library = library.does("t", 1, |unit| {
+            let strange = is_open.then(|| calls(None, Who::Known(unit.symbol("strange")), vec![]));
+            [load(1, unit.symbol("any")), calls(None, called(0), vec![Val::Reg(reg(1))])].into_iter().chain(strange).collect()
+        }, None);
+        // It's called out of a table, or its code would go into `f`
+        let all = Made::new("fn k() = 1\nfn f() uses nothing = 1").global("table", true, Some("t")).does("k", 1, |_| vec![calls(None, called(0), vec![])], None);
+        let all = all.does("f", 0, |unit| vec![load(0, unit.symbol("table")), calls(None, called(0), vec![Val::Sym(unit.symbol("k"), 0)]), calls(Some(1), Who::Known(unit.symbol("plus")), vec![Val::Num(3, 64)])], None);
+        all.with_own(library.is_library("plus").is_library("t")).says("plus", nobody_has_looked()).says("t", Outside::quiet())
+    };
+    only(Ask::Told, [of(true), of(false)]);
 }

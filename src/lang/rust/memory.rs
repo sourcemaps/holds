@@ -508,7 +508,7 @@ pub fn tell(look: &mut Look) {
             // It gets nothing from whoever calls it and gives nothing back. But it's a function of the project, and may change whatever somebody can get at who isn't the caller
             table.insert(name.clone(), Outside { needs: *needs, open: open.clone(), does: Does::Anything, calls: Calls::Now, is_alone: false, ..Outside::quiet() });
         }
-        let new = match needs::search(mark, &Program::new(look), &funs, &[]) {
+        let new = match needs::search(mark, &Program::new(look), &funs, &[], None) {
             Ok(found) => funs.iter().map(|one| found.whole.get(one).map_or((Needs::NOTHING, None), |one| (one.needs, one.open.clone()))).collect(),
             Err(why) => vec![(Needs::NOTHING, Some(why.into())); funs.len()],
         };

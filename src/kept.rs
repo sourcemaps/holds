@@ -79,7 +79,7 @@ fn is_our_name(name: &str) -> bool {
     let is_mark = |one: &str| one.len() == 16 && one.bytes().all(|one| one.is_ascii_hexdigit());
     let has_number = |begin: &str| name.strip_prefix(begin).is_some_and(|one| one.parse::<u32>().is_ok());
     let has_mark = |begin: &str| name.strip_prefix(begin).is_some_and(|one| is_mark(one.strip_suffix(".ll").unwrap_or(one)));
-    ["passing", "tidied", "java", "dotnet"].contains(&name) || is_mark(name) || has_number("told-") || ["proofs-", "rust-", "c-library-"].into_iter().any(has_mark)
+    ["passing", "tidied", "java", "dotnet"].contains(&name) || is_mark(name) || has_number("told-") || ["proofs-", "rust-", "c-library-", "search-"].into_iter().any(has_mark)
 }
 
 /// One that nobody could have made before us, because nobody knows its name.

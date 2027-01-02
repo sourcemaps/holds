@@ -35,11 +35,11 @@ It shows what your code does outside of itself, checks whether the lines beside 
 
 ## Install
 
-**This page describes 0.0.7-pre.1, a pre-release.** This gets it:
+**This page describes 0.0.8-pre.1, a pre-release.** This gets it:
 
 ```
 npm install -g holds@next
-curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | HOLDS_VERSION=0.0.7-pre.1 sh
+curl -fsSL https://raw.githubusercontent.com/sourcemaps/holds/main/install.sh | HOLDS_VERSION=0.0.8-pre.1 sh
 ```
 
 And this gets the last version before it, which only knows Rust:

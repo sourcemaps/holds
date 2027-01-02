@@ -1,6 +1,6 @@
 {
   "name": "holds",
-  "version": "0.0.7-pre.1",
+  "version": "0.0.8-pre.1",
   "description": "Checks short comments in your code, such as `holds: uses nothing` or `holds: 1..=12`, and says where they aren't true. Experimental, for Rust on Linux, with C and F# as a preview.",
   "keywords": [
     "rust",
