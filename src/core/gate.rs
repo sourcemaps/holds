@@ -124,7 +124,7 @@ impl Ids {
                     (5, one.size, one.align, one.may_get_code).hash(&mut hasher);
                     parts_of(one, &mut hasher, |name| match program.target(*at, name) {
                         Target::Glob(there) if there.0 == *at => texts[there.1 as usize],
-                        _ => mark(unit.name(name)),
+                        Target::Fun(_) | Target::Glob(_) | Target::Outside => mark(unit.name(name)),
                     });
                     hasher.mark()
                 }).collect();
@@ -150,7 +150,7 @@ impl Ids {
                             globs[one.1 as usize] = Some(if by_content(&unit.globals[one.1 as usize]) { mark((9, many, by)) } else { mark((7, texts[one.1 as usize], by)) });
                             todo.push(Target::Glob(one));
                         }
-                        _ => {}
+                        Target::Fun(_) | Target::Glob(_) | Target::Outside => {}
                     };
                     match one {
                         Target::Fun(one) => super::rules::names_of(function(unit, one), &mut see),

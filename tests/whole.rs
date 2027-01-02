@@ -160,7 +160,8 @@ fn another_program_begins_anew() {
     std::fs::copy(usual, &other).unwrap();
     let all = [usual, usual, &other].map(|program| {
         assert_eq!(Command::new(program).env("HOLDS_CACHE", &kept).arg("check").arg(folder.file()).output().unwrap().status.code(), Some(1));
-        std::fs::read_dir(&kept).unwrap().filter(|one| one.as_ref().unwrap().path().is_dir()).count()
+        // What the search keeps has a folder of its own, which stays the same. What's in there only counts for the program that has written it
+        std::fs::read_dir(&kept).unwrap().filter(|one| one.as_ref().unwrap().file_name().to_string_lossy().starts_with("rust-")).count()
     });
     assert_eq!(all, [1, 1, 2]);
 }

@@ -38,7 +38,6 @@ jobs:
         run: |
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh && bash dotnet-install.sh --version 10.0.405 --install-dir "$HOME/dotnet10"
           rm dotnet-install.sh; echo "DOTNET_ROOT=$HOME/dotnet10" >> "$GITHUB_ENV"; echo "$HOME/dotnet10" >> "$GITHUB_PATH"
-      - run: ./test.sh
       - run: npm/pack.sh . HEAD
       - run: python3 pypi/wheel.py npm/package/linux-x64 pypi
       - name: The crate builds from what's in it
@@ -68,8 +67,28 @@ jobs:
             npm/holds-linux-x64.tar.gz
             npm/SHA256SUMS
           if-no-files-found: error
+  # The same tests as ever, beside the packing and not before it. Nothing goes out unless both are green
+  tests:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      RUST_TOOLCHAIN: "1.97.1"
+      RUSTUP_AUTO_INSTALL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - run: ./get-z3.sh && cargo fetch --locked
+      - name: The .NET that the tests were measured with
+        run: |
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh && bash dotnet-install.sh --version 10.0.405 --install-dir "$HOME/dotnet10"
+          rm dotnet-install.sh; echo "DOTNET_ROOT=$HOME/dotnet10" >> "$GITHUB_ENV"; echo "$HOME/dotnet10" >> "$GITHUB_PATH"
+      - run: ./test.sh
   download:
-    needs: build
+    needs: [build, tests]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -89,7 +108,7 @@ jobs:
           KIND: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
           GH_TOKEN: ${{ github.token }}
   npm:
-    needs: build
+    needs: [build, tests]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     environment: npm
@@ -110,7 +129,7 @@ jobs:
         env:
           LABEL: ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
   pypi:
-    needs: build
+    needs: [build, tests]
     if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     environment: packages
@@ -123,7 +142,7 @@ jobs:
           path: dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
   crates:
-    needs: build
+    needs: [build, tests]
     if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     environment: packages

@@ -515,8 +515,9 @@ impl Made {
         self
     }
 
+    /// Without `has`, a number lies in a constant, and nobody knows what lies in any other.
     fn global(mut self, name: &str, is_constant: bool, has: Option<&str>) -> Self {
-        let has = has.map(|one| Val::Sym(self.name(one), 0));
+        let has = has.map(|one| Val::Sym(self.name(one), 0)).or(is_constant.then_some(Val::Num(50_000, 64)));
         let unit = unit(&mut self.0);
         let symbol = unit.symbol(name);
         unit.add_global(Global { symbol, size: 8, align: 8, parts: has.into_iter().map(|one| (0, one, Kind::Address)).collect(), is_constant, may_get_code: true, place: Place::default() });
@@ -579,12 +580,13 @@ fn the_code_itself() {
     only(Ask::Body, [of("table"), of("any")]);
 }
 
-/// A table with functions counts if it goes to another function of the project, and not if it goes to the library's.
+/// A table with functions counts if it goes to another function of the project, and not if it goes to the library's. `g` hands it on to one that calls what's in there, so what `g` does is the same, whoever it belongs to.
 #[test]
 fn whose_function_it_is() {
     let of = |is_library: bool| {
-        let mut all = Made::new(TWO).global("table", true, Some("h"));
-        all = all.does("g", 1, |_| vec![What::Load { to: reg(1), kind: Kind::Address, at: Val::Reg(reg(0)), null_crashes: false, is_head: false }, calls(None, called(1), vec![])], None);
+        let mut all = Made::new("fn h() = 1\nfn last() = 1\nfn g() = 1\nfn f() uses nothing = 1").global("table", true, Some("h"));
+        all = all.does("last", 1, |_| vec![What::Load { to: reg(1), kind: Kind::Address, at: Val::Reg(reg(0)), null_crashes: false, is_head: false }, calls(None, called(1), vec![])], None).is_library("last");
+        all = all.does("g", 1, |unit| vec![calls(None, Who::Known(unit.symbol("last")), vec![Val::Reg(reg(0))])], None);
         all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("g")), vec![Val::Sym(unit.symbol("table"), 0)])], None);
         all.0.tables_are_open = true;
         all.0.functions.retain(|one| one.name != "g");
@@ -593,12 +595,11 @@ fn whose_function_it_is() {
     only(Ask::Face, [of(true), of(false)]);
 }
 
-/// A function of the library calls what lies there. That's fine if nobody ever exchanges it.
+/// The library calls what lies there. That's fine if nobody ever exchanges it.
 #[test]
 fn what_kind_of_place_it_is() {
     let of = |is_steady: bool| {
-        let mut all = Made::new(TWO).global("place", false, None).does("g", 0, |unit| vec![load(0, unit.symbol("place")), calls(None, called(0), vec![])], None).is_library("g");
-        all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("g")), vec![])], None);
+        let mut all = Made::new(TWO).global("place", false, None).does("f", 0, |unit| vec![load(0, unit.symbol("place")), calls(None, Who::Known(unit.symbol("each")), vec![Val::Reg(reg(0))])], None);
         let place = all.name("place");
         unit(&mut all.0).steady.extend(is_steady.then_some(place));
         all
@@ -622,14 +623,14 @@ fn what_the_table_says() {
     only(Ask::Outside, [of(true), of(false)]);
 }
 
-/// It calls what it's handed with a global that only the table's line names. `k` calls what lies in there.
+/// It calls what it's handed with a global that only the table's line names. `k` calls what lies in there. That's one without a body, as in Rust: nobody mentions it, so the search wouldn't know that it has to look at it first.
 #[test]
 fn a_global_that_only_the_table_names() {
     let of = |is_there: bool| {
-        let all = Made::new("fn h() = 1\nfn k() = 1\nfn f() uses nothing = 1").says("lends", Outside { calls: Calls::Now, runs: Runs::Inputs(&[0], &[Gets::Own("own")]), does: Does::Anything, ..Outside::quiet() });
+        let all = Made::new("fn k() = 1\nfn f() uses nothing = 1").says("harmless", Outside::quiet()).says("lends", Outside { calls: Calls::Now, runs: Runs::Inputs(&[0], &[Gets::Own("own")]), does: Does::Anything, ..Outside::quiet() });
         let all = all.does("k", 1, |_| vec![What::Load { to: reg(1), kind: Kind::Address, at: Val::Reg(reg(0)), null_crashes: false, is_head: false }, calls(None, called(1), vec![])], None);
         let all = all.does("f", 0, |unit| vec![calls(None, Who::Known(unit.symbol("lends")), vec![Val::Sym(unit.symbol("k"), 0)])], None);
-        if is_there { all.global("own", true, Some("h")) } else { all }
+        if is_there { all.global("own", true, Some("harmless")) } else { all }
     };
     only(Ask::Named, [of(true), of(false)]);
 }
